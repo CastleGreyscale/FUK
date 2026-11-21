@@ -127,6 +127,15 @@ case "$cmd" in
         pod_rsync -L --exclude perf_history.json --exclude nand_refresh.json "$data/" ":$W/data/"
 
         pod_ssh "python3 $HERE/pod_paths.py $W && $HERE/services.sh restart"
+
+        # The template's FUK_PREFETCH, now against the configs just sent.
+        # Already-downloaded files are skipped, so a re-push costs a few checks.
+        # prefetch.sh waits for the restarted server to answer before starting.
+        pod_ssh ". $W/.pod_env 2>/dev/null
+                 if [ -n \"\${FUK_PREFETCH:-}\" ]; then
+                     setsid $HERE/prefetch.sh \$FUK_PREFETCH >> $W/logs/prefetch.log 2>&1 < /dev/null &
+                     echo \"→ downloads started: \$FUK_PREFETCH   (follow: fukpod downloads)\"
+                 fi"
         ;;
 
     prefetch)

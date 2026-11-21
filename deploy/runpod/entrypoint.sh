@@ -82,9 +82,17 @@ mkdir -p /run/sshd
 # ── FUK ──────────────────────────────────────────────────────────────────────
 "$HERE/services.sh" start
 
+# Prefetch only against configs you pushed (.home_paths.json is written by
+# push-config). On a fresh disk the server is running the image's templates,
+# whose model entries are stale: the first real pod spent its boot downloading
+# the old LTX-2 19B and its LoRAs. In that case push-config starts it instead.
 if [ -n "${FUK_PREFETCH:-}" ]; then
-    # Background: a 70GB download must not hold up the pod coming up.
-    setsid "$HERE/prefetch.sh" $FUK_PREFETCH >> "$W/logs/prefetch.log" 2>&1 < /dev/null &
+    if [ -f "$W/config/.home_paths.json" ]; then
+        # Background: a 70GB download must not hold up the pod coming up.
+        setsid "$HERE/prefetch.sh" $FUK_PREFETCH >> "$W/logs/prefetch.log" 2>&1 < /dev/null &
+    else
+        echo "[pod] FUK_PREFETCH waits for your configs — it starts after: fukpod push-config"
+    fi
 fi
 
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null \

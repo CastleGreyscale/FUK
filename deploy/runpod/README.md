@@ -76,7 +76,7 @@ who has a proxy URL can reach it. That matters for client footage.
 fukpod connect 203.0.113.7 40123
 
 fukpod push-config        # once per volume (also sets up the $HOME mirror), and after config changes
-fukpod logs prefetch      # if FUK_PREFETCH is set: watch the first download
+fukpod downloads          # if FUK_PREFETCH is set: push-config started the downloads
 fukpod ui                 # → http://localhost:3001
 
 fukpod push ~/Projects/projects/clientX    # inputs up

@@ -252,9 +252,10 @@ is running. Check RunPod's pricing page for current rates.
 
 - **`HF_TOKEN`:** type the value exactly as shown, braces included. RunPod
   substitutes the secret at boot.
-- **`FUK_PREFETCH`:** tells the pod to start downloading the LTX weights, its
-  add-on LoRAs and the SDR→HDR weights as soon as it boots. Once they're on the
-  volume, later pods skip them. You can remove it after the first run.
+- **`FUK_PREFETCH`:** tells the pod to download the LTX weights, its add-on
+  LoRAs and the SDR→HDR weights. It starts when `fukpod push-config` lands your
+  configs, or at boot if they're already on the volume. Files already present
+  are skipped. Keep it set if you run without a network volume.
 
 If there's a **Start command** field, leave it empty; the image has its own.
 
@@ -316,10 +317,10 @@ pod had.
 
 ### 3.4 Make sure the models are there
 
-With `FUK_PREFETCH` set, downloads started at boot. Watch them:
+With `FUK_PREFETCH` set, `push-config` starts the downloads. Watch them:
 
 ```bash
-fukpod logs prefetch          # Ctrl+C to stop watching (the download carries on)
+fukpod downloads              # Ctrl+C to stop watching (the download carries on)
 ```
 
 You're ready when it says `all jobs finished`. Without `FUK_PREFETCH`, either
