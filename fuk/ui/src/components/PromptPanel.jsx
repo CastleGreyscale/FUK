@@ -37,7 +37,7 @@ export default function PromptPanel({
   const [styleChips, setStyleChips] = useState([]);
 
   // Live "Expanded" reference panel. While the prompt textarea is focused we
-  // resolve `#markers` (and the storyboard mood) via /api/prompt/resolve and
+  // resolve `#markers` (and the storyboard image/video mood) via /api/prompt/resolve and
   // show the result to the left — the same string the generator will actually
   // see. It's deterministic and debounced, so it's cheap to run per keystroke.
   const [promptFocused, setPromptFocused] = useState(false);
@@ -107,12 +107,12 @@ export default function PromptPanel({
     }
     let cancelled = false;
     const id = setTimeout(() => {
-      resolvePromptPreview({ text, model, activeLoras: activeLoraKeys, framing })
+      resolvePromptPreview({ text, model, activeLoras: activeLoraKeys, framing, mode })
         .then(res => { if (!cancelled) setExpandedPreview(res); })
         .catch(() => { if (!cancelled) setExpandedPreview(null); });
     }, 250);
     return () => { cancelled = true; clearTimeout(id); };
-  }, [prompt, promptFocused, model, activeLoraKey, framing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prompt, promptFocused, model, activeLoraKey, framing, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Framing only does anything for a marker that has variants, so the control
   // stays out of the way until one does (or a saved shot already carries one).

@@ -1,8 +1,9 @@
 /**
  * Storyboard Tab
  *
- * Project-level pre-production: shot list, panel grid, live globals (mood,
- * seeds, active LoRAs). Mood is appended to every prompt at generation time.
+ * Project-level pre-production: shot list, panel grid, live globals (image +
+ * video mood, seeds, active LoRAs). The image mood is appended to every Image
+ * prompt and the video mood to every Video prompt at generation time.
  * Project tags still live in the manifest but are edited in Describe & Tag.
  *
  * The storyboard does NOT replace per-shot files — it sits above them. Each
@@ -227,9 +228,32 @@ function GlobalsSection({ sb, manifest, config }) {
     <section className="storyboard-globals">
       <h2 className="storyboard-section-title">Globals</h2>
       <p className="storyboard-section-hint">
-        Mood is appended to every prompt at generation. Active LoRAs surface their trigger markers and caption phrases in <code>#</code> autocomplete across the project. Type <code>#</code> in any field below to reference an existing marker — project tags are edited in Describe &amp; Tag.
+        Image mood is appended to every Image prompt at generation, video mood to every Video prompt. Active LoRAs surface their trigger markers and caption phrases in <code>#</code> autocomplete across the project. Type <code>#</code> in any field below to reference an existing marker — project tags are edited in Describe &amp; Tag.
       </p>
-      <MoodEditor sb={sb} mood={manifest.globals?.mood || ''} />
+      <div className="storyboard-moods">
+        <div className="storyboard-subsection-header">
+          <h3>Mood / Setting</h3>
+        </div>
+        <p className="storyboard-section-hint">
+          One sentence each, appended to the shot's prompt at generation as <code>Mood: …</code>. Image covers the still (look, light, environment); video can add what only moves (camera motion, pacing, ambient sound).
+        </p>
+        <div className="storyboard-moods-row">
+          <MoodEditor
+            sb={sb}
+            kind="image"
+            label="Image"
+            mood={manifest.globals?.image_mood || ''}
+            placeholder="e.g. neo-noir, low-key lighting, rain-soaked Tokyo back alleys at night"
+          />
+          <MoodEditor
+            sb={sb}
+            kind="video"
+            label="Video"
+            mood={manifest.globals?.video_mood || ''}
+            placeholder="e.g. slow handheld drift, rain hiss and distant traffic, neon flicker"
+          />
+        </div>
+      </div>
       <GlobalSeedsEditor
         sb={sb}
         imageSeed={manifest.globals?.image_seed ?? null}
@@ -360,7 +384,7 @@ function ActiveLorasPicker({ sb, active, available }) {
   );
 }
 
-function MoodEditor({ sb, mood }) {
+function MoodEditor({ sb, kind, label, mood, placeholder }) {
   const [draft, setDraft] = useState(mood);
   const [status, setStatus] = useState('idle');
   const localDirtyRef = useRef(false);
@@ -375,7 +399,7 @@ function MoodEditor({ sb, mood }) {
     if (current === mood) return;
     setStatus('saving');
     try {
-      await sb.updateMood(current);
+      await sb.updateMood(kind, current);
       localDirtyRef.current = false;
       setStatus('saved');
     } catch (e) {
@@ -385,18 +409,15 @@ function MoodEditor({ sb, mood }) {
 
   return (
     <div className="storyboard-mood">
-      <div className="storyboard-subsection-header">
-        <h3>Mood / Setting</h3>
+      <div className="storyboard-mood-label-row">
+        <span className="storyboard-seed-field-label">{label}</span>
         <SaveStatus state={status} />
       </div>
-      <p className="storyboard-section-hint">
-        One sentence. Style + environment merged. Appended to every shot's prompt at generation as <code>Mood: …</code>.
-      </p>
       <MarkerTextarea
         className="fuk-textarea"
         rows={4}
         value={draft}
-        placeholder="e.g. neo-noir, low-key lighting, rain-soaked Tokyo back alleys at night"
+        placeholder={placeholder}
         onChange={(v) => { setDraft(v); localDirtyRef.current = true; }}
       />
     </div>

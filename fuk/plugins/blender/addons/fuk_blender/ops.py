@@ -549,7 +549,8 @@ class FUK_OT_resolve_preview(bpy.types.Operator):
         text = framing_mod.compose(shot[1], getattr(props, prompt_attr))
         try:
             res = _client(context).prompt_resolve(text, model=model, apply_mood=True,
-                                                  framing=shot_framing(shot))
+                                                  framing=shot_framing(shot),
+                                                  mode="video" if self.video else "image")
         except FukError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}

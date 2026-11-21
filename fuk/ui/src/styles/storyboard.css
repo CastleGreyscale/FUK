@@ -75,7 +75,27 @@
   border-radius: 3px;
 }
 
-/* Mood */
+/* Mood — separate image + video sentences, side by side */
+.storyboard-moods-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+@media (max-width: 720px) {
+  .storyboard-moods-row { grid-template-columns: 1fr; }
+}
+.storyboard-mood {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.storyboard-mood-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
 .storyboard-mood textarea {
   margin-bottom: 0.5rem;
 }

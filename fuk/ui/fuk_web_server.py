@@ -1011,8 +1011,9 @@ def _gen_active_lora_list(request) -> List[str]:
     return out
 
 
-def _resolve_request_prompt(request) -> tuple[str, str, dict]:
-    """Resolve `request.prompt` against the live vocabulary + mood.
+def _resolve_request_prompt(request, mode: str) -> tuple[str, str, dict]:
+    """Resolve `request.prompt` against the live vocabulary + the storyboard
+    mood for `mode` ("image" | "video").
 
     Returns (resolved_prompt, source_prompt, provenance_dict). The provenance
     is what we hand to save_generation_metadata so the generation history
@@ -1026,6 +1027,7 @@ def _resolve_request_prompt(request) -> tuple[str, str, dict]:
         active_loras=_gen_active_lora_list(request),
         apply_mood=True,
         framing=getattr(request, "framing", None),
+        mode=mode,
     )
     return res["resolved"], source, {
         "expanded_markers": res["expanded_markers"],
@@ -1048,10 +1050,10 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
         log.header("IMAGE GENERATION")
         log.info("ImageGen", f"Generation ID: {generation_id}")
 
-        # Resolve `#markers` + append storyboard mood. The resolved string is
-        # what the model sees; the raw draft is preserved in metadata so the
+        # Resolve `#markers` + append storyboard image mood. The resolved string
+        # is what the model sees; the raw draft is preserved in metadata so the
         # author can audit what each marker stood for at generation time.
-        prompt, prompt_source, prompt_provenance = _resolve_request_prompt(request)
+        prompt, prompt_source, prompt_provenance = _resolve_request_prompt(request, "image")
         if prompt_provenance["expanded_markers"] or prompt_provenance["mood_applied"]:
             log.info("ImageGen", f"Resolved markers: {prompt_provenance['expanded_markers']}; mood: {bool(prompt_provenance['mood_applied'])}")
         if prompt_provenance["variants_used"]:
@@ -1470,8 +1472,8 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         log.header("VIDEO GENERATION")
         log.info("VideoGen", f"Generation ID: {generation_id}")
 
-        # Resolve `#markers` + append storyboard mood before any backend call.
-        prompt, prompt_source, prompt_provenance = _resolve_request_prompt(request)
+        # Resolve `#markers` + append storyboard video mood before any backend call.
+        prompt, prompt_source, prompt_provenance = _resolve_request_prompt(request, "video")
         if prompt_provenance["expanded_markers"] or prompt_provenance["mood_applied"]:
             log.info("VideoGen", f"Resolved markers: {prompt_provenance['expanded_markers']}; mood: {bool(prompt_provenance['mood_applied'])}")
         if prompt_provenance["variants_used"]:

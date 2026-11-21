@@ -103,12 +103,14 @@ class FukClient:
         return self.get(path, timeout=30.0)
 
     def prompt_resolve(self, text: str, model: str | None = None, apply_mood: bool = True,
-                       framing: str | None = None):
-        """Resolve #markers (+ storyboard mood) — the same expansion used at gen time."""
+                       framing: str | None = None, mode: str = "image"):
+        """Resolve #markers (+ storyboard image/video mood, per `mode`) — the
+        same expansion used at gen time."""
         return self.post("/api/prompt/resolve", {
             "text": text,
             "model": model,
             "apply_mood": apply_mood,
+            "mode": mode,
             "framing": framing,
         }, timeout=30.0)
 

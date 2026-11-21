@@ -65,9 +65,10 @@ export function useStoryboard(project) {
     setManifest(next);
   }, []);
 
-  const updateMood = useCallback(async (mood) => {
-    const { mood: cleaned } = await apiSaveMood(mood);
-    setManifest(m => m && ({ ...m, globals: { ...m.globals, mood: cleaned } }));
+  // kind: 'image' | 'video'
+  const updateMood = useCallback(async (kind, mood) => {
+    const { mood: cleaned } = await apiSaveMood(kind, mood);
+    setManifest(m => m && ({ ...m, globals: { ...m.globals, [`${kind}_mood`]: cleaned } }));
   }, []);
 
   const updateImageSeed = useCallback(async (seed) => {

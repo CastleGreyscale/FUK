@@ -808,22 +808,30 @@ def _strip_trailing_mood_blocks(text: str) -> str:
     return text
 
 
-def _storyboard_context() -> tuple[List[dict], str]:
-    """Lazy-load storyboard project-tag tokens and mood for the active project.
+def _normalize_mood_mode(mode: Optional[str]) -> str:
+    """Which storyboard mood applies: "video" for the Video tab, else "image"."""
+    return "video" if (mode or "").strip().lower() == "video" else "image"
+
+
+def _storyboard_context() -> tuple[List[dict], dict]:
+    """Lazy-load storyboard project-tag tokens and the image/video moods for
+    the active project. Moods come back as {"image": str, "video": str}.
 
     Imported lazily so this module stays usable in test contexts where the
     project folder isn't set. Failures are silent — the storyboard is optional.
     """
+    empty = {"image": "", "video": ""}
     try:
         import storyboard_manager as sm
         from project_endpoints import get_project_folder
         folder = get_project_folder()
         if not folder:
-            return [], ""
+            return [], empty
         manifest = sm.load_manifest(folder)
-        return sm.tag_tokens(manifest), sm.get_mood(manifest)
+        moods = {k: sm.get_mood(manifest, k) for k in sm.MOOD_KINDS}
+        return sm.tag_tokens(manifest), moods
     except Exception:
-        return [], ""
+        return [], empty
 
 
 def _storyboard_active_loras() -> List[str]:
@@ -966,6 +974,7 @@ class ResolveRequest(BaseModel):
     model: Optional[str] = None
     active_loras: Optional[List[str]] = None
     apply_mood: Optional[bool] = True
+    mode: Optional[str] = None      # image | video — picks which storyboard mood is appended
     framing: Optional[str] = None   # close | medium | wide, or a measured shot size
 
 
@@ -1039,8 +1048,12 @@ def _resolve_prompt(
     active_loras: Optional[List[str]],
     apply_mood: bool = True,
     framing: Optional[str] = None,
+    mode: Optional[str] = None,
 ) -> dict:
     """Expand `#markers` and (optionally) append the storyboard's mood sentence.
+
+    `mode` ("image" | "video", default image) picks which mood: the storyboard
+    keeps a separate one for stills and for video.
 
     Called server-side just before generation. The result is what's actually
     sent to the model. Returns the resolved text plus enough provenance for
@@ -1115,7 +1128,9 @@ def _resolve_prompt(
 
     segments = _strip_segment_edges(_segment(text or "", []))  # mirror .strip()
 
-    _, mood = _storyboard_context()
+    mode = _normalize_mood_mode(mode)
+    _, moods = _storyboard_context()
+    mood = moods.get(mode, "")
     mood_applied = ""
     if apply_mood and mood:
         body = _join_segments(segments)
@@ -1156,6 +1171,7 @@ def _resolve_prompt(
         "expanded_markers": expanded_markers,
         "unknown_markers": sorted(set(unknown_markers)),
         "mood_applied": mood_applied,
+        "mood_mode": mode,
         "framing": framing,
         "variants_used": variants_used,
     }
@@ -1726,7 +1742,7 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
 
         # Project tags shadow workspace tags on marker collision; emit them
         # first so the autocomplete surfaces the project version.
-        sb_tag_toks, mood = _storyboard_context()
+        sb_tag_toks, moods = _storyboard_context()
 
         tokens: List[dict] = []
         seen_markers = {t.get("marker") for t in sb_tag_toks if t.get("marker")}
@@ -1759,7 +1775,8 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             "model_family": family,
             "framings": list(FRAMINGS),
             "active_lora_triggers": sorted(active_triggers),
-            "mood": mood,
+            "image_mood": moods["image"],
+            "video_mood": moods["video"],
         }
 
     @app.post("/api/prompt/compile")
@@ -1775,7 +1792,7 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
 
     @app.post("/api/prompt/resolve")
     async def resolve_prompt(req: ResolveRequest):
-        """Resolve `#markers` and append the storyboard mood. Called by the
+        """Resolve `#markers` and append the storyboard image/video mood. Called by the
         generation pipeline (server-side) and exposed as an endpoint so the
         frontend can preview the final string before submit."""
         return _resolve_prompt(
@@ -1785,6 +1802,7 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             active_loras=req.active_loras,
             apply_mood=bool(req.apply_mood) if req.apply_mood is not None else True,
             framing=req.framing,
+            mode=req.mode,
         )
 
     @app.post("/api/prompt/expand")

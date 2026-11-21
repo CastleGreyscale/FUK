@@ -87,8 +87,9 @@ export async function restoreStoryboardTagVersion(id, vid) {
   return jsonOrThrow(res, 'Failed to restore tag');
 }
 
-export async function saveMood(mood) {
-  const res = await fetch(`${API_URL}/storyboard/globals/mood`, {
+// kind: 'image' | 'video' — the storyboard keeps a separate mood for each.
+export async function saveMood(kind, mood) {
+  const res = await fetch(`${API_URL}/storyboard/globals/mood/${encodeURIComponent(kind)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mood: mood || '' }),
@@ -185,7 +186,7 @@ export async function restoreSnapshot(filename) {
   return jsonOrThrow(res, 'Failed to restore snapshot');
 }
 
-export async function resolvePromptPreview({ text, model, activeLoras, applyMood, framing }) {
+export async function resolvePromptPreview({ text, model, activeLoras, applyMood, framing, mode }) {
   const res = await fetch(`${API_URL}/prompt/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -194,6 +195,7 @@ export async function resolvePromptPreview({ text, model, activeLoras, applyMood
       model: model || null,
       active_loras: activeLoras || [],
       apply_mood: applyMood !== false,
+      mode: mode || 'image',
       framing: framing || null,
     }),
   });

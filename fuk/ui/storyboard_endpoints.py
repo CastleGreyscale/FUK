@@ -72,7 +72,7 @@ async def get_globals():
     m = _load_or_create()
     return m.get(
         "globals",
-        {"tags": [], "mood": "", "active_loras": [], "image_seed": None, "video_seed": None},
+        {"tags": [], "image_mood": "", "video_mood": "", "active_loras": [], "image_seed": None, "video_seed": None},
     )
 
 
@@ -150,12 +150,16 @@ async def restore_tag_version(tag_id: str, vid: str):
     return entry
 
 
-@router.put("/globals/mood")
-async def put_mood(payload: Dict[str, Any] = Body(...)):
+@router.put("/globals/mood/{kind}")
+async def put_mood(kind: str, payload: Dict[str, Any] = Body(...)):
+    """Set the image or video mood (`kind` = image | video)."""
     m = _load_or_create()
-    cleaned = sm.set_mood(m, payload.get("mood", ""))
+    try:
+        cleaned = sm.set_mood(m, kind, payload.get("mood", ""))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     _save(m)
-    return {"mood": cleaned}
+    return {"kind": kind, "mood": cleaned}
 
 
 @router.put("/globals/image_seed")

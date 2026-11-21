@@ -6,7 +6,9 @@ that sits alongside the per-shot project files. It stores:
 
   - specs (TRT, aspect ratio, resolution)
   - globals.tags: project-local `#marker` shorthand (characters, props, etc.)
-  - globals.mood: a single freeform sentence applied to every shot at generation
+  - globals.image_mood / globals.video_mood: freeform sentences appended to
+    every Image-tab / Video-tab prompt at generation (a legacy single `mood`
+    is migrated into both)
   - globals.active_loras: project-wide active LoRA keys
   - sequence: ordered shot IDs
   - panels: per-shot metadata (imagery prompt, action prompt, duration, ...)
@@ -101,7 +103,8 @@ def empty_manifest() -> Dict[str, Any]:
         },
         "globals": {
             "tags": [],           # [{id, name, marker, value, category, subcategory, created, updated}]
-            "mood": "",           # freeform style+environment sentence
+            "image_mood": "",     # freeform look/setting sentence appended to image prompts
+            "video_mood": "",     # freeform look/motion/ambience sentence appended to video prompts
             "active_loras": [],   # LoRA names whose triggers/captions surface in `#` autocomplete
             "image_seed": None,   # uint32 seeded into a new shot's image tab on first send; null = no inheritance
             "video_seed": None,   # uint32 seeded into a new shot's video tab on first send; null = no inheritance
@@ -189,9 +192,12 @@ def _migrate(data: Dict[str, Any]) -> Dict[str, Any]:
             "created": ts,
             "updated": ts,
         })
+    legacy_mood = globals_in.get("mood") or ""
     out["globals"] = {
         "tags": tags,
-        "mood": str(globals_in.get("mood") or ""),
+        # Legacy single `mood` seeds both halves until each is edited on its own.
+        "image_mood": str(globals_in.get("image_mood", legacy_mood) or ""),
+        "video_mood": str(globals_in.get("video_mood", legacy_mood) or ""),
         "active_loras": [str(x) for x in (globals_in.get("active_loras") or []) if str(x).strip()],
         "image_seed": _coerce_seed(globals_in.get("image_seed")),
         "video_seed": _coerce_seed(globals_in.get("video_seed")),
@@ -446,9 +452,20 @@ def get_video_seed(manifest: Optional[Dict[str, Any]]) -> Optional[int]:
     return _coerce_seed(manifest.get("globals", {}).get("video_seed"))
 
 
-def set_mood(manifest: Dict[str, Any], mood: str) -> str:
+MOOD_KINDS = ("image", "video")
+
+
+def _mood_key(kind: str) -> str:
+    k = (kind or "").strip().lower()
+    if k not in MOOD_KINDS:
+        raise ValueError(f"Unknown mood kind {kind!r} (expected one of {MOOD_KINDS})")
+    return f"{k}_mood"
+
+
+def set_mood(manifest: Dict[str, Any], kind: str, mood: str) -> str:
+    """Set the image or video mood sentence. `kind` is "image" | "video"."""
     cleaned = (mood or "").strip()
-    manifest["globals"]["mood"] = cleaned
+    manifest["globals"][_mood_key(kind)] = cleaned
     return cleaned
 
 
@@ -583,10 +600,11 @@ def tag_tokens(manifest: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
-def get_mood(manifest: Optional[Dict[str, Any]]) -> str:
+def get_mood(manifest: Optional[Dict[str, Any]], kind: str) -> str:
+    """The image or video mood sentence. `kind` is "image" | "video"."""
     if not manifest:
         return ""
-    return (manifest.get("globals", {}).get("mood") or "").strip()
+    return (manifest.get("globals", {}).get(_mood_key(kind)) or "").strip()
 
 
 # ---------------------------------------------------------------------------
