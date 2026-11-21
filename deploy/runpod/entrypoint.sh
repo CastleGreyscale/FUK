@@ -59,15 +59,20 @@ for var in HF_TOKEN FUK_PREFETCH FUK_GIT_SHA; do
 done
 
 # ── SSH ──────────────────────────────────────────────────────────────────────
-if [ -n "${PUBLIC_KEY:-}" ]; then
+# RunPod injects PUBLIC_KEY only for some templates; a custom template may need
+# it set by hand. SSH_PUBLIC_KEY is the per-pod override RunPod's docs name.
+# Either works, and both are installed if both are set.
+KEYS="$(printf '%s\n%s\n' "${PUBLIC_KEY:-}" "${SSH_PUBLIC_KEY:-}")"
+if [ -n "${KEYS//[[:space:]]/}" ]; then
     mkdir -p /root/.ssh && chmod 700 /root/.ssh
     touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
     while IFS= read -r key; do
         [ -n "$key" ] && ! grep -qxF "$key" /root/.ssh/authorized_keys \
             && echo "$key" >> /root/.ssh/authorized_keys
-    done <<< "$PUBLIC_KEY"
+    done <<< "$KEYS"
 else
-    echo "[pod] WARNING: no PUBLIC_KEY — you will not be able to SSH in"
+    echo "[pod] WARNING: no PUBLIC_KEY or SSH_PUBLIC_KEY — you will not be able to SSH in."
+    echo "[pod]          Add PUBLIC_KEY (your ~/.ssh/*.pub line) to the template's env vars."
 fi
 ssh-keygen -A > /dev/null
 mkdir -p /run/sshd

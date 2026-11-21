@@ -6,9 +6,10 @@
 #   fukpod ssh [cmd...]            shell on the pod, or run one command
 #   fukpod status                  backend / frontend / GPU state
 #   fukpod logs [server|ui|prefetch]   follow a log (default server)
-#   fukpod restart                 restart FUK on the pod
-#   fukpod push-config             send this machine's configs + tags/seeds, rewrite paths, restart
+#   fukpod restart [--force]       restart FUK on the pod (refuses while downloads/generations run)
+#   fukpod push-config [--force]   send this machine's configs + tags/seeds, rewrite paths, restart
 #   fukpod prefetch <item...>      start downloads: ltx2  ltx2:loras  tool:ltx_hdr
+#   fukpod downloads               follow running downloads until they finish
 #   fukpod push <path>             copy a file/folder under $HOME to the same path on the pod
 #   fukpod pull <path>             copy it back (the pod mirrors your $HOME on its volume)
 #
@@ -54,6 +55,21 @@ pod_rsync() {  # pod_rsync <rsync args...>  (remote side written as :path)
     rsync -az --info=progress2 -e "ssh $(ssh_opts)" "${args[@]}"
 }
 
+# A server restart kills in-flight downloads and generations (both run as
+# threads in the server) and forgets the job list. Refuse unless --force.
+refuse_if_busy() {
+    [ "${1:-}" = "--force" ] && return 0
+    local busy
+    busy="$(pod_ssh 'for e in models/manage/jobs status; do
+                         curl -s -m 5 localhost:8000/api/$e | grep -q "\"status\":\"running\"" && echo $e
+                     done' || true)"
+    if [ -n "$busy" ]; then
+        case "$busy" in *models/manage/jobs*) echo "fukpod: downloads are still running (fukpod downloads)" >&2 ;; esac
+        case "$busy" in *status*)             echo "fukpod: a generation is still running" >&2 ;; esac
+        die "this would restart FUK and stop them — wait, or add --force"
+    fi
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
     connect)
@@ -86,10 +102,12 @@ case "$cmd" in
         ;;
 
     restart)
+        refuse_if_busy "${1:-}"
         pod_ssh "$HERE/services.sh restart"
         ;;
 
     push-config)
+        refuse_if_busy "${1:-}"
         cfg="$REPO/fuk/config"
         data="$REPO/fuk/ui/data"
         [ -f "$cfg/defaults.json" ] || die "no $cfg/defaults.json"
@@ -114,7 +132,13 @@ case "$cmd" in
     prefetch)
         [ $# -gt 0 ] || die "usage: fukpod prefetch ltx2 ltx2:loras tool:ltx_hdr ..."
         pod_ssh "setsid $HERE/prefetch.sh $* >> $W/logs/prefetch.log 2>&1 < /dev/null &"
-        echo "started — follow with: fukpod logs prefetch"
+        echo "started — follow with: fukpod downloads"
+        ;;
+
+    downloads)
+        # Follow the server's download jobs (started by FUK_PREFETCH, fukpod
+        # prefetch or the Models tab) until they finish. Starts nothing.
+        pod_ssh -t "$HERE/prefetch.sh"
         ;;
 
     push|pull)
