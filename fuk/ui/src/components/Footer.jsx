@@ -21,6 +21,10 @@ export default function Footer({
   generatingLabel = 'Generating...',
   batchCount,
   onBatchCountChange,
+  // { checked, onChange, connected } — shown only on tabs whose job can run on
+  // the RunPod pod. Disabled (not hidden) while no pod is connected, so the
+  // option stays discoverable.
+  podToggle,
 }) {
   const [batchInput, setBatchInput] = useState(String(batchCount ?? 1));
   useEffect(() => { setBatchInput(String(batchCount ?? 1)); }, [batchCount]);
@@ -121,6 +125,22 @@ export default function Footer({
               title="Batch count"
             />
           </div>
+        )}
+        {podToggle && (
+          <label
+            className={`fuk-pod-toggle ${podToggle.connected ? '' : 'is-disabled'}`}
+            title={podToggle.connected
+              ? 'Send this job to the RunPod pod: inputs go up, results come back to this project'
+              : 'No pod connected — connect one in Utilities → Pod'}
+          >
+            <input
+              type="checkbox"
+              checked={!!podToggle.checked && !!podToggle.connected}
+              disabled={generating || !podToggle.connected}
+              onChange={e => podToggle.onChange(e.target.checked)}
+            />
+            Run on pod
+          </label>
         )}
         <button
           onClick={onGenerate}

@@ -741,6 +741,9 @@ class VideoGenerationRequest(BaseModel):
     # Which wording of a LoRA's inject text `#markers` expand to: close, medium
     # or wide, or a shot size the Blender addon measured. None = the default text.
     framing: Optional[str] = None
+    # Run this job on the connected RunPod pod instead of this machine
+    # (pod_bridge). The rest of the request is sent there unchanged.
+    remote: bool = False
 
 class GenerationResponse(BaseModel):
     generation_id: str
@@ -1760,8 +1763,13 @@ async def generate_video(request: VideoGenerationRequest, background_tasks: Back
         "created_at": datetime.now().isoformat()
     }
     
-    # Start background generation
-    background_tasks.add_task(run_video_generation, generation_id, request)
+    # Start background generation — here, or on the pod with the same body.
+    if request.remote:
+        body = request.model_dump(mode="json", exclude={"remote"})
+        background_tasks.add_task(pod_bridge.run_remote, generation_id,
+                                  "/api/generate/video", body, "video")
+    else:
+        background_tasks.add_task(run_video_generation, generation_id, request)
     
     return GenerationResponse(
         generation_id=generation_id,
@@ -2155,7 +2163,9 @@ async def health_check():
         "active_generations": len(active_generations),
         "backend": "diffsynth",
         "vendor_dir": str(VENDOR_DIR),
-        "output_root": str(OUTPUT_ROOT)
+        "output_root": str(OUTPUT_ROOT),
+        # Set in the RunPod image; lets a workstation see which build a pod runs.
+        "git_sha": os.environ.get("FUK_GIT_SHA"),
     }
 
 # ============================================================================
@@ -4298,10 +4308,16 @@ class _OutputCapture:
 # Task request model
 # ---------------------------------------------------------------------------
 
+# Tasks that can run on a pod. Each publishes its output folder on the job
+# record (gen_dir), which is what the bridge brings back.
+REMOTE_TASKS = {"hdr_video", "upscale_video"}
+
+
 class TaskRequest(BaseModel):
     """Generic task request — task_type + arbitrary payload dict."""
     task_type: str
     payload: dict = {}
+    remote: bool = False   # run on the connected pod (only REMOTE_TASKS)
 
 
 # ---------------------------------------------------------------------------
@@ -4334,9 +4350,19 @@ async def start_task(request: TaskRequest, background_tasks: BackgroundTasks):
         "updated_at": datetime.now().isoformat(),
     }
 
-    background_tasks.add_task(
-        _run_generic_task, generation_id, request.task_type, request.payload
-    )
+    if request.remote:
+        if request.task_type not in REMOTE_TASKS:
+            active_generations.pop(generation_id, None)
+            raise HTTPException(status_code=400,
+                                detail=f"'{request.task_type}' can't run on the pod "
+                                       f"(supported: {', '.join(sorted(REMOTE_TASKS))})")
+        body = {"task_type": request.task_type, "payload": request.payload}
+        background_tasks.add_task(pod_bridge.run_remote, generation_id,
+                                  "/api/task/start", body, request.task_type)
+    else:
+        background_tasks.add_task(
+            _run_generic_task, generation_id, request.task_type, request.payload
+        )
 
     return GenerationResponse(
         generation_id=generation_id,
@@ -4416,7 +4442,8 @@ async def _dispatch_task(task_type: str, payload: dict, generation_id: str) -> d
 
     # ---- Upscale (video) ----
     elif task_type == "upscale_video":
-        return await _forward_to_endpoint("/api/postprocess/upscale/video", payload)
+        return await _forward_to_endpoint("/api/postprocess/upscale/video",
+                                          {**payload, "generation_id": generation_id})
 
     # ---- SDR -> HDR (video) ----
     elif task_type == "hdr_video":
@@ -4486,6 +4513,21 @@ setup_model_manager_routes(
     generation_backend=generation_backend,
     log=log,
 )
+
+# RunPod bridge: "Run on pod" jobs + the Pod panel (see pod_bridge.py).
+import pod_bridge
+from pod_endpoints import setup_pod_routes
+
+pod_bridge.configure(
+    repo_root=ROOT_DIR.parent,
+    config_dir=CONFIG_DIR,
+    data_dir=UI_DIR / "data",
+    active_generations=active_generations,
+    resolve_input_path=resolve_input_path,
+    generation_backend=generation_backend,
+    log=log,
+)
+setup_pod_routes(app, generation_backend=generation_backend, log=log)
 
 
 async def _forward_to_endpoint(path: str, payload: dict) -> dict:

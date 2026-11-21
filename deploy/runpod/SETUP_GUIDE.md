@@ -2,8 +2,8 @@
 
 This takes you from nothing to running FUK video jobs on a rented GPU. It
 assumes you have never used Docker or RunPod. Part 1 explains the moving parts,
-Part 2 is one-time setup, Part 3 is what you do for each job, and Part 4 covers
-problems.
+Part 2 is one-time setup, Part 3 is the normal session (all from FUK's Pod
+panel), Part 4 the manual terminal workflow, and Part 5 covers problems.
 
 Budget about an hour for the first setup, most of it waiting on uploads and
 downloads. Each session after that takes about 5 minutes to get going.
@@ -122,26 +122,18 @@ again if the token expires.
 
 ```bash
 cd ~/ai/fuk
-FUK_IMAGE=ghcr.io/castlegreyscale/fuk-runpod deploy/runpod/build.sh
+FUK_IMAGE=ghcr.io/castlegreyscale/fuk-runpod deploy/runpod/build.sh --push
 ```
 
 - **First build:** 10–15 minutes. It runs all of `setup.sh` inside the image:
   the torch download, vendor clones and patches, SAM2 checkpoints, npm.
 - **Later builds:** if you only changed files in `deploy/`, about a minute.
   Changes anywhere else in FUK rerun the install.
-- **Commit first.** `build.sh` prints the tag it made, e.g. `c18d29f`. If you
-  have uncommitted changes, the tag ends in `-dirty`, so commit before building
-  an image you'll actually use.
-
-Push it, using the tag `build.sh` printed:
-
-```bash
-docker push ghcr.io/castlegreyscale/fuk-runpod:c18d29f
-docker push ghcr.io/castlegreyscale/fuk-runpod:latest
-```
-
-The first push uploads about 8GB. Later pushes only send the layers that
-changed.
+- **Commit first.** `--push` refuses to publish an image built from
+  uncommitted changes, because pods pull `:latest`. The image is tagged with
+  the commit, e.g. `c18d29f`. Add `--allow-dirty` only for a deliberate test.
+- **Pushing:** `--push` sends both the commit tag and `:latest`. The first push
+  uploads about 8GB; later pushes only send the layers that changed.
 
 **Check:** GitHub → your profile → **Packages** shows `fuk-runpod`, marked
 **Private**. If it says Public, open it → **Package settings** → change
@@ -222,7 +214,42 @@ need your HF account.
 Cost: about $0.07/GB/month, so ~$10.50/month for 150GB, whether or not a pod
 is running. Check RunPod's pricing page for current rates.
 
-### 2.10 Create the pod template
+### 2.10 Connect FUK to your RunPod account
+
+This lets FUK start and stop pods itself and create a correct template for
+you. You can then skip 2.11.
+
+1. **Create an API key:** RunPod → **Settings** → **API Keys** → create one
+   with **read and write** access. Copy it; RunPod shows it once.
+2. In FUK, open **Utilities → Pod**. The **RunPod** card opens its settings the
+   first time.
+3. **Fill in:**
+
+   | Setting | Value |
+   |---|---|
+   | API key | the key from step 1 (stored in `~/.config/fukpod/runpod.json`, readable only by you, never sent to a pod) |
+   | Image | `ghcr.io/castlegreyscale/fuk-runpod:latest` |
+   | Registry credential | `ghcr`, the name you gave it in 2.8 |
+   | GPUs, in order | one RunPod GPU id per line; the first with free capacity is used. Defaults: `NVIDIA H100 80GB HBM3`, `NVIDIA H100 NVL`, `NVIDIA H200` |
+   | Datacenters | empty for any, or e.g. `US-GA-2` |
+   | Network volume id | empty if you don't use one |
+   | Disk | 150 GB without a volume (the image plus the LTX weights) |
+   | Your SSH key | optional: your `~/.ssh/id_ed25519.pub` line, so `fukpod` also works |
+   | Auto-stop idle | minutes with no pod jobs before FUK stops the pod (default 20; 0 = never) |
+   | Pod safety net | minutes the pod waits, with no connection and nothing left to collect, before terminating itself (default 90; 0 = never) |
+
+4. **Save settings**, then **Create template**. FUK creates it with TCP port
+   22, no HTTP ports, its own SSH key, your `HF_TOKEN` secret, the prefetch
+   list and a CUDA 13.2 driver floor: everything 2.11 does by hand.
+
+FUK uses its **own SSH key** for pods (`~/.config/fukpod/id_ed25519`, made on
+first use, no passphrase). That's why the FUK server can connect without your
+ssh-agent. It's only ever authorised on your own pods.
+
+### 2.11 Create the pod template by hand (optional)
+
+Only needed if you don't use the Pod panel (2.10), for example to use `fukpod`
+on its own.
 
 **Templates** (or **My Templates**) → **New Template**.
 
@@ -265,9 +292,54 @@ Save.
 
 ---
 
-## Part 3: Each session
+## Part 3: Each session, from FUK
 
-### 3.1 Deploy a pod
+The normal way. Everything happens in your local FUK; the pod's UI and the
+terminal aren't needed.
+
+1. **Open a project.** Pod results land in the open project's cache, exactly
+   as local ones do.
+2. **Utilities → Pod → Start pod.** The card shows each stage: deploying,
+   starting (pulling the image, a few minutes on a fresh host), connecting,
+   ready. Connecting also pushes your configs, tags and seeds. Billing starts
+   here; the card shows the rate and the cost so far.
+3. **Tick "Run on pod"** next to the Generate button:
+   - **Video tab:** any video model. The button reads *Generate on Pod*.
+   - **Post-Processors tab:** SDR→HDR, and video upscales (SeedVR2).
+   The setting is remembered per tab and only applies while a pod is connected.
+4. **Generate as usual.** For each job, FUK:
+   - downloads any model, LoRA or HDR weights the pod lacks, and shows it in
+     the console (the first LTX job on a fresh pod spends ~5 minutes here)
+   - sends the inputs it points at (start images, control clips, your own
+     LoRAs) to the same paths on the pod
+   - runs the job there with **your local settings** (precision, VRAM preset),
+     showing progress and the pod's console in the normal progress window
+   - brings the result folder back into the project, where it appears in the
+     history like any local generation
+5. **Stop pod** when you're done. It refuses while a pod job is running or its
+   results haven't come back. **Force stop** overrides that and loses them.
+
+**If you forget to stop:** FUK stops the pod after the auto-stop idle time
+(default 20 minutes with no pod jobs). If FUK itself is closed or your machine
+goes offline, the pod terminates itself after the safety-net time (default 90
+minutes), but never while a result is still waiting to be collected.
+
+**Manual connect** (the same card, lower down) still works for a pod you
+started on RunPod's site: paste the IP and port from *SSH over exposed TCP*.
+Auto-stop and the cost display only apply to pods started from the panel.
+
+**Changing FUK code:** the pod runs the image, not your working tree. Commit,
+then `deploy/runpod/build.sh --push`, then start a new pod. The Status card
+shows the image build the pod is running.
+
+---
+
+## Part 4: Each session, by hand (fukpod)
+
+The original terminal workflow, still useful for debugging or for working in
+the pod's own UI. Parts 3 and 4 don't mix within a session; pick one.
+
+### 4.1 Deploy a pod
 
 1. **Pods** → **Deploy**.
 2. Choose **Secure Cloud**.
@@ -276,7 +348,7 @@ Save.
 5. **Template:** click *Change template* and choose `fuk`.
 6. **CUDA version filter**, if offered under extra filters: choose **13.2** or
    higher. The image's torch build needs a host driver that supports CUDA 13.2.
-   If that leaves no machines, see the CUDA entry in Part 4.
+   If that leaves no machines, see the CUDA entry in Part 5.
 7. **Deploy**.
 
 The first boot on a host downloads the image (8GB, a few minutes). After that,
@@ -284,7 +356,7 @@ FUK starts in under a minute.
 
 Billing runs from now until you **terminate**.
 
-### 3.2 Connect
+### 4.2 Connect
 
 On the pod, click **Connect** and find **SSH over exposed TCP**. It shows
 something like:
@@ -302,7 +374,7 @@ fukpod connect 203.0.113.7 40123
 - **Success:** `backend: … running`, `frontend: running`, `health: ok`.
 - **"Connection refused":** the pod is still booting. Wait 30 seconds and retry.
 
-### 3.3 First time on this volume: push your configs
+### 4.3 First time on this volume: push your configs
 
 ```bash
 fukpod push-config
@@ -315,7 +387,7 @@ restarts FUK there. Run it again whenever you change configs locally.
 Your workstation is the source of truth: this overwrites whatever config the
 pod had.
 
-### 3.4 Make sure the models are there
+### 4.4 Make sure the models are there
 
 With `FUK_PREFETCH` set, `push-config` starts the downloads. Watch them:
 
@@ -330,7 +402,7 @@ the UI.
 On later pods with the same volume, the weights are already there, and this
 step takes seconds.
 
-### 3.5 Open the UI
+### 4.5 Open the UI
 
 ```bash
 fukpod ui
@@ -340,7 +412,7 @@ Leave that terminal open; it **is** the tunnel. Browse to
 **http://localhost:3001**. It's FUK, running on the pod. Close the tunnel with
 Ctrl+C, and reopen it any time.
 
-### 3.6 Send your project up
+### 4.6 Send your project up
 
 In another terminal:
 
@@ -352,7 +424,7 @@ In the UI, open the project at the **same path** you use at home. Open the
 project **before** generating, so outputs land inside it: anything made with
 no project open goes to the pod's default cache instead.
 
-### 3.7 Work
+### 4.7 Work
 
 Generate as usual. Useful while it runs:
 
@@ -363,7 +435,7 @@ fukpod restart            # if FUK gets stuck
 fukpod ssh                # a shell on the pod, for poking around
 ```
 
-### 3.8 Bring results back
+### 4.8 Bring results back
 
 ```bash
 fukpod pull ~/Projects/projects/clientX
@@ -372,9 +444,9 @@ fukpod pull ~/Projects/projects/clientX
 This copies everything new in the project back to the same path locally. It
 adds and updates files and deletes nothing.
 
-### 3.9 Shut down: don't skip this
+### 4.9 Shut down: don't skip this
 
-1. Pull your results (3.8).
+1. Pull your results (4.8).
 2. In RunPod → **Pods** → your pod → **Terminate**.
 
 Terminate rather than Stop. Everything worth keeping is on the network volume,
@@ -399,13 +471,18 @@ fukpod pull ~/Projects/projects/clientX
 
 ---
 
-## Part 4: When something goes wrong
+## Part 5: When something goes wrong
 
 | Symptom | Likely cause / fix |
 |---|---|
-| Pod stuck on "pulling image" or an auth error | Registry credentials missing or wrong on the template (2.8, 2.10), or the `runpod-pull` token expired. |
-| `fukpod connect`: *Permission denied (publickey)* | Check the pod's **Logs** tab. `WARNING: no PUBLIC_KEY` means the template is missing the `PUBLIC_KEY` env var (2.10); add it and redeploy. Otherwise the agent may not have your key: run `ssh-add ~/.ssh/id_ed25519`. |
-| Connect tab shows only `ssh …@ssh.runpod.io`, with no IP or port | TCP port 22 isn't exposed in the template (2.10). That proxied SSH is a terminal only; `fukpod` needs the direct IP and port. |
+| **Start pod:** *No GPU available right now* | None of your preferred GPUs has free capacity (in your chosen datacenters). Add more GPU ids or datacenters in the panel's settings, or try again later. |
+| **Start pod** stuck on *starting* | The first start on a host pulls the 8GB image. Over ~10 minutes, check the pod's Logs tab on RunPod. The pod bills while starting; **Stop pod** works at any stage. |
+| **Run on pod** is greyed out | No pod is connected. Start one (Part 3) or use manual connect, then wait for the Status card to go green. |
+| A pod job fails with *Open a project first* | Pod results land in the open project's cache, so a project must be open. |
+| A pod job fails with *outside your home folder* | An input lives outside `$HOME`, so the pod can't see it. Move it into the project. |
+| Pod stuck on "pulling image" or an auth error | Registry credentials missing or wrong on the template (2.8; the Pod panel looks the credential up by the name in its settings), or the `runpod-pull` token expired. |
+| `fukpod connect`: *Permission denied (publickey)* | Check the pod's **Logs** tab. `WARNING: no PUBLIC_KEY` means the template has no SSH key: recreate it from the Pod panel (2.10), or add `PUBLIC_KEY` by hand (2.11), and redeploy. Otherwise the agent may not have your key: run `ssh-add ~/.ssh/id_ed25519`. |
+| Connect tab shows only `ssh …@ssh.runpod.io`, with no IP or port | TCP port 22 isn't exposed in the template (2.11; a template made by the Pod panel always has it). That proxied SSH is a terminal only; `fukpod` needs the direct IP and port. |
 | `fukpod connect`: *Connection refused* / timeout | Still booting, or TCP 22 isn't exposed in the template. |
 | `connect` works but `health: not answering` | FUK crashed at start. `fukpod logs` shows why; `fukpod logs ui` for the frontend. |
 | Generation fails with *CUDA driver version is insufficient* or `torch.cuda.is_available()` is False | The host's driver is too old for the image's CUDA 13.2 torch build. Deploy with the CUDA filter at 13.2+, or rebuild for older drivers: `FUK_TORCH_INDEX=cu126 FUK_IMAGE=ghcr.io/castlegreyscale/fuk-runpod deploy/runpod/build.sh`, then push. |

@@ -65,11 +65,12 @@ export async function startVideoGeneration(payload) {
  *                            interpolate, layers, layers_video, export_exr, export_exr_sequence
  * @param {object} payload  - Task-specific parameters (same shape as the original endpoint body)
  */
-export async function startTask(taskType, payload) {
+export async function startTask(taskType, payload, { remote = false } = {}) {
   const res = await fetch(`${API_URL}/task/start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task_type: taskType, payload })
+    // remote: run on the connected RunPod pod (hdr_video / upscale_video only)
+    body: JSON.stringify({ task_type: taskType, payload, remote })
   });
 
   if (!res.ok) {

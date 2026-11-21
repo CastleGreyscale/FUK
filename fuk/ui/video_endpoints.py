@@ -98,6 +98,9 @@ class VideoUpscaleRequest(BaseModel):
     resolution_cap: int = 1920   # upper bound on any output edge
     seed: int = 42
     memory_mode: str = "auto"    # "auto" walks the escalation ladder
+    # Task id from /api/task/start. Lets the endpoint publish where it writes,
+    # which is how a pod run knows which directory to bring back.
+    generation_id: Optional[str] = None
     # Frames crossfaded between batches. -1 derives it from frame_window; 0
     # disables blending and makes every batch boundary a visible step.
     temporal_overlap: int = -1
@@ -187,7 +190,13 @@ def setup_video_routes(
     from core.preprocessors.crypto import CryptoPreprocessor
     
     video_processor = VideoProcessor()
-    
+
+    def _record_gen_dir(generation_id, gen_dir) -> None:
+        """Publish a task's output directory on its job record (pod runs pull it)."""
+        gen = (active_generations or {}).get(generation_id or "")
+        if gen is not None:
+            gen["gen_dir"] = str(gen_dir)
+
     # ==================================================================
     # Shared model string -> enum maps (defined once, used everywhere)
     # ==================================================================
@@ -721,6 +730,7 @@ def setup_video_routes(
             
             # Create output directory
             gen_dir = get_generation_output_dir(f"upscale_video_{request.scale}x")
+            _record_gen_dir(request.generation_id, gen_dir)
             
             output_mode = OutputMode.SEQUENCE if request.output_mode == "sequence" else OutputMode.MP4
             
@@ -851,6 +861,7 @@ def setup_video_routes(
                                  f"memory mode: {request.memory_mode}")
 
             gen_dir = get_generation_output_dir("hdr_video")
+            _record_gen_dir(request.generation_id, gen_dir)
             # Upstream names the EXR folder after this: hdr_<colourspace>_exr/
             hlg_path = gen_dir / "hdr.mp4"
 

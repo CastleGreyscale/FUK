@@ -2,8 +2,11 @@
 # Build the FUK RunPod image.
 #
 #   deploy/runpod/build.sh                 # tag fuk-runpod:<sha>, plus :latest
-#   FUK_IMAGE=ghcr.io/you/fuk-runpod deploy/runpod/build.sh
+#   FUK_IMAGE=ghcr.io/you/fuk-runpod deploy/runpod/build.sh --push
 #   FUK_TORCH_INDEX=cu126 deploy/runpod/build.sh   # for hosts with older drivers
+#
+#   --push          push both tags once built (registry login needed)
+#   --allow-dirty   let --push publish an image built from uncommitted changes
 #
 # The build context is exactly the files git can see — tracked plus untracked
 # but not ignored — taken from the working tree. That keeps venvs, models and
@@ -11,12 +14,30 @@
 # A dirty tree is tagged <sha>-dirty so an image never claims a commit it isn't.
 set -euo pipefail
 
+PUSH=0
+ALLOW_DIRTY=0
+for arg in "$@"; do
+    case "$arg" in
+        --push) PUSH=1 ;;
+        --allow-dirty) ALLOW_DIRTY=1 ;;
+        *) echo "unknown option: $arg" >&2; exit 1 ;;
+    esac
+done
+
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 
 IMAGE="${FUK_IMAGE:-fuk-runpod}"
 SHA="$(git rev-parse --short HEAD)"
 if [ -n "$(git status --porcelain)" ]; then
     SHA="$SHA-dirty"
+fi
+
+# Checked before the build, not after: a 10-minute build that can't be pushed
+# is a waste. Pods pull :latest, so a dirty image would become what they run.
+if [ "$PUSH" = 1 ] && [[ "$SHA" == *-dirty ]] && [ "$ALLOW_DIRTY" = 0 ]; then
+    echo "✗ Uncommitted changes — commit first, or add --allow-dirty to push anyway." >&2
+    git status --short >&2
+    exit 1
 fi
 
 echo "→ Building $IMAGE:$SHA (torch index ${FUK_TORCH_INDEX:-cu132})"
@@ -37,4 +58,11 @@ git ls-files -z --cached --others --exclude-standard --deduplicate \
 
 echo ""
 echo "✓ Built $IMAGE:$SHA"
-echo "  Push with:  docker push $IMAGE:$SHA && docker push $IMAGE:latest"
+
+if [ "$PUSH" = 1 ]; then
+    docker push "$IMAGE:$SHA"
+    docker push "$IMAGE:latest"
+    echo "✓ Pushed $IMAGE:$SHA and :latest"
+else
+    echo "  Push with:  $0 --push   (or: docker push $IMAGE:$SHA && docker push $IMAGE:latest)"
+fi

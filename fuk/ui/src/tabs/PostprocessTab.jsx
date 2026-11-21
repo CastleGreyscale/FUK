@@ -17,6 +17,7 @@ import GenerationModal from '../components/GenerationModal';
 import { useGeneration } from '../hooks/useGeneration';
 import { startTask } from '../utils/api';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { usePod } from '../hooks/usePod';
 import { buildImageUrl } from '../utils/constants';
 import { useVideoPlayback } from '../hooks/useVideoPlayback';
 import Footer from '../components/Footer';
@@ -67,6 +68,8 @@ const DEFAULT_SETTINGS = {
 export default function PostprocessTab({ config, activeTab, setActiveTab, project, playbackSpeed }) {
   // Settings (localStorage fallback)
   const [localSettings, setLocalSettings] = useLocalStorage('fuk_postprocess_settings', DEFAULT_SETTINGS);
+  const pod = usePod();
+  const [runOnPod, setRunOnPod] = useLocalStorage('fuk_postprocess_run_on_pod', false);
   const videoRef = useVideoPlayback(playbackSpeed);
   
   const settings = useMemo(() => {
@@ -370,7 +373,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         };
       }
 
-      const data = await startTask(taskType, payload);
+      // Only video upscales go to the pod; still images stay local.
+      const remote = isVideo && runOnPod && !!pod.connected;
+      const data = await startTask(taskType, payload, { remote });
       startGeneration(data.generation_id);
     } catch (err) {
       console.error('[PostProcess] Upscale error:', err);
@@ -418,7 +423,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         high_quality: settings.hdrHighQuality,
         memory_mode: settings.hdrMemoryMode,
         seed: settings.hdrSeed,
-      });
+      }, { remote: runOnPod && !!pod.connected });
       startGeneration(data.generation_id);
     } catch (err) {
       console.error('[PostProcess] HDR error:', err);
@@ -513,7 +518,11 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
     }));
   }, [genResult]);
 
-  const canProcess = sourceInput && !generating && (activeProcess !== 'hdr' || (isVideo && hdrAvailable));
+  const canProcess = sourceInput && !generating && (activeProcess !== 'hdr'
+    || (isVideo && (hdrAvailable || (runOnPod && !!pod.connected))));
+  // Jobs that can run on the pod: SDR→HDR and video upscales (SeedVR2 above
+  // all). hdrAvailable reflects *this* machine; the pod fetches its own weights.
+  const podCapable = isVideo && (activeProcess === 'hdr' || activeProcess === 'upscale');
   const inputAspectRatio = inputDimensions.width / inputDimensions.height;
   const inputAspectStyle = { '--preview-aspect': inputAspectRatio };
 
@@ -1218,6 +1227,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         onGenerate={handleProcess}
         onCancel={cancel}
         canGenerate={canProcess}
+        podToggle={podCapable
+          ? { checked: runOnPod, onChange: setRunOnPod, connected: !!pod.connected }
+          : undefined}
         generateLabel={activeProcess === 'upscale' ? (isVideo ? 'Upscale Video' : 'Upscale')
           : activeProcess === 'hdr' ? 'Convert to HDR' : 'Interpolate'}
         generatingLabel={activeProcess === 'upscale' ? (isVideo ? 'Upscaling Video...' : 'Upscaling...')

@@ -52,7 +52,9 @@ python3 "$HERE/pod_paths.py" "$W"
 # Processes started over SSH (fukpod restart) don't see the container's env.
 : > "$W/.pod_env"
 chmod 600 "$W/.pod_env"
-for var in HF_TOKEN FUK_PREFETCH FUK_GIT_SHA; do
+# RUNPOD_POD_ID / RUNPOD_API_KEY: RunPod puts them in every pod; watchdog.sh
+# uses them to terminate the pod.
+for var in HF_TOKEN FUK_PREFETCH FUK_GIT_SHA FUK_POD_IDLE_MIN RUNPOD_POD_ID RUNPOD_API_KEY; do
     if [ -n "${!var:-}" ]; then
         printf '%s=%q\n' "$var" "${!var}" >> "$W/.pod_env"
     fi
@@ -77,7 +79,10 @@ fi
 ssh-keygen -A > /dev/null
 mkdir -p /run/sshd
 # Key-only. Port forwarding stays on: it's how the UI is reached.
-/usr/sbin/sshd -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password
+# ClientAlive drops a vanished client within ~3 min, so watchdog.sh sees the
+# workstation is gone instead of a half-open session that looks busy for hours.
+/usr/sbin/sshd -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password \
+    -o ClientAliveInterval=60 -o ClientAliveCountMax=3
 
 # ── FUK ──────────────────────────────────────────────────────────────────────
 "$HERE/services.sh" start
@@ -94,6 +99,9 @@ if [ -n "${FUK_PREFETCH:-}" ]; then
         echo "[pod] FUK_PREFETCH waits for your configs — it starts after: fukpod push-config"
     fi
 fi
+
+# Safety net for a workstation that disappears with the pod running.
+setsid "$HERE/watchdog.sh" >> "$W/logs/watchdog.log" 2>&1 < /dev/null &
 
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null \
     | sed 's/^/[pod] GPU: /'

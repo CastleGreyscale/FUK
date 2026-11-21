@@ -25,6 +25,7 @@ import SeedControl from '../components/SeedControl';
 import GenerationModal from '../components/GenerationModal';
 import { useGeneration } from '../hooks/useGeneration';
 import { useLocalStorage } from '../../src/hooks/useLocalStorage';
+import { usePod } from '../../src/hooks/usePod';
 import { useSavedSeeds } from '../hooks/useSavedSeeds';
 import { useVideoPlayback } from '../hooks/useVideoPlayback';
 import { startVideoGeneration } from '../../src/utils/api';
@@ -152,6 +153,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   
   // Fallback localStorage for when no project is loaded
   const [localFormData, setLocalFormData] = useLocalStorage('fuk_video_settings', initialDefaults);
+  // "Run on pod": remembered per tab, only honoured while a pod is connected.
+  const pod = usePod();
+  const [runOnPod, setRunOnPod] = useLocalStorage('fuk_video_run_on_pod', false);
 
   // Sampling defaults for a model's own family. `defaults.video` supplies the
   // shared UI shape (scale factor, seed mode, batch count); this overlays the
@@ -677,6 +681,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
             frame: f.frame,
           }))
         : null,
+      remote: !!(runOnPod && pod.connected),
     };
 
     // Build seed queue for batch
@@ -2030,7 +2035,8 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
           && !outpaintNothingToFill
           && !outpaintSourceUnread
           && clashingFrames.length === 0}
-        generateLabel="Generate Video"
+        generateLabel={runOnPod && pod.connected ? 'Generate on Pod' : 'Generate Video'}
+        podToggle={{ checked: runOnPod, onChange: setRunOnPod, connected: !!pod.connected }}
         generatingLabel={batchProgress ? `Generating ${batchProgress.current}/${batchProgress.total}...` : 'Generating...'}
         batchCount={formData.batchCount}
         onBatchCountChange={(val) => setFormData(prev => ({ ...prev, batchCount: val }))}

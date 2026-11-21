@@ -10,6 +10,7 @@ import LoraDatasetBuilder from './LoraDatasetBuilder';
 import ImageDescribeTool from './ImageDescribeTool';
 import ThreeDReconstruct from './ThreeDReconstruct';
 import ModelManager from './ModelManager';
+import PodPanel from './PodPanel';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { browseDirectory } from '../utils/fileBrowser';
 import { snapFrames, snapDimension } from '../utils/helpers.js';
@@ -631,6 +632,7 @@ function SpecTool({ config }) {
 
 const SUB_TABS = [
   { key: 'models', label: 'Models' },
+  { key: 'pod', label: 'Pod' },
   { key: 'spec', label: 'Spec Tool' },
   { key: 'lora', label: 'LoRA Dataset Builder' },
   { key: 'describe', label: 'Describe & Tag' },
@@ -664,6 +666,7 @@ export default function UtilitiesTab({ activeTab, setActiveTab, config, project 
       {/* Sub-tab content */}
       <div className="utilities-subtab-content">
         {subTab === 'models' && <ModelManager />}
+        {subTab === 'pod' && <PodPanel />}
         {subTab === 'spec' && <SpecTool config={config} />}
         {subTab === 'lora' && <LoraDatasetBuilder config={config} />}
         {subTab === 'describe' && <ImageDescribeTool project={project} />}

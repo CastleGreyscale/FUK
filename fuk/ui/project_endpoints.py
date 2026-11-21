@@ -585,6 +585,33 @@ async def set_folder(data: dict = Body(...)):
         "projectInfo": get_current_project_info()
     }
 
+@router.post("/adopt")
+async def adopt_project(data: dict = Body(...)):
+    """Take on another FUK's open project as-is: folder plus in-memory shot state.
+
+    Used by pod runs (pod_bridge). The workstation's project is what counts, so
+    the pod mirrors it exactly rather than auto-loading whichever shot file on
+    its side is newest. Nothing is written except the cache folder.
+    """
+    global _project_folder, _project_state, _cache_root
+
+    folder = Path(data.get("folder") or "")
+    if not data.get("folder") or not folder.is_dir():
+        raise HTTPException(status_code=404, detail=f"Project folder not on this machine: {folder}")
+
+    _project_folder = folder
+    _cache_root = folder / "cache"
+    _cache_root.mkdir(exist_ok=True, parents=True)
+    if data.get("state") is not None:
+        _project_state = data["state"]
+
+    return {
+        "folder": str(folder),
+        "cacheRoot": str(_cache_root),
+        "projectCache": str(get_project_cache_dir()),
+        "projectInfo": get_current_project_info(),
+    }
+
 @router.get("/current")
 async def get_current():
     """Get current project folder"""

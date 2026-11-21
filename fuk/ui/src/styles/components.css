@@ -154,6 +154,26 @@
 }
 
 /* ============================================================================
+ * RUN ON POD TOGGLE (footer)
+ * ========================================================================== */
+
+.fuk-pod-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  user-select: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fuk-pod-toggle.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ============================================================================
  * BADGES
  * ========================================================================== */
 

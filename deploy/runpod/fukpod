@@ -35,12 +35,14 @@ load_pod() {
 # Pods are short-lived and RunPod reuses ip:port across them, so host keys
 # change all the time. Keep them in a private known_hosts that `connect` resets,
 # rather than training yourself to ignore warnings in the real one.
-# FUKPOD_SSH_OPTS adds to it, e.g. FUKPOD_SSH_OPTS="-i ~/.ssh/runpod".
+# The pod-only key FUK creates (Pod panel) is offered when present, alongside
+# your agent's keys. FUKPOD_SSH_OPTS adds to it, e.g. FUKPOD_SSH_OPTS="-i ~/.ssh/runpod".
 ssh_opts() {
     echo -p "$POD_PORT" \
         -o UserKnownHostsFile="$KNOWN_HOSTS" \
         -o StrictHostKeyChecking=accept-new \
         -o ServerAliveInterval=30 \
+        $( [ -f "$STATE/id_ed25519" ] && echo -i "$STATE/id_ed25519" ) \
         ${FUKPOD_SSH_OPTS:-}
 }
 

@@ -25,6 +25,9 @@ who has a proxy URL can reach it. That matters for client footage.
 | `pod_paths.py` | pod | Rewrites your home paths in pushed configs to pod paths |
 | `prefetch.sh` | pod | Starts downloads through FUK's Models-tab API |
 | `fukpod` | your machine | connect, tunnel, push/pull, logs, restart, prefetch |
+| `watchdog.sh` | pod | Terminates an idle pod whose workstation vanished, never with results uncollected |
+| `fuk/ui/pod_bridge.py` | your machine (FUK server) | "Run on pod": push inputs, run the job on the pod, relay progress, pull results |
+| `fuk/ui/runpod_api.py` | your machine (FUK server) | Start / Stop pods and create the template via RunPod's API; cost; idle auto-stop |
 
 ## One-time setup
 
@@ -68,7 +71,14 @@ who has a proxy URL can reach it. That matters for client footage.
 7. **Put `fukpod` on your PATH**:
    `ln -s ~/ai/fuk/deploy/runpod/fukpod ~/.local/bin/fukpod`
 
-## Each session
+## Each session, from FUK (normal)
+
+In FUK: **Utilities → Pod → Start pod**, tick **Run on pod** on the Video or
+Post-Processors tab, generate as usual, then **Stop pod**. Inputs go up and
+results come back into the open project automatically. See SETUP_GUIDE.md,
+Part 3.
+
+## Each session, by hand (fukpod)
 
 ```bash
 # Deploy a pod from the template with the volume attached, then copy the

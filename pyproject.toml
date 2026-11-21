@@ -113,6 +113,9 @@ dependencies = [
     "tqdm>=4.67.0",
     "omegaconf>=2.3.0",
     "requests>=2.32.0",
+    # The RunPod bridge (fuk/ui/pod_bridge.py, runpod_api.py): pod API calls and
+    # the progress stream. Was only present transitively before.
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
