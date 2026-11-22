@@ -78,10 +78,14 @@ def load_settings() -> Dict[str, Any]:
 def save_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
     data = load_settings()
     data.update({k: v for k, v in changes.items() if k in DEFAULTS})
-    pod_bridge.STATE.mkdir(parents=True, exist_ok=True)
+    pod_bridge.STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = SETTINGS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    os.chmod(tmp, 0o600)
+    tmp.unlink(missing_ok=True)
+    # Created 0600 from the start: writing first and chmod-ing after would leave
+    # the API key world-readable for a moment.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
     tmp.replace(SETTINGS_FILE)
     return data
 
