@@ -44,7 +44,10 @@ DEFAULTS: Dict[str, Any] = {
     "gpu_types": ["NVIDIA H100 80GB HBM3", "NVIDIA H100 NVL", "NVIDIA H200"],
     "data_center_ids": [],              # e.g. ["US-GA-2"]; empty lets RunPod choose
     "network_volume_id": "",            # optional; mounted at /workspace
-    "disk_gb": 150,                     # container disk when there's no volume
+    # Container disk when there's no volume: image ~21GB + LTX ~95GB + the
+    # SDR→HDR transformer 42GB. 150 left no room for a retry; the extra costs
+    # a fraction of a cent an hour.
+    "disk_gb": 200,
     "prefetch": "ltx2 ltx2:loras tool:ltx_hdr",
     "personal_public_key": "",          # optional, for `fukpod` with your own key
     "idle_minutes": 20,                 # local auto-stop; 0 disables
@@ -336,12 +339,16 @@ def stop(force: bool = False) -> Dict[str, Any]:
         if waiting:
             raise RunPodError(f"{len(waiting)} pod job(s) are still running or coming back. "
                               f"Wait for them, or force the stop and lose their results.")
+        # Downloads don't hold a stop: weights can always be fetched again, and
+        # a throttled one (ModelScope) can crawl for an hour. A job waiting on
+        # a download is already caught by unpulled_jobs() above.
         try:
-            busy = pod_bridge.pod_busy()
+            busy = [b for b in pod_bridge.pod_busy() if b != "downloads"]
         except Exception:                 # noqa: BLE001 — an unreachable pod isn't busy
             busy = []
         if busy:
-            raise RunPodError(f"The pod is busy with {' and '.join(busy)}. Force to stop anyway.")
+            raise RunPodError(f"The pod is busy with {' and '.join(busy)} (started in its own UI?). "
+                              f"Force to stop anyway.")
 
     with _lock:
         info = _pod_info(pod_id)
@@ -406,7 +413,8 @@ def _idle_watch() -> None:
             if not limit or not _our_pod_id() or _progress.get("stage") in ("deploying", "starting", "connecting"):
                 _touch_activity()
                 continue
-            if unpulled_jobs() or pod_bridge.pod_busy():
+            # Not downloads: a crawling one would keep an idle pod billing forever.
+            if unpulled_jobs() or [b for b in pod_bridge.pod_busy() if b != "downloads"]:
                 _touch_activity()
                 continue
             if time.time() - _last_activity >= limit:

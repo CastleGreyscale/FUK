@@ -8,7 +8,7 @@
 #
 # Idle means, for FUK_POD_IDLE_MIN minutes (default 90, 0 disables):
 #   - no SSH connection (the workstation's bridge keeps one open while it runs)
-#   - no generation, task or download running in FUK
+#   - no generation or task running in FUK (downloads alone don't count)
 #
 # Never terminates while any generation folder under the mirrored home has a
 # metadata.json but neither .pulled (the bridge brought it back) nor
@@ -38,7 +38,8 @@ busy() {
     # SSH sessions, including the workstation bridge's persistent one.
     [ "$(ss -Htn state established '( sport = :22 )' 2>/dev/null | wc -l)" -gt 0 ] && return 0
     curl -s -m 5 localhost:8000/api/status | grep -qE '"status":"(queued|running)"' && return 0
-    curl -s -m 5 localhost:8000/api/models/manage/jobs | grep -q '"status":"running"' && return 0
+    # Downloads alone don't count: a throttled one can crawl for hours, and the
+    # weights can always be fetched again. A job waiting on one is in /api/status.
     return 1
 }
 

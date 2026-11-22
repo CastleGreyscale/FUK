@@ -233,7 +233,7 @@ you. You can then skip 2.11.
    | GPUs, in order | one RunPod GPU id per line; the first with free capacity is used. Defaults: `NVIDIA H100 80GB HBM3`, `NVIDIA H100 NVL`, `NVIDIA H200` |
    | Datacenters | empty for any, or e.g. `US-GA-2` |
    | Network volume id | empty if you don't use one |
-   | Disk | 150 GB without a volume (the image plus the LTX weights) |
+   | Disk | 200 GB without a volume (image ~21GB + LTX ~95GB + the SDR→HDR transformer 42GB) |
    | Your SSH key | optional: your `~/.ssh/id_ed25519.pub` line, so `fukpod` also works |
    | Auto-stop idle | minutes with no pod jobs before FUK stops the pod (default 20; 0 = never) |
    | Pod safety net | minutes the pod waits, with no connection and nothing left to collect, before terminating itself (default 90; 0 = never) |
