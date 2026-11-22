@@ -77,6 +77,7 @@
                         <a href="#exr-export" class="sidebar-link">EXR Export</a>
                         <a href="#lora-dataset-builder" class="sidebar-link">LoRA Dataset Builder</a>
                         <a href="#threed-reconstruction" class="sidebar-link">3D Reconstruction</a>
+                        <a href="#cloud-gpu" class="sidebar-link">Cloud GPU (RunPod)</a>
                     </div>
                 </div>
 
@@ -224,7 +225,7 @@
                 </div>
 
                 <h3>First Launch</h3>
-                <p>On first launch FUK will verify model paths and report any missing files. The server runs at <code>http://localhost:8000</code> by default (easily changed if needed). If a model fails to load it will appear grayed out in the model selector — check the terminal output for the specific error.</p>
+                <p>On first launch FUK will verify model paths and report any missing files. The server runs at <code>http://localhost:8000</code> and only accepts connections from this machine. To use FUK from another device on your network, start it with <code>./start.sh --lan</code>. FUK has no login, so do that only on networks you trust. If a model fails to load it will appear grayed out in the model selector — check the terminal output for the specific error.</p>
 
                 <div class="wiki-note">
                     <p>See the <a href="https://github.com/CastleGreyscale/FUK" target="_blank">GitHub README</a> for the complete and up-to-date installation instructions, including Windows/WSL2 setup.</p>
@@ -1170,6 +1171,132 @@
                 <p>The endpoint accepts an arbitrary list of images, so a multi-camera capture rig feeds the same multi-view path with no architectural changes — the rig simply becomes another input source alongside the file browser and Dataset Builder.</p>
             </div>
 
+            <!-- Cloud GPU (RunPod) -->
+            <div class="wiki-section" id="cloud-gpu">
+                <h2>Cloud GPU (RunPod)</h2>
+                <p>Sends individual heavy jobs to a GPU rented on <a href="https://www.runpod.io/" target="_blank">RunPod</a>, without leaving your local FUK. Tick <strong>Run on pod</strong> next to Generate and that job runs on the pod: FUK sends the inputs up, shows progress and the pod's console in the usual progress window, and brings the results back into your project, where they appear in the history like any local generation. Everything else stays on your machine.</p>
+                <p>Video is where a 24GB card struggles. On an H100 80GB the whole LTX-2.5 transformer stays on the GPU instead of streaming from system RAM:</p>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>LTX-2.5, 30 steps, bf16</th><th>RTX 4090</th><th>H100 80GB (pod)</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>1920&times;1088, 121 frames (5 s)</td><td>14.2 min</td><td>6.4 min (2.2&times;)</td></tr>
+                        <tr><td>2048&times;1152, 241 frames (10 s)</td><td>~45 min (estimated)</td><td>17.9 min</td></tr>
+                    </tbody>
+                </table>
+                <p>RunPod bills per second while a pod exists, whether or not it is busy. At about $4.40/hr for an H100, the 1080p clip above costs around $0.50 of GPU time.</p>
+
+                <h3>What Can Run on a Pod</h3>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Tab</th><th>Jobs</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><a href="#video-panel">Video</a></td><td>Every video model. The button reads <em>Generate on Pod</em> while the box is ticked</td></tr>
+                        <tr><td><a href="#postprocess-panel">Postprocess</a></td><td><a href="#sdr-to-hdr">SDR &rarr; HDR</a> and video upscales, SeedVR2 above all</td></tr>
+                    </tbody>
+                </table>
+                <p>Image generation, preprocessors, layers and export stay local. The checkbox is remembered per tab, and only applies while a pod is connected.</p>
+
+                <h3>What You Need on the RunPod Side</h3>
+                <p>This part is yours to set up once; FUK does not create accounts or credentials. RunPod's own documentation covers each step:</p>
+                <ol>
+                    <li><strong>A RunPod account with credit.</strong></li>
+                    <li><strong>The FUK image in a private container registry.</strong> Build and push it from the repo with <code>FUK_IMAGE=&lt;registry&gt;/&lt;name&gt; deploy/runpod/build.sh --push</code>. It contains FUK's source, so keep it private; <a href="https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry" target="_blank">GitHub's container registry</a> works well. <code>--push</code> refuses to publish uncommitted changes, because pods pull <code>:latest</code>.</li>
+                    <li><strong>Three items under RunPod's <a href="https://docs.runpod.io/get-started/credentials" target="_blank">credentials</a>:</strong>
+                        <ul>
+                            <li>A <strong>container registry credential</strong> so RunPod can pull your private image. A read-only registry token is enough.</li>
+                            <li>A <a href="https://docs.runpod.io/pods/templates/secrets" target="_blank">secret</a> named <code>hf_token</code> holding a read-only <a href="https://huggingface.co/docs/hub/security-tokens" target="_blank">Hugging Face token</a>. Accept the licences of any gated repos you use with that account.</li>
+                            <li>An <strong>API key</strong> for FUK, with REST access limited to <em>Pods: read/write</em>, <em>Templates: read/write</em> and <em>Secrets: read</em>. Secrets read only returns names, which FUK uses to find your registry credential. Nothing else is needed: leave Billing, Serverless and GraphQL off.</li>
+                        </ul>
+                    </li>
+                    <li><strong>Optional:</strong> a <a href="https://docs.runpod.io/storage/network-volumes" target="_blank">network volume</a>, so weights persist between pods. Without one, each pod fetches its weights fresh (see <a href="#cloud-gpu-weights">Weights</a>).</li>
+                </ol>
+
+                <h3>Setup in FUK</h3>
+                <ol>
+                    <li>Open <strong>Utilities &rarr; Pod</strong> and expand the RunPod card's settings</li>
+                    <li>Enter the API key, your image name and the registry credential's name, then <strong>Save settings</strong></li>
+                    <li>Click <strong>Create template</strong>. FUK creates a RunPod template with everything set correctly: TCP port 22 only, its own SSH key, your <code>hf_token</code> secret, the prefetch list, and a CUDA 13.2 driver floor to match the image's PyTorch build</li>
+                </ol>
+
+                <h4>Pod panel settings</h4>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Setting</th><th>Description</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>GPUs, in order</td><td>RunPod GPU type ids, tried in turn until one has capacity. Default: <code>NVIDIA H100 80GB HBM3</code>, <code>NVIDIA H100 NVL</code>, <code>NVIDIA H200</code>. Anything with 80GB+ works, e.g. <code>NVIDIA H100 PCIe</code>, <code>NVIDIA A100-SXM4-80GB</code>, <code>NVIDIA RTX PRO 6000 Blackwell Server Edition</code></td></tr>
+                        <tr><td>Datacenters</td><td>Empty lets RunPod choose; or e.g. <code>US-GA-2</code>. Must include the volume's datacenter if you use one</td></tr>
+                        <tr><td>Network volume id</td><td>Optional; mounted at <code>/workspace</code></td></tr>
+                        <tr><td>Disk</td><td>Container disk without a volume. 200GB holds the image, LTX-2.5 and the SDR &rarr; HDR transformer with room to spare</td></tr>
+                        <tr><td>Prefetch</td><td>What to fetch as soon as a pod connects. Default <code>ltx2 ltx2:loras tool:ltx_hdr</code></td></tr>
+                        <tr><td>Auto-stop idle</td><td>Minutes with no pod jobs before FUK stops the pod. Default 20; 0 disables</td></tr>
+                        <tr><td>Pod safety net</td><td>Minutes the pod waits before terminating itself if FUK goes away. Default 90; 0 disables</td></tr>
+                    </tbody>
+                </table>
+                <p>Changing a setting that ends up in the template (image, disk, prefetch, safety net) needs <strong>Recreate template</strong>.</p>
+
+                <h3>Each Session</h3>
+                <ol>
+                    <li>Open a project. Pod results land in the open project's cache</li>
+                    <li><strong>Utilities &rarr; Pod &rarr; Start pod.</strong> The panel shows each stage: deploying, starting (the host pulls the 8GB image; a few minutes the first time), connecting, ready. Connecting also pushes your configs, tags and seeds. Billing starts at <em>deploying</em>, and the panel shows the rate and the cost so far</li>
+                    <li>Tick <strong>Run on pod</strong> and generate as usual. Your local settings apply, including <a href="#precision">precision</a> and <a href="#vram-management">VRAM preset</a></li>
+                    <li><strong>Stop pod</strong> when done. It refuses while a pod job is still running or its results haven't come back; <em>Force stop</em> overrides that and loses them</li>
+                </ol>
+
+                <h3 id="cloud-gpu-weights">Weights</h3>
+                <p>A pod without a volume starts empty. Before a job runs, FUK makes sure its weights are there, and the template's prefetch list starts this straight after connecting:</p>
+                <ul>
+                    <li>Weights on <strong>Hugging Face</strong> download on the pod, which is fast. LTX-2.5 took about 5 minutes</li>
+                    <li>Weights that exist <strong>only on ModelScope</strong> are uploaded from your own models folder. ModelScope throttles RunPod to around 1MB/s, so a home upload at ~10MB/s is far quicker. You need a local copy, which you have for anything you have run locally</li>
+                </ul>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Model</th><th>Uploaded from your machine</th><th>At ~10MB/s</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>LTX-2.5</td><td><code>DiffSynth-Studio/LTX-2.5-Repackage</code>: text post-modules + tokenizer, 6.3GB</td><td>~11 min</td></tr>
+                        <tr><td>Wan 2.2 (all three)</td><td><code>DiffSynth-Studio/Wan-Series-Converted-Safetensors</code>: T5 text encoder + VAE, 11.6GB</td><td>~20 min</td></tr>
+                        <tr><td>Qwen-Video-Edit</td><td>The Wan VAE, 0.25GB</td><td>seconds</td></tr>
+                    </tbody>
+                </table>
+                <p>Progress shows in the job's console, and as <em>Preparing models</em> on the Pod panel. A half-uploaded file is never treated as present, and an interrupted upload resumes. Your own LoRAs are sent the same way when a job uses them.</p>
+
+                <h3>How It Works</h3>
+                <ul>
+                    <li><strong>SSH only.</strong> The pod exposes nothing but SSH. FUK talks to the pod's FUK through a tunnel, and its UI is never published on a public URL</li>
+                    <li><strong>Mirrored paths.</strong> The pod links your home folder path onto its disk, so <code>~/Projects/clientX</code> is the same path on both machines. Inputs go up to identical paths, the unchanged request is sent to the pod's FUK, and project files keep working in both directions</li>
+                    <li><strong>Same numbering.</strong> Output folder numbers (<code>video_007</code> and so on) are reserved across both machines, so a pod result never collides with a local one made meanwhile</li>
+                    <li><strong>Resilient.</strong> A dropped connection doesn't lose the job. It keeps running on the pod, and FUK reconnects, then follows or collects it</li>
+                    <li><strong>Configs follow you.</strong> When your local configs change, the next job pushes them first. Paths are rewritten for the pod</li>
+                </ul>
+
+                <h3>Cost Safety</h3>
+                <ul>
+                    <li><strong>Stop is guarded:</strong> it won't terminate while a pod job is running or its results are still on the pod</li>
+                    <li><strong>Auto-stop:</strong> FUK stops a pod that has had no pod jobs for the idle time (default 20 minutes)</li>
+                    <li><strong>Safety net:</strong> if FUK or your machine disappears, the pod terminates itself after 90 idle minutes. It never does so while a result is still waiting to be collected</li>
+                    <li>Downloads alone don't count as activity, so a slow one can't keep an idle pod billing</li>
+                </ul>
+
+                <h3>Security</h3>
+                <ul>
+                    <li>FUK listens on <code>localhost</code> only by default. It has no login, and the Pod endpoints can start and stop pods on your account. Use <code>./start.sh --lan</code> only on networks you trust</li>
+                    <li>The API key is stored in <code>~/.config/fukpod/runpod.json</code>, readable only by your user. It is never sent to a pod, never shown back in the UI, and never logged</li>
+                    <li>FUK connects with a dedicated, passphrase-less key (<code>~/.config/fukpod/id_ed25519</code>) that is only ever authorised on your own pods</li>
+                </ul>
+
+                <h4>Practical Notes</h4>
+                <ul>
+                    <li>A project must be open, and inputs must live under your home folder</li>
+                    <li>The pod runs the image, not your working tree. After changing FUK's code, rebuild with <code>build.sh --push</code> and start a new pod. The Pod panel shows which build a pod is running</li>
+                    <li>One pod at a time. <em>Connect manually</em> on the Pod panel attaches a pod started on RunPod's site, though auto-stop and the cost display only cover pods started from FUK</li>
+                    <li>For terminal access and debugging there's the <code>fukpod</code> CLI. <code>deploy/runpod/SETUP_GUIDE.md</code> walks through everything from scratch, including the manual workflow</li>
+                </ul>
+            </div>
+
             <!-- App Layout -->
             <div class="wiki-section" id="app-layout">
                 <h2>App Layout</h2>
@@ -1189,7 +1316,7 @@
                         <tr><td>Postprocess</td><td>Upscaling and frame interpolation</td></tr>
                         <tr><td>Layers</td><td>Generate AOV passes — depth, normals, Cryptomatte — from an existing image or video</td></tr>
                         <tr><td>Export</td><td>Assemble AOV passes into multi-layer EXR files</td></tr>
-                        <tr><td>Utilities</td><td><a href="#model-manager">Model Manager</a>, <a href="#spec-tool">Spec Tool</a>, <a href="#lora-dataset-builder">LoRA Dataset Builder</a>, <a href="#describe-tag">Describe &amp; Tag</a> and <a href="#threed-reconstruction">3D Reconstruct</a></td></tr>
+                        <tr><td>Utilities</td><td><a href="#model-manager">Model Manager</a>, <a href="#cloud-gpu">Pod</a>, <a href="#spec-tool">Spec Tool</a>, <a href="#lora-dataset-builder">LoRA Dataset Builder</a>, <a href="#describe-tag">Describe &amp; Tag</a> and <a href="#threed-reconstruction">3D Reconstruct</a></td></tr>
                     </tbody>
                 </table>
 
