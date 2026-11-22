@@ -227,6 +227,13 @@ def _start() -> None:
     running = _our_pod_id()
     if running and _pod_info(running):
         raise RunPodError("A pod started from here is still running — stop it first.")
+    # Forget whatever pod was connected before (it's gone, or Start would have
+    # refused). Otherwise the status poll keeps dialling its dead address and
+    # flashes "connection refused" while the new pod is still coming up.
+    stale = pod_bridge.read_pod()
+    if stale:
+        pod_bridge.close_master(stale)
+        pod_bridge.POD_FILE.unlink(missing_ok=True)
 
     pod = None
     tried = []
@@ -250,15 +257,20 @@ def _start() -> None:
     save_settings({"last_pod_id": pod_id})
     _stage("starting", f"pod {pod_id} on {pod.get('gpu', {}).get('id', '?')} — pulling the image "
                        f"(a few minutes on a fresh host)")
-    deadline = time.time() + 30 * 60
+    t0 = time.time()
+    deadline = t0 + 30 * 60
     while time.time() < deadline:
         time.sleep(10)
         info = _pod_info(pod_id)
         if info is None:
             raise RunPodError(f"Pod {pod_id} disappeared while starting.")
-        direct = (info.get("ssh") or {}).get("direct")
-        if info.get("status") == "RUNNING" and direct and direct.get("port"):
+        # RunPod reports RUNNING as soon as a machine is assigned; the address
+        # appears once the image is pulled and the container is up.
+        direct = _direct_ssh(info)
+        if info.get("status") == "RUNNING" and direct:
             break
+        _progress["detail"] = (f"pod {pod_id} — pulling the image and starting the container "
+                               f"({int(time.time() - t0) // 60} min so far; a fresh host takes a few)")
         if info.get("status") in ("ERROR", "EXITED", "TERMINATED"):
             raise RunPodError(f"Pod {pod_id} ended up {info.get('status')} while starting.")
     else:
@@ -277,6 +289,17 @@ def _start() -> None:
             time.sleep(10)
     _stage("ready", f"{info.get('gpu', {}).get('id', '')} at ${info.get('cost', 0):.2f}/hr")
     _touch_activity()
+
+
+def _direct_ssh(info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """{host, port} for direct SSH, from ssh.direct or the runtime port map."""
+    direct = (info.get("ssh") or {}).get("direct")
+    if direct and direct.get("host") and direct.get("port"):
+        return {"host": direct["host"], "port": direct["port"]}
+    for p in ((info.get("runtime") or {}).get("ports") or []):
+        if p.get("private") == 22 and p.get("public") and p.get("ip"):
+            return {"host": p["ip"], "port": p["public"]}
+    return None
 
 
 def _pod_info(pod_id: str) -> Optional[Dict[str, Any]]:
