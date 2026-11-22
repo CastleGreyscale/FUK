@@ -209,7 +209,7 @@ def ensure_tunnel() -> None:
     pod = _pod()
     ssh("true", timeout=30)                                   # opens the master
     subprocess.run(["ssh", *_ssh_opts(pod), "-O", "forward",
-                    "-L", f"127.0.0.1:{API_PORT}:localhost:8000", f"root@{pod['POD_IP']}"],
+                    "-L", f"127.0.0.1:{API_PORT}:127.0.0.1:8000", f"root@{pod['POD_IP']}"],
                    capture_output=True, text=True, timeout=15)
     for _ in range(10):
         if _tunnel_ok():

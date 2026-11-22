@@ -88,7 +88,7 @@ case "$cmd" in
         load_pod
         echo "FUK on the pod → http://localhost:$port   (Ctrl+C to close the tunnel)"
         # 3001 by default so a local FUK on 3000 can stay running alongside.
-        ssh $(ssh_opts) -N -L "127.0.0.1:$port:localhost:3000" "root@$POD_IP"
+        ssh $(ssh_opts) -N -L "127.0.0.1:$port:127.0.0.1:3000" "root@$POD_IP"
         ;;
 
     ssh)

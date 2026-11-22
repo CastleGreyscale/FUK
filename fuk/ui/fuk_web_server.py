@@ -4563,4 +4563,12 @@ if __name__ == "__main__":
     print("="*60)
     print("="*60 + "\n")
     
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level="info")
+    # Localhost only by default. FUK has no login, and the Pod endpoints can
+    # start, stop and reconfigure RunPod pods on your account, so it must not be
+    # reachable from the network unless asked: `./start.sh --lan` sets
+    # FUK_HOST=0.0.0.0 for access from other devices.
+    host = os.environ.get("FUK_HOST", "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"[STARTUP] WARNING: listening on {host} — anyone who can reach this machine "
+              f"can use FUK, including starting pods on your RunPod account.", flush=True)
+    uvicorn.run(app, host=host, port=8000, log_level="info")

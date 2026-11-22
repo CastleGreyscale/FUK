@@ -8,6 +8,9 @@ usage() {
     cat <<'EOF'
 Usage: ./start.sh [options]
 
+  --lan                Listen on all interfaces so other devices can reach FUK.
+                       Off by default: FUK has no login, and anyone who can
+                       reach it can use it (including your RunPod pods).
   --no-sage            Disable SageAttention, fall back to PyTorch SDPA
   --attention IMPL     Force an attention backend. One of:
                        torch, sage_attention, xformers,
@@ -22,6 +25,11 @@ EOF
 # has to be in the environment before python starts.
 while [ $# -gt 0 ]; do
     case "$1" in
+        --lan)
+            export FUK_HOST="0.0.0.0"
+            VITE_ARGS="--host"
+            shift
+            ;;
         --no-sage)
             export DIFFSYNTH_ATTENTION_IMPLEMENTATION="torch"
             shift
@@ -49,6 +57,10 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if [ -n "${FUK_HOST:-}" ]; then
+    echo "→ LAN mode: FUK reachable from other devices on this network (no login!)"
+fi
 
 if [ -n "$DIFFSYNTH_ATTENTION_IMPLEMENTATION" ]; then
     echo "→ Attention backend: $DIFFSYNTH_ATTENTION_IMPLEMENTATION"
@@ -85,9 +97,9 @@ done
 echo "→ Backend ready. Starting frontend..."
 cd "$SCRIPT_DIR/fuk/ui"
 if command -v bun &> /dev/null; then
-    bun run dev &
+    bun run dev -- ${VITE_ARGS:-} &
 else
-    npm run dev &
+    npm run dev -- ${VITE_ARGS:-} &
 fi
 FRONTEND_PID=$!
 cd "$SCRIPT_DIR"
