@@ -308,8 +308,22 @@ terminal aren't needed.
    - **Post-Processors tab:** SDR→HDR, and video upscales (SeedVR2).
    The setting is remembered per tab and only applies while a pod is connected.
 4. **Generate as usual.** For each job, FUK:
-   - downloads any model, LoRA or HDR weights the pod lacks, and shows it in
-     the console (the first LTX job on a fresh pod spends ~5 minutes here)
+   - gets any model, LoRA or HDR weights the pod lacks, with progress in the
+     console. Weights on Hugging Face download on the pod (fast). The few that
+     exist **only on ModelScope**, which throttles RunPod to ~1 MB/s, are
+     **uploaded from your own models folder** instead. That means you need a
+     local copy, which you have for everything you've run locally. At ~10 MB/s
+     upload:
+
+     | Model | Uploaded from your machine | Time |
+     |---|---|---|
+     | LTX-2.5 | text post-modules + tokenizer, 6.3 GB | ~11 min |
+     | Wan 2.2 (all three) | T5 text encoder + VAE, 11.6 GB | ~20 min |
+     | Qwen-Video-Edit | Wan VAE, 0.25 GB | seconds |
+
+     A fresh pod starts this straight after **Start** (the template's prefetch
+     list), so it's usually done or under way by your first job. The Status
+     card shows *Preparing models: …*.
    - sends the inputs it points at (start images, control clips, your own
      LoRAs) to the same paths on the pod
    - runs the job there with **your local settings** (precision, VRAM preset),

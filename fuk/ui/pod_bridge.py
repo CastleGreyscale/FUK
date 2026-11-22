@@ -37,6 +37,7 @@ import json
 import os
 import shlex
 import subprocess
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -176,12 +177,18 @@ def ssh(cmd: str, timeout: float = 120, check: bool = True) -> subprocess.Comple
     return res
 
 
-def _rsync(args: List[str], timeout: Optional[float] = None) -> None:
+def _rsync_cmd(args: List[str]) -> List[str]:
+    """rsync over the pod's SSH; arguments starting with ':' are pod paths."""
     pod = _pod()
     rsh = "ssh " + " ".join(shlex.quote(o) for o in _ssh_opts(pod))
     full = ["rsync", "-a", "-e", rsh]
     for a in args:
         full.append(f"root@{pod['POD_IP']}:{a[1:]}" if a.startswith(":") else a)
+    return full
+
+
+def _rsync(args: List[str], timeout: Optional[float] = None) -> None:
+    full = _rsync_cmd(args)
     try:
         res = subprocess.run(full, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -331,10 +338,10 @@ def sync_config(force: bool = False) -> str:
         raise PodError("Pushed configs, but the pod's FUK didn't come back up (`fukpod logs`).")
 
     ssh(f"printf '%s\\n' {want} > {W}/config/.fuk_sync_hash")
-    # The template's FUK_PREFETCH, now against the real configs (see fukpod).
-    ssh(f". {W}/.pod_env 2>/dev/null; if [ -n \"${{FUK_PREFETCH:-}}\" ]; then "
-        f"setsid {POD_HERE}/prefetch.sh $FUK_PREFETCH >> {W}/logs/prefetch.log 2>&1 < /dev/null & fi",
-        check=False)
+    # The template's FUK_PREFETCH, now against the real configs. Run from here
+    # rather than the pod's prefetch.sh so ModelScope-only parts are uploaded
+    # instead of crawling down from ModelScope (see _fetch_model).
+    start_prefetch()
     return "synced"
 
 
@@ -389,6 +396,7 @@ def status() -> Dict[str, Any]:
         out["gpu"] = {"name": name, "mem_used_mb": int(used), "mem_total_mb": int(total),
                       "util": int(util)}
     out["busy"] = pod_busy()
+    out["prefetch"] = dict(prefetch_state)
     return out
 
 
@@ -440,6 +448,208 @@ async def _wait_download(client: httpx.AsyncClient, job: _Job, label: str, job_i
             return
 
 
+# ---------------------------------------------------------------------------
+# Weights the pod lacks: ModelScope-only parts go up from here
+#
+# The pod's downloader tries Hugging Face, then ModelScope. ModelScope throttles
+# RunPod's addresses (a 6.3GB file crawled at ~1MB/s on the first real pod), so
+# parts that exist *only* there are uploaded from this machine's models folder
+# instead (~10MB/s on a home line). Everything on Hugging Face still downloads
+# on the pod, which is far faster than any upload. As of Nov 2026 that's two
+# repos: DiffSynth-Studio/LTX-2.5-Repackage (LTX text post-modules + tokenizer)
+# and DiffSynth-Studio/Wan-Series-Converted-Safetensors (Wan T5 + VAE).
+# ---------------------------------------------------------------------------
+
+_on_hf: Dict[str, bool] = {}
+
+
+def _on_huggingface(model_id: str) -> bool:
+    """Whether Hugging Face serves this repo. Cached per process.
+
+    Signed out, HF answers a repo that doesn't exist with 401 "Invalid username
+    or password" (it won't confirm private names), while a gated repo still
+    returns its metadata with 200. So 200 means "the pod can fetch it from HF".
+    """
+    if model_id not in _on_hf:
+        try:
+            r = httpx.get(f"https://huggingface.co/api/models/{model_id}", timeout=15)
+        except httpx.HTTPError:
+            return True                       # unknown: leave it to the pod's own download
+        _on_hf[model_id] = r.status_code == 200
+    return _on_hf[model_id]
+
+
+def _local_matches(model_id: str, pattern: str) -> List[Path]:
+    """This machine's files for one component, matched the way the Models panel does."""
+    import glob
+    root = _models_root() / model_id
+    if not root.exists():
+        return []
+    pat = "*" if pattern in (None, "", "./") else (pattern + "*" if pattern.endswith("/") else pattern)
+    found = [root / m for m in glob.glob(pat, root_dir=str(root))]
+    # A directory pattern ("tokenizer/") matches its files; upload the folder whole.
+    if pattern and pattern.endswith("/"):
+        return [root / pattern.rstrip("/")] if found else []
+    return found
+
+
+async def _upload(job: _Job, local: Path) -> None:
+    """Send one file or folder to the pod, visible to FUK only once complete.
+
+    Goes to a hidden temp name beside the target (FUK counts a component present
+    as soon as anything matches its pattern, and globs skip dotfiles), then is
+    renamed into place. An interrupted upload resumes from the temp copy.
+    """
+    remote = to_pod_path(local)
+    if not remote.startswith(f"{W}/models/"):
+        raise PodError(f"refusing to upload weights outside the pod's models folder: {remote}")
+    # The prefetch (its own thread) and a job may both want the same file.
+    lock = _upload_locks.setdefault(remote, threading.Lock())
+    # Polled rather than a blocking acquire in a worker thread: a cancelled job
+    # must not leave a thread behind that grabs the lock later and never lets go.
+    while not lock.acquire(blocking=False):
+        if job.cancelled():
+            raise PodError("cancelled")
+        await asyncio.sleep(2)
+    try:
+        exists = await _to_thread(ssh, f"test -e {shlex.quote(remote)}", 30, False)
+        if exists.returncode == 0:
+            return                            # the other one got there first
+        await _upload_locked(job, local, remote)
+    finally:
+        lock.release()
+
+
+_upload_locks: Dict[str, threading.Lock] = {}
+
+
+async def _upload_locked(job: "_Job", local: Path, remote: str) -> None:
+    parent, name = str(Path(remote).parent), Path(remote).name
+    tmp = f"{parent}/.{name}.uploading"
+    total = (sum(f.stat().st_size for f in local.rglob("*") if f.is_file())
+             if local.is_dir() else local.stat().st_size)
+    await _to_thread(ssh, f"mkdir -p {shlex.quote(parent)}")
+
+    src, dst = (f"{local}/", f":{tmp}/") if local.is_dir() else (str(local), f":{tmp}")
+    # A process, not a thread, so a cancel can actually stop the transfer.
+    # --inplace writes straight to tmp (measurable, and resumable after a cancel).
+    proc = subprocess.Popen(_rsync_cmd(["-L", "--inplace", src, dst]),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    job.say(f"uploading {name} ({total / 1e9:.1f} GB) from this machine — ModelScope is too "
+            f"slow from RunPod", phase="pod: uploading weights")
+    t0, last = time.time(), 0
+    while proc.poll() is None:
+        for _ in range(10):
+            await asyncio.sleep(1)
+            if proc.poll() is not None or job.cancelled():
+                break
+        if proc.poll() is not None or job.cancelled():
+            break
+        res = await _to_thread(ssh, f"du -sb {shlex.quote(tmp)} 2>/dev/null | cut -f1", 30, False)
+        sent = int(res.stdout.strip() or 0)
+        rate = (sent - last) / 10 / 1e6
+        last = sent
+        job._publish(phase=f"pod: uploading {name} {100 * sent // max(total, 1)}% "
+                           f"({rate:.0f} MB/s)",
+                     progress=min(sent / max(total, 1), 1.0))
+    if job.cancelled() and proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+        raise PodError("cancelled (the partial upload is kept and resumes next time)")
+    if proc.returncode != 0:
+        err = (proc.stderr.read() if proc.stderr else "").strip().splitlines()
+        raise PodError(f"upload of {name} failed: {err[-1] if err else proc.returncode}")
+    q_tmp, q_remote = shlex.quote(tmp), shlex.quote(remote)
+    await _to_thread(ssh, f"rm -rf {q_remote} && mv {q_tmp} {q_remote}")
+    job.say(f"uploaded {name} in {(time.time() - t0) / 60:.1f} min")
+
+
+async def _fetch_model(client: httpx.AsyncClient, job: "_Job", row: dict, wait: bool = True) -> None:
+    """Get a model's missing components onto the pod: upload ModelScope-only parts, download the rest.
+
+    wait=False (the prefetch) starts the pod-side downloads and returns.
+    """
+    missing = [c for c in row.get("components", []) if not c.get("present")]
+    uploaded = set()
+    for c in missing:
+        if _on_huggingface(c["model_id"]):
+            continue
+        local = await _to_thread(_local_matches, c["model_id"], c["pattern"])
+        if not local:
+            continue                          # not here either: the pod's own download is all there is
+        for path in local:
+            await _upload(job, path)
+        uploaded.add(c["pattern"])
+
+    rest = [c["pattern"] for c in missing if c["pattern"] not in uploaded]
+    if rest:
+        job.say(f"{row['key']}: downloading {len(rest)} part(s) on the pod "
+                f"(~{row.get('size_gb_estimate') or '?'} GB for the whole model)",
+                phase="pod: downloading models")
+        r = await client.post(f"/api/models/manage/{row['key']}/download", json={"patterns": rest})
+        if r.status_code == 200 and wait:
+            await _wait_download(client, job, row["key"], r.json()["job_id"])
+
+
+# ---------------------------------------------------------------------------
+# Prefetch after connect (FUK_PREFETCH, e.g. "ltx2 ltx2:loras tool:ltx_hdr")
+# ---------------------------------------------------------------------------
+
+prefetch_state: Dict[str, Any] = {"running": False, "detail": "", "error": None}
+
+
+class _PrefetchJob:
+    """Stands in for a job record: the prefetch reports to prefetch_state."""
+
+    def say(self, line: str, level: str = "info", phase: Optional[str] = None) -> None:
+        _log(f"prefetch: {line}", level)
+        prefetch_state["detail"] = line
+
+    def _publish(self, **fields) -> None:
+        if fields.get("phase"):
+            prefetch_state["detail"] = fields["phase"].replace("pod: ", "")
+
+    def cancelled(self) -> bool:
+        return False
+
+
+def start_prefetch() -> None:
+    """Start the pod template's FUK_PREFETCH in the background, if set and not already running."""
+    if prefetch_state["running"]:
+        return
+    items = ssh(f". {W}/.pod_env 2>/dev/null; echo ${{FUK_PREFETCH:-}}", 30, False).stdout.split()
+    if not items:
+        return
+    prefetch_state.update(running=True, detail="starting", error=None)
+
+    def run():
+        try:
+            asyncio.run(_prefetch(items))
+            prefetch_state["detail"] = "uploads done; any Hugging Face downloads continue on the pod"
+        except Exception as exc:          # noqa: BLE001 — shown in the panel
+            prefetch_state["error"] = str(exc)
+            _log(f"prefetch failed: {exc}", "warning")
+        finally:
+            prefetch_state["running"] = False
+
+    threading.Thread(target=run, name="pod-prefetch", daemon=True).start()
+
+
+async def _prefetch(items: List[str]) -> None:
+    job = _PrefetchJob()
+    async with httpx.AsyncClient(base_url=_api_url(""), timeout=60) as client:
+        manage = (await client.get("/api/models/manage")).json()
+        models = {m["key"]: m for m in manage.get("models", [])}
+        for item in items:
+            if item.startswith("tool:"):
+                # Tools' weights are all on Hugging Face: the pod downloads them.
+                await client.post(f"/api/models/manage/tools/{item[5:]}/download", json={})
+            elif item.endswith(":loras"):
+                await client.post(f"/api/models/manage/{item[:-6]}/loras/download", json={})
+            elif item in models and not models[item].get("downloaded"):
+                await _fetch_model(client, job, models[item], wait=False)
+
+
 async def _ensure_models(client: httpx.AsyncClient, job: _Job, body: dict, task_type: str) -> None:
     """Start and wait for any weights the pod lacks for this job."""
     manage = (await client.get("/api/models/manage", timeout=60)).json()
@@ -449,10 +659,7 @@ async def _ensure_models(client: httpx.AsyncClient, job: _Job, body: dict, task_
         row = next((m for m in manage.get("models", [])
                     if want and (m["key"] == want or want in (m.get("aliases") or []))), None)
         if row and not row.get("downloaded"):
-            job.say(f"{row['key']} isn't on the pod yet — downloading "
-                    f"(~{row.get('size_gb_estimate') or '?'} GB)", phase="pod: downloading models")
-            r = (await client.post(f"/api/models/manage/{row['key']}/download", json={})).json()
-            await _wait_download(client, job, row["key"], r["job_id"])
+            await _fetch_model(client, job, row)
     elif task_type == "hdr_video":
         tool = next((t for t in manage.get("tools", []) if t.get("key") == "ltx_hdr"), None)
         if tool and not tool.get("available"):

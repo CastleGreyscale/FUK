@@ -58,6 +58,12 @@ function StatusCard({ pod }) {
             Image build: <code>{pod.health?.git_sha || 'unknown'}</code>
             {pod.busy?.length ? ` · busy with ${pod.busy.join(' and ')}` : ' · idle'}
           </div>
+          {(pod.prefetch?.running || pod.prefetch?.error) && (
+            <div className={pod.prefetch.error ? 'mm-error' : 'mm-sub'}>
+              {pod.prefetch.running && <Loader2 className="fuk-icon--sm mm-spin" />}
+              Preparing models: {pod.prefetch.error || pod.prefetch.detail}
+            </div>
+          )}
         </>
       )}
     </div>
