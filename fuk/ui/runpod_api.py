@@ -126,13 +126,26 @@ def _problem(r: httpx.Response) -> str:
 # Template
 # ---------------------------------------------------------------------------
 
+def _items(payload: Any, *keys: str) -> List[dict]:
+    """The list inside a list response, whichever wrapper key RunPod used.
+
+    /v2/registries answers {"registries": [...]}; other list endpoints use
+    "data" or "items", or a bare list.
+    """
+    if isinstance(payload, list):
+        return [x for x in payload if isinstance(x, dict)]
+    if isinstance(payload, dict):
+        for key in (*keys, "data", "items"):
+            if isinstance(payload.get(key), list):
+                return [x for x in payload[key] if isinstance(x, dict)]
+    return []
+
+
 def _registry_id(name: str) -> Optional[str]:
     r = _api("GET", "/registries")
     if r.status_code != 200:
         return None
-    items = r.json()
-    items = items.get("data", items) if isinstance(items, dict) else items
-    for reg in items or []:
+    for reg in _items(r.json(), "registries"):
         if reg.get("name") == name:
             return reg.get("id")
     return None

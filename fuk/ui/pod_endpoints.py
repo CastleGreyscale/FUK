@@ -49,8 +49,15 @@ class RunPodSettings(BaseModel):
     pod_idle_minutes: Optional[int] = None
 
 
-def _http(exc: pod_bridge.PodError) -> HTTPException:
-    return HTTPException(status_code=409, detail=str(exc))
+async def _call(fn, *args):
+    """Run a blocking pod/RunPod call; every failure comes back as readable text."""
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except (pod_bridge.PodError, runpod_api.RunPodError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:             # noqa: BLE001 — e.g. an API reply in a shape we didn't expect
+        raise HTTPException(status_code=502,
+                            detail=f"Unexpected error ({type(exc).__name__}): {exc}")
 
 
 def setup_pod_routes(app, *, generation_backend, log) -> None:
@@ -84,10 +91,7 @@ def setup_pod_routes(app, *, generation_backend, log) -> None:
     @app.post("/api/pod/runpod/template")
     async def create_template():
         """Create the FUK pod template on RunPod (ports, keys, env, CUDA floor)."""
-        try:
-            return await asyncio.to_thread(runpod_api.create_template)
-        except (runpod_api.RunPodError, pod_bridge.PodError) as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
+        return await _call(runpod_api.create_template)
 
     @app.post("/api/pod/start")
     async def start_pod():
@@ -101,27 +105,17 @@ def setup_pod_routes(app, *, generation_backend, log) -> None:
     @app.post("/api/pod/stop")
     async def stop_pod(request: StopRequest):
         """Terminate the pod started from here, once nothing is left to bring back."""
-        try:
-            return await asyncio.to_thread(runpod_api.stop, request.force)
-        except runpod_api.RunPodError as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
+        return await _call(runpod_api.stop, request.force)
 
     @app.post("/api/pod/connect")
     async def pod_connect(request: ConnectRequest):
         """Point at a pod (IP + port from RunPod's 'SSH over exposed TCP'), connect, sync configs."""
-        try:
-            return await asyncio.to_thread(pod_bridge.connect, request.ip, str(request.port),
-                                           request.pod_id)
-        except pod_bridge.PodError as exc:
-            raise _http(exc)
+        return await _call(pod_bridge.connect, request.ip, str(request.port), request.pod_id)
 
     @app.post("/api/pod/sync")
     async def pod_sync(request: SyncRequest):
         """Push configs + tags/seeds if they changed (or always, with force)."""
-        try:
-            return {"result": await asyncio.to_thread(pod_bridge.sync_config, request.force)}
-        except pod_bridge.PodError as exc:
-            raise _http(exc)
+        return {"result": await _call(pod_bridge.sync_config, request.force)}
 
     @app.get("/api/pod/key")
     async def pod_key():
