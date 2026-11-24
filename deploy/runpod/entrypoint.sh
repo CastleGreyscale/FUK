@@ -14,8 +14,8 @@
 # Env (set on the RunPod template):
 #   PUBLIC_KEY     injected by RunPod from your account's SSH keys
 #   HF_TOKEN       a RunPod secret; needed for gated repos
-#   FUK_PREFETCH   optional, e.g. "ltx2 ltx2:loras tool:ltx_hdr" — starts those
-#                  downloads once the server is up (see prefetch.sh)
+#   FUK_PREFETCH   optional, e.g. "ltx2 ltx2:loras tool:ltx_hdr" — fetched when the
+#                  workstation connects (pod_bridge.start_prefetch), not at boot
 set -uo pipefail
 
 FUK=/opt/fuk
@@ -87,18 +87,12 @@ mkdir -p /run/sshd
 # ── FUK ──────────────────────────────────────────────────────────────────────
 "$HERE/services.sh" start
 
-# Prefetch only against configs you pushed (.home_paths.json is written by
-# push-config). On a fresh disk the server is running the image's templates,
-# whose model entries are stale: the first real pod spent its boot downloading
-# the old LTX-2 19B and its LoRAs. In that case push-config starts it instead.
-if [ -n "${FUK_PREFETCH:-}" ]; then
-    if [ -f "$W/config/.home_paths.json" ]; then
-        # Background: a 70GB download must not hold up the pod coming up.
-        setsid "$HERE/prefetch.sh" $FUK_PREFETCH >> "$W/logs/prefetch.log" 2>&1 < /dev/null &
-    else
-        echo "[pod] FUK_PREFETCH waits for your configs — it starts after: fukpod push-config"
-    fi
-fi
+# No prefetch at boot. The workstation's FUK runs FUK_PREFETCH on every
+# connect (pod_bridge.start_prefetch), uploading ModelScope-only weights from
+# its own models folder; this pod's downloader would crawl them from ModelScope
+# at ~1MB/s instead. With a network volume the configs survive between pods, so
+# a boot-time prefetch here would do exactly that. `fukpod push-config` (the
+# manual workflow) still starts the pod-side prefetch.sh.
 
 # Safety net for a workstation that disappears with the pod running.
 setsid "$HERE/watchdog.sh" >> "$W/logs/watchdog.log" 2>&1 < /dev/null &

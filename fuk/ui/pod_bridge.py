@@ -359,6 +359,12 @@ def connect(ip: str, port: str, pod_id: Optional[str] = None) -> Dict[str, Any]:
                    capture_output=True)
     ensure_tunnel()
     synced = sync_config()
+    if synced == "unchanged":
+        # sync_config starts the prefetch only when it pushes. With a network
+        # volume the configs are often already there, but weights may not be
+        # (a new model in the list, a fresh volume). Files already present are
+        # skipped, so on a pod that has everything this is a few seconds of checks.
+        start_prefetch()
     _log(f"connected to {ip}:{port} (configs {synced})")
     return status()
 
@@ -726,6 +732,36 @@ def _input_paths(body: Any) -> List[Path]:
     return sorted(set(found))
 
 
+def _has_network_volume() -> bool:
+    """Whether pods are started on a network volume (Pod panel → Network volume id).
+
+    Taken from FUK's own setting, so a pod attached by hand counts as having no
+    volume, and its results are kept, which is the safe way round.
+    """
+    try:
+        import runpod_api                     # imported here: it imports this module
+        return bool(runpod_api.load_settings().get("network_volume_id"))
+    except Exception:                         # noqa: BLE001 — unknown means "keep"
+        return False
+
+
+def _collected(remote_dir: str) -> None:
+    """A pod result is safely on this machine (or was discarded): settle the pod's copy.
+
+    Without a network volume the copy disappears with the pod; mark it .pulled so
+    the pod's watchdog knows it may terminate. On a network volume it would
+    outlive every pod and slowly fill the volume, so delete it.
+    """
+    q = shlex.quote(remote_dir)
+    # Results sit at the mirrored home path (the pod links it onto the volume).
+    # Only ever a generation folder inside a project cache, never anything wider.
+    in_cache = remote_dir.startswith(f"{Path.home()}/") and "/cache/" in remote_dir.rstrip("/")
+    if _has_network_volume() and in_cache:
+        ssh(f"rm -rf {q}", 60, False)
+    else:
+        ssh(f"touch {q}/.pulled", 30, False)
+
+
 async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> None:
     """Run one job on the pod and land its outputs locally.
 
@@ -797,7 +833,7 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
         if local_dir is not None:
             job._publish(phase="pod: bringing results back")
             await _to_thread(pull, local_dir)
-            await _to_thread(ssh, f"touch {shlex.quote(to_pod_path(local_dir))}/.pulled", 30, False)
+            await _to_thread(_collected, to_pod_path(local_dir))
             job.say(f"results in {local_dir}")
 
         done = {k: final[k] for k in ("outputs", "result", "seed_used", "gen_dir") if k in final}
@@ -838,8 +874,7 @@ async def _discard_when_done(pod_id: str) -> None:
                     if line.startswith("data: "):
                         gen_dir = json.loads(line[6:]).get("gen_dir")
                         if gen_dir:
-                            await _to_thread(ssh, f"touch {shlex.quote(to_pod_path(Path(gen_dir)))}/.pulled",
-                                             30, False)
+                            await _to_thread(_collected, to_pod_path(Path(gen_dir)))
                         break
     except (httpx.HTTPError, PodError, ValueError):
         pass

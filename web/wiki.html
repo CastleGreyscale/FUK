@@ -1229,7 +1229,7 @@
                     <tbody>
                         <tr><td>GPUs, in order</td><td>RunPod GPU type ids, tried in turn until one has capacity. Default: <code>NVIDIA H100 80GB HBM3</code>, <code>NVIDIA H100 NVL</code>, <code>NVIDIA H200</code>. Anything with 80GB+ works, e.g. <code>NVIDIA H100 PCIe</code>, <code>NVIDIA A100-SXM4-80GB</code>, <code>NVIDIA RTX PRO 6000 Blackwell Server Edition</code></td></tr>
                         <tr><td>Datacenters</td><td>Empty lets RunPod choose; or e.g. <code>US-GA-2</code>. Must include the volume's datacenter if you use one</td></tr>
-                        <tr><td>Network volume id</td><td>Optional; mounted at <code>/workspace</code></td></tr>
+                        <tr><td>Network volume id</td><td>Optional; mounted at <code>/workspace</code>. Weights then persist between pods. Each result is deleted from the volume once it is safely back in your project, so the volume does not fill with copies</td></tr>
                         <tr><td>Disk</td><td>Container disk without a volume. 200GB holds the image, LTX-2.5 and the SDR &rarr; HDR transformer with room to spare</td></tr>
                         <tr><td>Prefetch</td><td>What to fetch as soon as a pod connects. Default <code>ltx2 ltx2:loras tool:ltx_hdr</code></td></tr>
                         <tr><td>Auto-stop idle</td><td>Minutes with no pod jobs before FUK stops the pod. Default 20; 0 disables</td></tr>
