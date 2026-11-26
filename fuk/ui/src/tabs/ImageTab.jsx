@@ -219,7 +219,8 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     consoleLog,
     showModal,
     startGeneration,
-    cancel,
+    stop,
+    stopping,
     closeModal,
     reset: resetGeneration,
     setKeepModalOpen,
@@ -317,6 +318,12 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
   // --- Batch generation ---
   const batchQueueRef = useRef(null);
   const [batchProgress, setBatchProgress] = useState(null); // { current, total }
+  // Snapshot of the run the modal is showing (outlives the queue, so the
+  // finished batch stays on screen), and each finished item in order.
+  const [batchRun, setBatchRun] = useState({ total: 1, livePreview: false });
+  const [batchResults, setBatchResults] = useState([]); // [{ url, seed }]
+  // Live diffusion preview — a per-browser preference, off by default.
+  const [livePreview, setLivePreview] = useLocalStorage('fuk_image_live_preview', false);
 
   // Metadata reload from history drag
   const [metaDragOver, setMetaDragOver] = useState(false);
@@ -342,9 +349,20 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     return Array.from({ length: count }, () => startSeed);
   }, []);
 
-  // Chain next generation when previous completes
+  // Image-tab cancel waits for the server to finish tearing the run down, so a
+  // new Generate can't overlap it on the shared pipeline.
+  const cancel = useCallback(() => stop('cancel'), [stop]);
+  const skip = useCallback(() => stop('skip'), [stop]);
+
+  // Chain next generation when previous completes (or is skipped)
   useEffect(() => {
     if (!result || result.error) return;
+    if (result.skipped) {
+      // Holds its slot so later items keep their positions.
+      setBatchResults(prev => [...prev, { skipped: true }]);
+    } else if (result.outputs?.png) {
+      setBatchResults(prev => [...prev, { url: result.outputs.png, seed: result.seed_used ?? null }]);
+    }
     if (!batchQueueRef.current) return;
 
     const queue = batchQueueRef.current;
@@ -353,7 +371,8 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     if (queue.index >= queue.seeds.length) {
       batchQueueRef.current = null;
       setBatchProgress(null);
-      setKeepModalOpen(false); // allow normal auto-close on final item
+      // Leave the modal open (keepModalOpen stays true) so the finished batch
+      // can be reviewed; the next single run resets it.
       return;
     }
 
@@ -371,10 +390,19 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
       });
   }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A failed or cancelled item ends the batch; what finished stays visible.
+  useEffect(() => {
+    if (!error || !batchQueueRef.current) return;
+    batchQueueRef.current = null;
+    setBatchProgress(null);
+  }, [error]);
+
   const handleGenerate = async () => {
     const dims = calculateDimensions(formData.aspectRatio, formData.width, aspectRatios);
     const effectiveSeed = getEffectiveSeed();
     const count = formData.batchCount || 1;
+    setBatchResults([]);
+    setBatchRun({ total: count, livePreview: !!livePreview });
     
     const basePayload = {
       ...formData,
@@ -400,6 +428,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
       lora: null,
       lora_multiplier: 1.0,
       loras: effectiveLoras,
+      live_preview: !!livePreview,
       // [LAYER STACK DISABLED]
       // stack_id: stackId || null,
       // layer_name: stackId ? (formData.prompt?.slice(0, 40) || 'edit') : null,
@@ -1528,6 +1557,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
         generatingLabel={batchProgress ? `Generating ${batchProgress.current}/${batchProgress.total}...` : 'Generating...'}
         batchCount={formData.batchCount}
         onBatchCountChange={(val) => setFormData(prev => ({ ...prev, batchCount: val }))}
+        previewToggle={{ checked: livePreview, onChange: setLivePreview }}
       />
 
       {/* Generation Modal */}
@@ -1540,7 +1570,12 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
         consoleLog={consoleLog}
         error={error}
         onCancel={cancel}
+        onSkip={skip}
+        stopping={stopping}
         onClose={closeModal}
+        batchTotal={batchRun.total}
+        results={batchResults}
+        livePreview={batchRun.livePreview}
       />
 
       {maskPainterOpen && formData.inpaint_image_path && (

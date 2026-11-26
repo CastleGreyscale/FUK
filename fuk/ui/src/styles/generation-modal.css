@@ -59,37 +59,19 @@
   }
 }
 
-/* Header */
-.gen-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--surface-2);
-  border-radius: 12px 12px 0 0;
-}
-
-.gen-modal-title {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.gen-modal-title-icon {
-  display: flex;
+.gen-modal-status-icon {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
+  margin-right: 0.5rem;
+  vertical-align: middle;
 }
 
 .gen-modal-spinner {
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
   border: 2px solid var(--border-color);
   border-top-color: var(--accent);
   border-radius: 50%;
@@ -104,37 +86,26 @@
 
 .gen-modal-success-icon {
   color: var(--success);
-  font-size: 1.2rem;
+  font-size: 1rem;
 }
 
 .gen-modal-error-icon {
   color: var(--error);
-  font-size: 1.2rem;
+  font-size: 1rem;
 }
 
-.gen-modal-close {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 0.5rem;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s ease;
-}
-
-.gen-modal-close:hover {
-  background: var(--surface-3);
-  color: var(--text-primary);
-}
-
-/* Progress section */
+/* Progress section (top of the modal) */
 .gen-modal-progress {
   padding: 1rem 1.5rem;
   border-bottom: 1px solid var(--border-color);
-  background: var(--surface-1);
+  background: var(--surface-2);
+  border-radius: 12px 12px 0 0;
+}
+
+.gen-modal-progress-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 .gen-modal-progress-info {
@@ -146,8 +117,9 @@
 }
 
 .gen-modal-phase {
+  display: flex;
+  align-items: center;
   color: var(--text-secondary);
-  text-transform: capitalize;
 }
 
 .gen-modal-time {
@@ -178,8 +150,229 @@
   margin-top: 0.5rem;
   font-size: 0.75rem;
   color: var(--text-tertiary);
-  text-align: right;
+  display: flex;
+  justify-content: flex-end;
+  gap: 1rem;
   font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.gen-modal-item-label {
+  color: var(--text-primary);
+  text-transform: none;
+}
+
+/* Batch counter chip in the header */
+.gen-modal-batch-count {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--surface-3);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Media pane: stacked above the console (widescreen frames get full width) */
+.gen-modal--media {
+  max-width: 1280px;
+  height: 90vh;
+  max-height: 90vh;
+}
+
+.gen-modal-media {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.5rem;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.gen-modal--media .gen-modal-console {
+  flex: 0 0 clamp(120px, 20vh, 240px);
+  min-height: 0;
+  max-height: none;
+}
+
+.gen-modal-viewer {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 160px;
+  background: #0d1117;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* Absolute stage gives the image a definite box to contain-fit into */
+.gen-modal-viewer-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gen-modal-viewer-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.gen-modal-viewer-label {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  font-size: 0.72rem;
+  font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
+  color: #c9d1d9;
+  background: rgba(0, 0, 0, 0.65);
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.gen-modal-viewer-label.is-live::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+  animation: gen-modal-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes gen-modal-pulse {
+  50% { opacity: 0.3; }
+}
+
+.gen-modal-viewer-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6e7681;
+  font-style: italic;
+  font-size: 0.85rem;
+  padding: 1rem;
+  text-align: center;
+}
+
+/* Prev / next arrows over the viewer edges */
+.gen-modal-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 11;
+  width: 36px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #e6edf3;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.gen-modal-nav svg {
+  width: 22px;
+  height: 22px;
+}
+
+.gen-modal-viewer:hover .gen-modal-nav:not(:disabled),
+.gen-modal-nav:focus-visible {
+  opacity: 1;
+}
+
+.gen-modal-nav:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.gen-modal-nav:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+
+.gen-modal-nav--prev { left: 0.5rem; }
+.gen-modal-nav--next { right: 0.5rem; }
+
+/* One slot per batch item */
+.gen-modal-thumbs {
+  display: flex;
+  justify-content: safe center;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  flex-shrink: 0;
+}
+
+.gen-modal-thumb {
+  flex: 0 0 auto;
+  width: 112px;
+  height: 63px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-3);
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.gen-modal-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gen-modal-thumb:hover {
+  border-color: var(--border-color);
+}
+
+.gen-modal-thumb.is-selected {
+  border-color: var(--accent);
+}
+
+.gen-modal-thumb--pending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  font-size: 0.8rem;
+  color: var(--text-tertiary);
+  border: 1px dashed var(--border-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.gen-modal-thumb--pending.is-running {
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.gen-modal-thumb--pending.is-running:not(:disabled) {
+  cursor: pointer;
+}
+
+.gen-modal-thumb--pending.is-running.is-selected {
+  border-width: 2px;
+}
+
+.gen-modal-thumb--pending.is-skipped {
+  font-size: 0.65rem;
+  text-decoration: line-through;
+  opacity: 0.6;
 }
 
 /* Console output */
@@ -279,13 +472,35 @@
   transition: all 0.15s ease;
 }
 
+.gen-modal-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.gen-modal-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gen-modal-btn--skip {
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.gen-modal-btn--skip:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .gen-modal-btn--cancel {
   background: transparent;
   border: 1px solid var(--border-color);
   color: var(--text-primary);
 }
 
-.gen-modal-btn--cancel:hover {
+.gen-modal-btn--cancel:hover:not(:disabled) {
   background: var(--surface-3);
   border-color: var(--error);
   color: var(--error);

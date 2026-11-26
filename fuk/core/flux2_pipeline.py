@@ -17,7 +17,7 @@ import torch
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Union
 
-from pipeline_base import PipelineRunner, _log
+from pipeline_base import PipelineRunner, _log, GenerationCancelled
 
 
 class Flux2PipelineRunner(PipelineRunner):
@@ -64,6 +64,10 @@ class Flux2PipelineRunner(PipelineRunner):
         # Misc
         save_latent: bool = True,
         infer_steps: Optional[int] = None,
+        # preview_callback(step, total, PIL) for live diffusion previews;
+        # cancel_check() -> bool, polled each step (True aborts).
+        preview_callback: Optional[Any] = None,
+        cancel_check: Optional[Any] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         """Generate an image using a FLUX.2 pipeline."""
@@ -172,6 +176,16 @@ class Flux2PipelineRunner(PipelineRunner):
         # Merge pipeline_kwargs from models.json
         pipe_kwargs.update(pipe_defaults)
 
+        # Grab the un-hooked decode before latent capture wraps it, so previews
+        # decode through the original and capture stays unaffected.
+        original_vae_decode = pipe.vae.decode
+        preview_cleanup = None
+        if preview_callback is not None or cancel_check is not None:
+            preview_cleanup = self._install_preview_hook(
+                pipe, preview_callback, cancel_check, num_steps, original_vae_decode,
+                decode_preview=self._make_preview_decoder(pipe, original_vae_decode),
+            )
+
         # Latent capture
         latent_path, cleanup_hook = self.setup_latent_capture(pipe, output_path, save_latent, model_type)
 
@@ -199,6 +213,10 @@ class Flux2PipelineRunner(PipelineRunner):
                     "denoising_strength": denoise,
                 },
             )
+        except GenerationCancelled:
+            _log(self.log_prefix, "Generation cancelled", "warning")
+            self.release_pipeline_vram(pipe)
+            raise
         except Exception as e:
             _log(self.log_prefix, f"Image generation failed: {e}", "error")
             # pipe.__call__ never reached its own load_models_to_device([]) —
@@ -206,5 +224,27 @@ class Flux2PipelineRunner(PipelineRunner):
             self.release_pipeline_vram(pipe)
             raise
         finally:
+            if preview_cleanup:
+                preview_cleanup()
             if cleanup_hook:
                 cleanup_hook()
+
+    @staticmethod
+    def _make_preview_decoder(pipe, original_vae_decode):
+        """Preview decode for FLUX.2's packed latents.
+
+        The denoise loop carries latents as a "B (H W) C" sequence on a 16 px
+        grid; unpack them the way Flux2ImagePipeline does before its own decode.
+        The VAE's decode takes only the latent (no device/tile kwargs).
+        """
+        from einops import rearrange
+
+        def decode(latent, kw):
+            h, w = kw["height"] // 16, kw["width"] // 16
+            z = rearrange(latent, "B (H W) C -> B C H W", H=h, W=w)
+            # Half-res preview: ~4x cheaper decode, plenty to judge composition.
+            if min(h, w) >= 32:
+                z = torch.nn.functional.interpolate(z, scale_factor=0.5, mode="bilinear")
+            return pipe.vae_output_to_image(original_vae_decode(z))
+
+        return decode

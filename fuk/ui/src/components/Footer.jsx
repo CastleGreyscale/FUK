@@ -25,6 +25,9 @@ export default function Footer({
   // the RunPod pod. Disabled (not hidden) while no pod is connected, so the
   // option stays discoverable.
   podToggle,
+  // { checked, onChange } — live diffusion preview in the generation modal.
+  // Shown only on tabs whose generator can decode mid-denoise previews.
+  previewToggle,
 }) {
   const [batchInput, setBatchInput] = useState(String(batchCount ?? 1));
   useEffect(() => { setBatchInput(String(batchCount ?? 1)); }, [batchCount]);
@@ -125,6 +128,20 @@ export default function Footer({
               title="Batch count"
             />
           </div>
+        )}
+        {previewToggle && (
+          <label
+            className="fuk-pod-toggle"
+            title="Decode a few mid-denoise previews (~25/50/75%) and show the image forming in the generation window. Costs a little time per preview."
+          >
+            <input
+              type="checkbox"
+              checked={!!previewToggle.checked}
+              disabled={generating}
+              onChange={e => previewToggle.onChange(e.target.checked)}
+            />
+            Diffusion preview
+          </label>
         )}
         {podToggle && (
           <label

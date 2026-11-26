@@ -93,6 +93,15 @@ export async function cancelGeneration(generationId) {
 }
 
 /**
+ * One-shot generation status (status, phase, progress, outputs, request metadata)
+ */
+export async function getGenerationStatus(generationId) {
+  const res = await fetch(`${API_URL}/status/${generationId}`);
+  if (!res.ok) throw new Error(`Status failed: ${res.statusText}`);
+  return res.json();
+}
+
+/**
  * Create SSE connection for progress updates
  */
 export function createProgressStream(generationId, onProgress, onComplete, onError) {

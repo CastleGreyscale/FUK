@@ -248,12 +248,16 @@ class PipelineRunner:
                     return False
         return seen_wrapped
 
-    def _install_preview_hook(self, pipe, callback, cancel_check, total_steps, original_vae_decode):
+    def _install_preview_hook(self, pipe, callback, cancel_check, total_steps, original_vae_decode,
+                              decode_preview=None):
         """Wrap pipe.step for mid-denoise previews and/or cancellation.
 
         - cancel_check(): polled each step; True raises GenerationCancelled to abort.
         - callback: a few clean x0 previews decoded via `original_vae_decode` (the
           un-hooked decode, so latent capture is unaffected).
+        - decode_preview(latent, step_kwargs) -> PIL: for families whose latent
+          layout or VAE signature differs from the default (FLUX.2 packs its
+          latents as a sequence and its decode takes no device/tile kwargs).
         Restores pipe.step on cleanup. Decode failures are non-fatal.
         """
         original_step = pipe.step
@@ -288,22 +292,25 @@ class PipelineRunner:
                         preview_latent = scheduler.step(noise_pred, timestep, x_t, to_final=True)
                     else:
                         preview_latent = latents_next
-                    # Previews don't need full resolution: half-res decode is ~4x
-                    # cheaper and its activations fit in the headroom left by the
-                    # still-resident DiT.
-                    if preview_latent.dim() == 4 and min(preview_latent.shape[-2:]) >= 32:
-                        preview_latent = torch.nn.functional.interpolate(
-                            preview_latent, scale_factor=0.5, mode="bilinear",
-                        )
                     if not vae_streams:
                         pipe.load_models_to_device(["vae"])
-                    out = original_vae_decode(
-                        preview_latent, device=pipe.device,
-                        tiled=kw.get("tiled", False),
-                        tile_size=kw.get("tile_size", 128),
-                        tile_stride=kw.get("tile_stride", 64),
-                    )
-                    pil = pipe.vae_output_to_image(out)
+                    if decode_preview is not None:
+                        pil = decode_preview(preview_latent, kw)
+                    else:
+                        # Previews don't need full resolution: half-res decode is ~4x
+                        # cheaper and its activations fit in the headroom left by the
+                        # still-resident DiT.
+                        if preview_latent.dim() == 4 and min(preview_latent.shape[-2:]) >= 32:
+                            preview_latent = torch.nn.functional.interpolate(
+                                preview_latent, scale_factor=0.5, mode="bilinear",
+                            )
+                        out = original_vae_decode(
+                            preview_latent, device=pipe.device,
+                            tiled=kw.get("tiled", False),
+                            tile_size=kw.get("tile_size", 128),
+                            tile_stride=kw.get("tile_stride", 64),
+                        )
+                        pil = pipe.vae_output_to_image(out)
                     callback(step_num, total, pil)
                     if not vae_streams:
                         pipe.load_models_to_device(pipe.in_iteration_models)

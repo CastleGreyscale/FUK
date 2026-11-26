@@ -5,7 +5,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { createProgressStream, cancelGeneration } from '../utils/api';
+import { createProgressStream, cancelGeneration, getGenerationStatus } from '../utils/api';
 
 export function useGeneration() {
   const [generating, setGenerating] = useState(false);
@@ -27,6 +27,11 @@ export function useGeneration() {
   const lastLogLengthRef = useRef(0);
   // Ref to suppress auto-close (e.g. during batch runs)
   const keepModalOpenRef = useRef(false);
+  // Set while stop() is tearing a run down: 'cancel' | 'skip' | null
+  const stopModeRef = useRef(null);
+  const [stopping, setStopping] = useState(null);
+  // Generation ids whose completion the SSE stream already delivered
+  const deliveredRef = useRef(new Set());
   
   useEffect(() => {
     mountedRef.current = true;
@@ -93,6 +98,7 @@ export function useGeneration() {
             ? Math.floor((Date.now() - startTimeRef.current) / 1000)
             : 0;
           console.log('[useGeneration] Complete:', data, `(${finalElapsed}s)`);
+          deliveredRef.current.add(generationId);
           setElapsedSeconds(finalElapsed);  // Set final elapsed time
           setResult(data);
           setGenerating(false);
@@ -117,6 +123,8 @@ export function useGeneration() {
         // onError
         (errorMsg) => {
           if (!mountedRef.current) return;
+          // stop() owns the outcome of a run it is tearing down.
+          if (stopModeRef.current && errorMsg === 'Generation cancelled') return;
           console.log('[useGeneration] Error:', errorMsg);
           setError(errorMsg);
           setGenerating(false);
@@ -167,6 +175,70 @@ export function useGeneration() {
     }
   }, [generationId]);
 
+  /**
+   * Stop the current run and wait until the server has fully torn it down
+   * (phase 'cancelled'), so the next run can't overlap it on the pipeline.
+   * mode 'skip' reports { skipped: true } as the result (a batch moves on);
+   * mode 'cancel' reports the usual 'Generation cancelled' error.
+   * Image runs only — other task types never post the teardown phase.
+   */
+  const stop = useCallback(async (mode = 'cancel') => {
+    const id = generationId;
+    if (!id || stopModeRef.current) return;
+    stopModeRef.current = mode;
+    setStopping(mode);
+    try {
+      await cancelGeneration(id);
+    } catch (err) {
+      console.error('Cancel failed:', err);
+    }
+
+    // Poll for the end of teardown (or a finish that beat the cancel).
+    let final = null;
+    const deadline = Date.now() + 5 * 60 * 1000;
+    while (Date.now() < deadline) {
+      try {
+        const st = await getGenerationStatus(id);
+        if (st.phase === 'cancelled' || st.status === 'complete' || st.status === 'failed') {
+          final = st;
+          break;
+        }
+      } catch (_) { /* transient — keep polling */ }
+      await new Promise(r => setTimeout(r, 400));
+    }
+
+    stopModeRef.current = null;
+    if (!mountedRef.current) return;
+    setStopping(null);
+    if (startTimeRef.current) {
+      setElapsedSeconds(Math.floor((Date.now() - startTimeRef.current) / 1000));
+    }
+
+    if (final?.status === 'complete') {
+      // Finished before the cancel landed. Normally the SSE stream reported it;
+      // if the stream had already closed on the brief 'cancelled' status, do it here.
+      if (!deliveredRef.current.has(id)) {
+        const data = { ...final, seed_used: final.metadata?.seed ?? null };
+        deliveredRef.current.add(id);
+        setResult(data);
+        setGenerating(false);
+        window.dispatchEvent(new CustomEvent('fuk-generation-complete', {
+          detail: { generationId: id, result: data },
+        }));
+      }
+      return;
+    }
+    setGenerating(false);
+    setProgress(null);
+    if (final?.status === 'failed') {
+      setError(final.error || 'Generation failed');
+    } else if (mode === 'skip') {
+      setResult({ skipped: true, generation_id: id });
+    } else {
+      setError('Generation cancelled');
+    }
+  }, [generationId]);
+
   const closeModal = useCallback(() => {
     setShowModal(false);
   }, []);
@@ -193,8 +265,10 @@ export function useGeneration() {
     elapsedSeconds,
     consoleLog,
     showModal,
+    stopping,
     startGeneration,
     cancel,
+    stop,
     closeModal,
     reset,
     setKeepModalOpen: (val) => { keepModalOpenRef.current = val; },

@@ -140,6 +140,12 @@ export const ChevronRight = ({ className, style }) => (
   </svg>
 );
 
+export const ChevronLeft = ({ className, style }) => (
+  <svg className={className} style={style} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+  </svg>
+);
+
 // Link icon for internal references
 export const Link = ({ className, style }) => (
   <svg className={className} style={style} fill="none" stroke="currentColor" viewBox="0 0 24 24">

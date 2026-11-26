@@ -98,6 +98,32 @@ def clear_current_generation():
     global _current_generation_id
     _current_generation_id = None
 
+# A tqdm bar as it lands in the console after ANSI stripping, e.g.
+# " 45%|████▌     | 9/20 [00:12<00:15,  1.31s/it]" or "Loading shards:  60%|██ | 3/5 [...]".
+import re as _tqdm_re_mod
+_tqdm_re = _tqdm_re_mod.compile(r'^\s*(?:(?P<desc>.*?):\s*)?\d+%\|[^|]*\|\s*(?P<n>\d+)/(?P<total>\d+)\b')
+
+
+def _track_tqdm_progress(gen: dict, line: str):
+    """Mirror the latest tqdm bar into the generation's progress fields.
+
+    Only for generations that opt in with track_tqdm (image/video runs, whose
+    runners report no step progress of their own). Shows whichever bar is
+    current — the denoise loop most of the time, a loading/decode bar briefly.
+    """
+    m = _tqdm_re.match(line)
+    if not m:
+        return
+    n, total = int(m.group("n")), int(m.group("total"))
+    if total <= 0:
+        return
+    desc = (m.group("desc") or "").strip()
+    gen["current_step"] = n
+    gen["total_steps"] = total
+    gen["progress"] = min(1.0, n / total)
+    gen["phase"] = desc or "sampling"
+
+
 def _append_to_generation_log(line: str, level: str = "info"):
     """Append a log line to the current generation's console_log"""
     global _active_generations_ref, _current_generation_id
@@ -111,6 +137,8 @@ def _append_to_generation_log(line: str, level: str = "info"):
         if len(gen["console_log"]) > 500:
             gen["console_log"] = gen["console_log"][-400:]
         gen["console_log"].append({"line": line, "level": level})
+        if gen.get("track_tqdm") and gen.get("status") == "running":
+            _track_tqdm_progress(gen, line)
         gen["updated_at"] = datetime.now().isoformat()
 
 
@@ -1079,6 +1107,7 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
         active_generations[generation_id]["phase"] = "initialization"
         active_generations[generation_id]["total_steps"] = request.steps
         active_generations[generation_id]["current_step"] = 0
+        active_generations[generation_id]["track_tqdm"] = True
         
         # Create generation directory
         # [LAYER STACK DISABLED] stack_id routing removed — always use img_gen
@@ -1496,6 +1525,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
 
         active_generations[generation_id]["status"] = "running"
         active_generations[generation_id]["phase"] = "initialization"
+        active_generations[generation_id]["track_tqdm"] = True
 
         # Create generation directory in project cache
         gen_dir = get_generation_output_dir("video")
@@ -4203,7 +4233,7 @@ _real_stdout = _sys.stdout
 _real_stderr = _sys.stderr
 _capture_active = False
 
-f# Strips ALL ANSI escape sequences (colors, cursor moves, clear line, etc.)
+# Strips ALL ANSI escape sequences (colors, cursor moves, clear line, etc.)
 _ansi_re = _re.compile(r'\033\[[0-9;]*[A-Za-z]|\033\].*?\007')
 
 # Shared dedup state across both stdout and stderr TeeStreams
