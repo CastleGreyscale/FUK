@@ -430,7 +430,42 @@
                 <p>The inpaint image and mask are copied into the generation's folder, and dropping that generation from history onto the preview restores both, along with the feather and keep-original settings. A model gets the inpaint slot by listing <code>inpaint</code> under <code>supports</code> in <a href="#config-models">models.json</a>.</p>
 
                 <h3>Batch Generation</h3>
-                <p>FUK supports batch generation — queue multiple runs from the same settings in a single pass. Each result is saved as its own versioned output with its own metadata sidecar. Batch jobs run sequentially and can be monitored from the generation modal.</p>
+                <p>FUK supports batch generation — queue multiple runs from the same settings in a single pass. Set the count with the <strong>×</strong> field next to the Generate button (1–50). Each result is saved as its own versioned output with its own metadata sidecar. Batch jobs run one after another, and the seed for each run follows the seed mode: Random gives every image a new seed, Increment counts up from the starting seed, and Fixed repeats the same seed.</p>
+                <p>While a batch runs, the <a href="#generation-window">generation window</a> shows how many images have finished, a thumbnail of each one as it lands, and a <strong>Skip</strong> button for any image you don't want to wait for.</p>
+
+                <h3 id="generation-window">Generation Window</h3>
+                <p>Clicking Generate opens the generation window. From top to bottom it shows:</p>
+                <ul>
+                    <li><strong>Progress</strong> — the current phase (loading, sampling and so on), elapsed time, and a progress bar with the step count and percentage for the image being generated. In a batch it also reads "Image 3 of 5" and shows a <strong>done</strong> counter, with skipped images counted separately</li>
+                    <li><strong>Preview</strong> — appears for batches and when <a href="#diffusion-preview">Diffusion Preview</a> is on. It shows the image forming while it generates, then each finished image. Hover to zoom and scroll to change the zoom level, the same as the main preview. Use the arrows on either side, or <kbd>←</kbd> / <kbd>→</kbd>, to step through the finished images; stepping right past the newest one returns to the live view. The label in the corner shows each image's number and seed</li>
+                    <li><strong>Thumbnail strip</strong> — one slot per batch image: finished images, the one in progress with its percentage, queued slots by number, and skipped slots marked as skipped. Click a thumbnail to view it</li>
+                    <li><strong>Console</strong> — the live server log for the run</li>
+                </ul>
+                <p>The buttons at the bottom change with the job:</p>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Button</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>Cancel</td><td>Stops the generation. In a batch it reads <strong>Cancel batch</strong> and stops the current image and everything queued after it; images that already finished are kept</td></tr>
+                        <tr><td>Skip</td><td>Batches only. Stops the current image and moves on to the next one. The skipped image is not saved</td></tr>
+                        <tr><td>Done / Close</td><td>Closes the window once the job is over</td></tr>
+                    </tbody>
+                </table>
+                <p>Cancel and Skip both wait until the server has fully stopped the image, usually about a second, before anything else can start. The button reads "Cancelling…" or "Skipping…" in the meantime. If the image finishes before the stop takes effect, it is kept like any other result.</p>
+                <p>A single image closes the window by itself a moment after it finishes. A batch keeps the window open so you can look through the results; close it with <strong>Done</strong>.</p>
+                <div class="wiki-note">
+                    <p>The progress bar follows the step counter that the models print to the console, so it works for every image and video model. While a model loads, the bar briefly shows the loading progress before switching to the diffusion steps.</p>
+                </div>
+
+                <h3 id="diffusion-preview">Diffusion Preview</h3>
+                <p>Diffusion Preview shows the image forming while it generates, the same way the <a href="#blender-plugin">Blender Bridge</a> live view does. Turn it on with the <strong>Diffusion preview</strong> checkbox next to the Generate button. It is off by default, and the setting is remembered in your browser rather than in the project or per model.</p>
+                <ul>
+                    <li>Three previews are decoded during each image, at roughly 25%, 50% and 75% of the steps. They show the model's current best guess at the finished image, at half resolution</li>
+                    <li>Each preview adds a short decode to the generation: about a quarter of a second on FLUX.2-klein, longer on bigger models or with heavy VRAM offloading</li>
+                    <li>Works with every image model: Qwen Image (including Edit, Control and EliGen), Qwen Image 2.1, Krea-2 and FLUX.2. Video generation does not have previews</li>
+                    <li>Previews are written to <code>preview.png</code> in the generation's folder</li>
+                </ul>
             </div>
 
             <!-- Video Generation -->
@@ -1671,7 +1706,7 @@
                 <p>Auto-resizing textareas for the positive prompt and negative prompt. Both expand as you type — no fixed height limit.</p>
 
                 <h3>Footer</h3>
-                <p>Generate button (disabled until a prompt is entered), batch count control, and a generation progress indicator. Clicking Generate opens the generation modal with a live console and progress bar.</p>
+                <p>Generate button (disabled until a prompt is entered), batch count control, the <strong>Diffusion preview</strong> checkbox (see <a href="#diffusion-preview">Diffusion Preview</a>), and a generation progress indicator. Clicking Generate opens the <a href="#generation-window">generation window</a> with a progress bar, live console and, for batches or with Diffusion preview on, an image preview.</p>
             </div>
 
             <!-- Video Panel -->
@@ -2535,7 +2570,7 @@
                     </thead>
                     <tbody>
                         <tr><td><kbd>Shift+G</kbd></td><td>Generate</td><td>Works inside inputs — shift modifier makes it intentional</td></tr>
-                        <tr><td><kbd>Esc</kbd></td><td>Blur focused prompt field, or cancel generation</td><td>If a prompt textarea is focused, blurs it first; otherwise cancels</td></tr>
+                        <tr><td><kbd>Esc</kbd></td><td>Blur focused prompt field, or cancel generation</td><td>If a prompt textarea is focused, blurs it first; otherwise cancels. During a batch on the Image tab this cancels the rest of the batch</td></tr>
                         <tr><td><kbd>1</kbd></td><td>Switch to Utilities tab</td><td></td></tr>
                         <tr><td><kbd>2</kbd></td><td>Switch to Storyboard tab</td><td></td></tr>
                         <tr><td><kbd>3</kbd></td><td>Switch to Pre-Processors tab</td><td></td></tr>
@@ -2546,6 +2581,16 @@
                         <tr><td><kbd>8</kbd></td><td>Switch to Export tab</td><td></td></tr>
                         <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Adjust focused number input</td><td>Native browser step behaviour</td></tr>
                         <tr><td><kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd></td><td>Adjust focused number input ×10</td><td>Custom handler on number inputs</td></tr>
+                    </tbody>
+                </table>
+
+                <h3>Generation Window</h3>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Shortcut</th><th>Action</th><th>Notes</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Previous / next image in the preview</td><td>Only while the preview is showing (batches, or <a href="#diffusion-preview">Diffusion Preview</a> on). Stepping right past the newest image returns to the live view. See <a href="#generation-window">Generation Window</a></td></tr>
                     </tbody>
                 </table>
 
