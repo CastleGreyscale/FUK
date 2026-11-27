@@ -220,6 +220,21 @@ def _variant_for(family: str, precision: str) -> str:
 # Shared by every variant — the DiT changes, the VAE does not.
 VAE_CHECKPOINT = "ema_vae_fp16.safetensors"
 
+# Where the engine downloads each file from — a copy of the repos in
+# vendor/SeedVR2/src/utils/model_registry.py. Copied rather than imported:
+# importing that module loads the model classes and touches CUDA, too much for
+# the Models panel listing. Only used to look sizes up; a stale entry costs a
+# size estimate, never a download.
+_WEIGHT_REPOS = {
+    "seedvr2_ema_3b_fp8_e4m3fn.safetensors": "numz/SeedVR2_comfyUI",
+    "seedvr2_ema_3b-Q8_0.gguf": "AInVFX/SeedVR2_comfyUI",
+    "seedvr2_ema_7b_fp8_e4m3fn_mixed_block35_fp16.safetensors": "AInVFX/SeedVR2_comfyUI",
+    "seedvr2_ema_7b-Q4_K_M.gguf": "AInVFX/SeedVR2_comfyUI",
+    "seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors": "AInVFX/SeedVR2_comfyUI",
+    "seedvr2_ema_7b_sharp-Q4_K_M.gguf": "AInVFX/SeedVR2_comfyUI",
+    VAE_CHECKPOINT: "numz/SeedVR2_comfyUI",
+}
+
 # Above this many frames, stream the clip in chunks rather than loading it all.
 # Purely a host-RAM measure: decoded RGB frames at 1080p run ~6MB each, so a few
 # hundred is nothing against this machine's RAM, and every chunk boundary is one
@@ -376,6 +391,24 @@ def availability() -> Dict[str, Any]:
         "weights_dir": str(weights_dir()),
         "hint": INSTALL_HINT if missing else None,
     }
+
+
+def download_files(variants: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """The files download_weights(variants) covers, VAE included.
+
+    Each is {key, label, filename, repo, present}. `key` is the variant, or
+    "vae". `repo` is where the engine fetches it from, for size lookups.
+    """
+    target = weights_dir()
+    rows = [(key, VARIANTS[key]["label"], VARIANTS[key]["checkpoint"])
+            for key in (variants or DEFAULT_DOWNLOAD_VARIANTS)]
+    rows.append(("vae", "SeedVR2 VAE", VAE_CHECKPOINT))
+    out = []
+    for key, label, filename in rows:
+        out.append({"key": key, "label": label, "filename": filename,
+                    "repo": _WEIGHT_REPOS.get(filename),
+                    "present": (target / filename).exists()})
+    return out
 
 
 def download_weights(variants: Optional[List[str]] = None) -> Dict[str, Any]:

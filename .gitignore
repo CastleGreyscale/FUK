@@ -29,6 +29,8 @@
 !web/*.html
 !web/css/
 !web/css/**
+!web/js/
+!web/js/**
 web/README.md
 
 # Exclude sensitive/cache data

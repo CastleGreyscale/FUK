@@ -20,6 +20,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { CheckCircle, AlertCircle, Loader2, RefreshCw, Link } from '../components/Icons';
 import { usePod, refreshPod } from '../hooks/usePod';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import PrefetchInput from '../components/PrefetchInput';
 
 async function postJson(url, body) {
   const res = await fetch(url, {
@@ -228,7 +229,10 @@ function RunPodCard({ pod }) {
           <span className="mm-sub">Disk (GB)</span>
           <input className="fuk-input" value={settings.disk_gb} onChange={set('disk_gb')} />
           <span className="mm-sub">Prefetch</span>
-          <input className="fuk-input" value={settings.prefetch} onChange={set('prefetch')} />
+          <PrefetchInput value={settings.prefetch}
+                         onChange={v => setSettings(st => ({ ...st, prefetch: v }))}
+                         placeholder="start typing a model, e.g. minimax"
+                         title="Models, <model>:loras and tool:<key>, space-separated. Fetched to the pod on every connect." />
           <span className="mm-sub">Your SSH key (optional)</span>
           <input className="fuk-input" placeholder="your ~/.ssh/id_ed25519.pub line, for fukpod"
                  value={settings.personal_public_key} onChange={set('personal_public_key')} />

@@ -5,36 +5,39 @@
     <title>Wiki - FUK | Framework for Unified Kreation</title>
     <meta name="description" content="Documentation, guides, and reference for FUK — the local-first AI rendering pipeline.">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="./css/header.css">
     <link rel="stylesheet" href="./css/styles.css">
 </head>
 <body>
     <!-- Header -->
-    <header>
-        <div class="header-content">
-            <div class="logo-section">
-                <a href="./index.html"><img class="logo-image" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gQ3JlYXRlZCB3aXRoIElua3NjYXBlIChodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy8pIC0tPgoKPHN2ZwogICB3aWR0aD0iOTEuNzA3MDYybW0iCiAgIGhlaWdodD0iNDYuMDg1NTZtbSIKICAgdmlld0JveD0iMCAwIDkxLjcwNzA2MiA0Ni4wODU1NiIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0ic3ZnMSIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMS40LjMgKDBkMTVmNzUwNDIsIDIwMjUtMTItMjUpIgogICBzb2RpcG9kaTpkb2NuYW1lPSJmdWtfbW9ub2dyYW0uc3ZnIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgogIDxzb2RpcG9kaTpuYW1lZHZpZXcKICAgICBpZD0ibmFtZWR2aWV3MSIKICAgICBwYWdlY29sb3I9IiM1MDUwNTAiCiAgICAgYm9yZGVyY29sb3I9IiNmZmZmZmYiCiAgICAgYm9yZGVyb3BhY2l0eT0iMSIKICAgICBpbmtzY2FwZTpzaG93cGFnZXNoYWRvdz0iMCIKICAgICBpbmtzY2FwZTpwYWdlb3BhY2l0eT0iMCIKICAgICBpbmtzY2FwZTpwYWdlY2hlY2tlcmJvYXJkPSIxIgogICAgIGlua3NjYXBlOmRlc2tjb2xvcj0iIzUwNTA1MCIKICAgICBpbmtzY2FwZTpkb2N1bWVudC11bml0cz0ibW0iCiAgICAgaW5rc2NhcGU6em9vbT0iMS4wNzcwNDEyIgogICAgIGlua3NjYXBlOmN4PSI1MTUuMzAwNjIiCiAgICAgaW5rc2NhcGU6Y3k9IjU0Ny43OTcwNiIKICAgICBpbmtzY2FwZTp3aW5kb3ctd2lkdGg9IjE2NzIiCiAgICAgaW5rc2NhcGU6d2luZG93LWhlaWdodD0iOTkzIgogICAgIGlua3NjYXBlOndpbmRvdy14PSIwIgogICAgIGlua3NjYXBlOndpbmRvdy15PSIwIgogICAgIGlua3NjYXBlOndpbmRvdy1tYXhpbWl6ZWQ9IjEiCiAgICAgaW5rc2NhcGU6Y3VycmVudC1sYXllcj0ibGF5ZXI0IgogICAgIHNob3dndWlkZXM9InRydWUiPgogICAgPHNvZGlwb2RpOmd1aWRlCiAgICAgICBwb3NpdGlvbj0iNDEuODk3NzU5LDMyLjY2MTg3IgogICAgICAgb3JpZW50YXRpb249IjAsLTEiCiAgICAgICBpZD0iZ3VpZGUxIgogICAgICAgaW5rc2NhcGU6bG9ja2VkPSJmYWxzZSIgLz4KICAgIDxzb2RpcG9kaTpndWlkZQogICAgICAgcG9zaXRpb249IjQxLjcxMzUxOSwyOC4zMDE0NSIKICAgICAgIG9yaWVudGF0aW9uPSIwLC0xIgogICAgICAgaWQ9Imd1aWRlMiIKICAgICAgIGlua3NjYXBlOmxvY2tlZD0iZmFsc2UiIC8+CiAgICA8aW5rc2NhcGU6cGFnZQogICAgICAgeD0iMCIKICAgICAgIHk9IjAiCiAgICAgICB3aWR0aD0iOTEuNzA3MDYyIgogICAgICAgaGVpZ2h0PSI0Ni4wODU1NiIKICAgICAgIGlkPSJwYWdlMiIKICAgICAgIG1hcmdpbj0iMCIKICAgICAgIGJsZWVkPSIwIiAvPgogIDwvc29kaXBvZGk6bmFtZWR2aWV3PgogIDxkZWZzCiAgICAgaWQ9ImRlZnMxIiAvPgogIDxnCiAgICAgaW5rc2NhcGU6Z3JvdXBtb2RlPSJsYXllciIKICAgICBpZD0ibGF5ZXI0IgogICAgIGlua3NjYXBlOmxhYmVsPSJvcHQwMyIKICAgICBzdHlsZT0iZGlzcGxheTppbmxpbmUiCiAgICAgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoLTExMS42OTk2NCwtMTIzLjg5ODkpIj4KICAgIDxwYXRoCiAgICAgICBpZD0idGV4dDEtOS05LTktNy03LTEtMyIKICAgICAgIHN0eWxlPSJmb250LXNpemU6MTkycHg7bGluZS1oZWlnaHQ6MTtmb250LWZhbWlseTpGbGV4aWJsZTstaW5rc2NhcGUtZm9udC1zcGVjaWZpY2F0aW9uOidGbGV4aWJsZSwgQEhHSFQ9MjAwLHdkdGg9NDk0Jztmb250LXZhcmlhdGlvbi1zZXR0aW5nczonSEdIVCcgMjAwLCAnd2R0aCcgNDk0O2xldHRlci1zcGFjaW5nOi0wLjExcHg7d29yZC1zcGFjaW5nOi0wLjMzcHg7d2hpdGUtc3BhY2U6cHJlO3NoYXBlLXBhZGRpbmc6MC45Mjg0NztkaXNwbGF5OmlubGluZTtmaWxsOiNmZmZmZmY7c3Ryb2tlOiMwMDAwMDA7c3Ryb2tlLXdpZHRoOjAiCiAgICAgICBkPSJtIDExMS42OTk2NCwxMjMuODk4OSB2IDQ1LjI0NTMgaCAxMi40MTAxIHYgLTE1LjI1Mzg1IGggMTAuMzQyIHYgLTEyLjIxNjMxIGggLTEwLjM0MiB2IC00LjQ2MDE5IGggMTEuMzc2MDUgViAxMjMuODk4OSBaIG0gMjYuOTQ3MTksMCB2IDEzLjM2MjQ5IGggMTIuNDc1MjEgViAxMjMuODk4OSBaIG0gMTYuODcwMjksMCB2IDEzLjM2MjQ5IGggMTIuNDc0NjkgViAxMjMuODk4OSBaIG0gMTUuNjM2MjYsMCB2IDQ1LjI0NTMgaCAxMi40MTAwOSB2IC04Ljg1NTI4IGMgMCwtMS44MDk4MiAtMC4xOTM3OCwtNS40MTcyMyAtMC4xOTM3OCwtNS40MTcyMyAwLjI1ODU0LDEuMjkyNzIgMC43NzUyOSwzLjE1NDk4IDEuMzU3MDIsNC41NzY5OCBsIDMuODEzNzIsOS42OTU1MyBoIDE0Ljg2NjI4IGwgLTEwLjQwNjA5LC0yMi42ODY5OSB2IC0wLjA2NDYgbCA5Ljg4OTMyLC0yMi40OTM3MSBoIC0xNC42MDc4OSBsIC0zLjY4NDUzLDEwLjM0MiBjIC0wLjQ0OTIzLDEuNzA2NTIgLTEuMDMzOTIsMy4yODQ0NiAtMS4yMjc4Myw0LjI1NCAwLDAgMC4xOTM3OCwtNC4yNTQxMyAwLjE5Mzc4LC01LjY3NjEzIHYgLTguOTE5ODcgeiBtIC0zMi41MDY1NSwxNy43MjI5NSB2IDEwLjEzNTMgYyAwLDUuODgxOTEgNC4yZS00LDE4LjE2MjY3IDE0LjA5MTEzLDE4LjIyNzMxIGggMS4xNjMyNCBjIDE0LjAyNjA4LC0wLjA2NDYgMTQuMDkwNjEsLTEyLjM0NTQgMTQuMDkwNjEsLTE4LjIyNzMxIHYgLTEwLjEzNTMgaCAtMTIuNDc0NjkgdiA4LjU4Mzk3IGMgMCw0LjcxODQ1IC0wLjMyMzM5LDYuMzk5MDYgLTIuMTMzMiw2LjQ2MzY5IGggLTAuMTI5MTkgYyAtMS44MDk4MSwtMC4wNjQ2IC0yLjEzMjY5LC0xLjc0NTI0IC0yLjEzMjY5LC02LjQ2MzY5IHYgLTguNTgzOTcgeiIKICAgICAgIHNvZGlwb2RpOm5vZGV0eXBlcz0iY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Njc2NjY2NjY2NjY2NzY2Njc2Njc2Njc2Njc2NjIiAvPgogIDwvZz4KPC9zdmc+Cg=="></a>
-                <a href="./index.html" class="logo-home-link"><span class="logo-text">Framework for Unified Kreation</span></a>
-            </div>
-            <nav class="main-nav">
-                <a href="./index.html" class="nav-link">Home</a>
-                <a href="./wiki.html" class="nav-link active">Wiki</a>
-            </nav>
-            <nav class="social-links">
-                <a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener" aria-label="GitHub">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"></path></svg>
-                </a>
-                <a href="https://bradwalter.substack.com/" target="_blank" rel="noopener" aria-label="Substack">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M22.539 8.242H1.46V5.406h21.08v2.836zM1.46 10.812V24L12 18.11 22.54 24V10.812H1.46zM22.54 0H1.46v2.836h21.08V0z"></path></svg>
-                </a>
-                <a href="https://framerate.tv/showcase/408e0d43-8909-4015-ab5a-276b33e2c931" target="_blank" rel="noopener" aria-label="FrameRate">
-                    <svg width="24" height="24" viewBox="0 0 400 400" fill="currentColor"><path d="M0,0v400h400V0H0ZM347.34,347.34h-66.98v-66.98h66.98v66.98ZM347.34,227.7h-119.64v119.64h-59.26v-178.9h178.9v59.26ZM347.34,115.78H115.78v231.56h-63.12V52.66h294.68v63.12Z"></path></svg>
-                </a>
-                <a href="mailto:hello@fuk-ai.io" aria-label="Email">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-                </a>
-            </nav>
+    <header class="site-header scrolled">
+    <div class="nav">
+        <a class="brand" href="./index.html" aria-label="FUK home">
+            <img src="./images/fuk_sm.svg" alt="FUK">
+            <span>Framework for Unified Kreation</span>
+        </a>
+        <nav class="nav-links" aria-label="Sections">
+            <a href="./index.html#passes">Passes</a>
+            <a href="./index.html#pipeline">Pipeline</a>
+            <a href="./index.html#models">Models</a>
+            <a href="./index.html#roadmap">Roadmap</a>
+            <a href="./demos.html">Demos</a>
+            <a href="./wiki.html" aria-current="page">Wiki</a>
+        </nav>
+        <div class="nav-icons">
+            <a class="opt" href="https://bradwalter.substack.com/" target="_blank" rel="noopener" aria-label="Substack">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.539 8.242H1.46V5.406h21.08v2.836zM1.46 10.812V24L12 18.11 22.54 24V10.812H1.46zM22.54 0H1.46v2.836h21.08V0z"/></svg>
+            </a>
+            <a class="opt" href="https://framerate.tv/showcase/408e0d43-8909-4015-ab5a-276b33e2c931" target="_blank" rel="noopener" aria-label="FrameRate">
+                <svg viewBox="0 0 400 400" fill="currentColor"><path d="M0,0v400h400V0H0ZM347.34,347.34h-66.98v-66.98h66.98v66.98ZM347.34,227.7h-119.64v119.64h-59.26v-178.9h178.9v59.26ZM347.34,115.78H115.78v231.56h-63.12V52.66h294.68v63.12Z"/></svg>
+            </a>
+            <a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener" aria-label="GitHub">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+            </a>
+            <a class="nav-cta" href="./index.html#install">Get FUK</a>
         </div>
-    </header>
+    </div>
+</header>
 
     <!-- Wiki Layout -->
     <div class="wiki-layout">
@@ -210,6 +213,9 @@
                 </ol>
                 <p>For headless installs, <code>./download_models.sh</code> still works. It downloads everything listed in <code>config/models.json</code>, so remove unwanted entries first.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">If Model Downloads Are Slow</span></summary>
+                    <div class="wiki-more-body">
                 <h3>If Model Downloads Are Slow</h3>
                 <p>Models come from one of two hosts. DiffSynth defaults to <strong>ModelScope</strong>, which is often slow and prone to dropped connections outside China. Most models are also on <strong>HuggingFace</strong>, which is usually far faster. The Model Manager already prefers HuggingFace; for the script, set it explicitly:</p>
                 <pre><code>DIFFSYNTH_DOWNLOAD_SOURCE=huggingface ./download_models.sh</code></pre>
@@ -223,6 +229,8 @@
                     <p>Watch for subdirectories. The Wan A14B models keep their weights in <code>high_noise_model/</code> and <code>low_noise_model/</code>, each split across several shards — recreate those folders rather than flattening everything into one directory.</p>
                     <p>Re-run <code>./download_models.sh</code> afterwards to check your work. Files already in the right place are detected and skipped, so a run that downloads nothing means the layout is correct.</p>
                 </div>
+                    </div>
+                </details>
 
                 <h3>First Launch</h3>
                 <p>On first launch FUK will verify model paths and report any missing files. The server runs at <code>http://localhost:8000</code> and only accepts connections from this machine. To use FUK from another device on your network, start it with <code>./start.sh --lan</code>. FUK has no login, so do that only on networks you trust. If a model fails to load it will appear grayed out in the model selector — check the terminal output for the specific error.</p>
@@ -417,6 +425,9 @@
                     </tbody>
                 </table>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">How It Works, and Its Limits</span></summary>
+                    <div class="wiki-more-body">
                 <h4>How It Works, and Its Limits</h4>
                 <p>The model inpaints in latent space: on every denoising step the area outside the mask is steered back to the source picture while the area inside it is generated. That has two consequences.</p>
                 <ul>
@@ -428,6 +439,8 @@
                     <p>On Qwen Image Edit the inpaint image and the control images are separate inputs. To confine an edit to one region, load the same picture into both slots and mask the region: the control image tells the model what it is editing, and the mask stops the edit from touching anything else.</p>
                 </div>
                 <p>The inpaint image and mask are copied into the generation's folder, and dropping that generation from history onto the preview restores both, along with the feather and keep-original settings. A model gets the inpaint slot by listing <code>inpaint</code> under <code>supports</code> in <a href="#config-models">models.json</a>.</p>
+                    </div>
+                </details>
 
                 <h3>Batch Generation</h3>
                 <p>FUK supports batch generation — queue multiple runs from the same settings in a single pass. Set the count with the <strong>×</strong> field next to the Generate button (1–50). Each result is saved as its own versioned output with its own metadata sidecar. Batch jobs run one after another, and the seed for each run follows the seed mode: Random gives every image a new seed, Increment counts up from the starting seed, and Fixed repeats the same seed.</p>
@@ -529,6 +542,9 @@
                     </tbody>
                 </table>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Per-Model Constraints</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Per-Model Constraints</h3>
                 <p>The three video families disagree on nearly every hard limit, so the sampling controls are model-driven rather than fixed. Each model declares a <code>constraints</code> block — the family block lives in <code>defaults.json</code>, and any model may override individual keys in <code>models.json</code>. The server applies it when snapping sizes and frame counts, and the Video tab reads the same block over <code>/api/config/models</code> to range, label, and hide its controls, so both sides validate identically. Adding a fourth video model is a config entry, not a UI change.</p>
                 <table class="wiki-table">
@@ -543,6 +559,8 @@
                 </table>
                 <p>Sizes and frame counts always round <strong>up</strong> onto the grid, matching what the pipelines enforce internally — a request never silently yields a smaller or shorter clip than asked. Rounding happens before conditioning media is loaded, so the first frame, keyframes and control video land on the same canvas the model actually runs at, and the generation history records the effective values rather than the requested ones. At 24fps the ~5-second point is 121 frames for Wan and LTX-2.5, 124 for MiniMax-H3.</p>
                 <p>Controls that a model has no use for are hidden rather than left inert: LTX-2.5 and MiniMax-H3 both drop DiT Switch Boundary, Sliding Window and TeaCache, and MiniMax-H3 additionally drops the LoRA stack, which its pipeline does not support. Values for a hidden control are not posted either, so the generation history never records a setting the model did not apply.</p>
+                    </div>
+                </details>
 
                 <h3>Control Video Conditioning</h3>
                 <p>Control-capable pipelines accept a per-frame conditioning sequence instead of (or alongside) a still reference — the same signals used for image ControlNet, extracted across every frame. Generate the sequence in the <a href="#preprocess-panel">Preprocess Panel</a> and load it as the control video. Conditioning must be temporally stable: preprocess the whole range in one pass so the signal doesn't flicker between frames.</p>
@@ -604,6 +622,9 @@
                 </table>
                 <p>The canvas is the smallest frame of the chosen aspect that contains the source, enlarged by 1 / Source Scale. It then goes through the <strong>Resolution</strong> setting and the model's 16px grid like any other source size, and the Resolution label shows the canvas it is working from. With <em>Same as source</em> and a scale of 1 there is nothing to generate; the panel warns <em>Nothing to fill</em> and Generate stays disabled.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">What to Expect</span></summary>
+                    <div class="wiki-more-body">
                 <h4>What to Expect</h4>
                 <ul>
                     <li><strong>The original area is the source, not a regeneration.</strong> The model returns the whole frame, with the kept region slightly altered by its decoder, so the placed source is composited back over it. If the canvas is smaller than the source needs, the source is scaled down to fit, and those scaled pixels are what is kept.</li>
@@ -613,6 +634,8 @@
                     <li><strong>A reference image is only a look guide.</strong> It can still be loaded, but the canvas, not the image, sets the output size.</li>
                 </ul>
                 <p>The placement that ran is recorded in the generation metadata under <code>outpaint</code>: the source rectangle on the canvas, the source's native size, and the feather. A model offers the Outpaint option by listing <code>vace_video_mask</code> under <code>supports</code> in <a href="#config-models">models.json</a>.</p>
+                    </div>
+                </details>
 
                 <h3>Output Format</h3>
                 <p>Video is saved as a PNG frame sequence plus a composited MP4 for preview. The frame sequence is the primary output — import it directly into Nuke, After Effects, DaVinci Resolve, or any compositing application. EXR passes are generated per-frame when AOV export is enabled via the <a href="#layers-panel">Layers Panel</a>.</p>
@@ -761,6 +784,9 @@
 
                 <p>On a 24GB card the VAE, not the transformer, is what runs you out of memory — measured peaks for a 1080p output were 14.5GB in the encode and 11.3GB in the decode against just 6.2GB for the DiT. That is why the frame window and the resolution cap matter far more than any model-offloading setting, and why Auto lowers the window first when a clip does not fit.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Motion blur, stepping and ghosting · Choosing a frame window · Bit depth, and why SeedVR2 is not in the EXR path</span></summary>
+                    <div class="wiki-more-body">
                 <h4>Motion blur, stepping and ghosting</h4>
                 <p>The most common complaint about SeedVR2 output — that fast-moving subjects look like they are stepping, with detail ghosting between frames — has one cause, and it is not a bug. <strong>SeedVR2 removes motion blur, because that is what a restoration model does.</strong> Measured on a Wan clip, the fast-moving region of frame came back roughly <strong>10× sharper</strong> (variance of Laplacian 19–28 in the source, 185–266 restored), consistently on every frame.</p>
                 <p>Motion blur is what makes 24fps read as smooth motion. Strip it out and each frame becomes a crisp snapshot at a distinct position, so the same displacement now reads as stepping — and because the restored detail is hallucinated independently per frame, its shape shifts slightly between frames, which reads as ghosting.</p>
@@ -819,6 +845,8 @@
                     </tbody>
                 </table>
                 <p>The general principle: the EXR is the master and should stay clean, linear and full-range. AI enhancement is a look decision, and look decisions are better applied downstream where they can be judged and reverted than baked into the master.</p>
+                    </div>
+                </details>
 
                 <h4>Real-ESRGAN Has No Temporal Model</h4>
                 <p>Real-ESRGAN has no temporal model. Applied to video it enhances each frame in isolation, and because it hallucinates detail independently per frame, that detail crawls and shimmers between frames. On Wan output — where frame-to-frame motion is already slightly irregular — this is very visible. Use SeedVR2 for video and keep Real-ESRGAN for stills.</p>
@@ -834,8 +862,13 @@
                 <h3 id="interpolation">Frame Interpolation</h3>
                 <p>FILM (Frame Interpolation for Large Motion) synthesizes intermediate frames to increase the effective frame rate of generated video. Useful for smoothing motion, converting a 12fps generation to a 24fps deliverable, or creating slow-motion sequences from standard-rate output.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">How FILM Works</span></summary>
+                    <div class="wiki-more-body">
                 <h4>How FILM Works</h4>
                 <p>FILM uses a learned model to estimate motion between adjacent frames and synthesize intermediate frames that are temporally consistent. Unlike traditional optical flow methods, it handles large displacements and occlusions more gracefully — making it a better fit for AI-generated content where frame-to-frame motion can be irregular. It is the best-performing interpolator currently available to FUK under a licence that is both open source and commercially usable.</p>
+                    </div>
+                </details>
 
                 <h4>Parameters</h4>
                 <table class="wiki-table">
@@ -849,6 +882,9 @@
                     </tbody>
                 </table>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Bit depth, and the EXR route</span></summary>
+                    <div class="wiki-more-body">
                 <h4>Bit depth, and the EXR route</h4>
                 <p>FILM sits differently from <a href="#upscaling">SeedVR2</a> here, and the distinction is worth understanding.</p>
 
@@ -863,6 +899,8 @@
                 <p><strong>The fix is ordering, not precision.</strong> Interpolate the beauty first, then generate depth, normals and crypto <em>from the interpolated sequence</em>. Every layer then derives from the same frames, and crypto is regenerated by SAM2 on real images rather than blended. Interpolating after AOV generation desynchronises the sequence and silently corrupts the mattes — silently being the dangerous part, since a corrupted crypto matte still looks like a crypto matte.</p>
 
                 <p>There is no latent-space shortcut either, for a different reason than SeedVR2's: Wan's VAE is 4× temporally compressed, so latent frames are not video frames and interpolating them would interpolate groups of four.</p>
+                    </div>
+                </details>
 
                 <h4>Practical Notes</h4>
                 <ul>
@@ -878,6 +916,9 @@
                 <h2>SDR &rarr; HDR</h2>
                 <p>Converts a finished 8-bit SDR clip into scene-linear HDR using Lightricks' <strong>LTX-2.5 SDR-To-HDR IC-LoRA</strong>. It runs in the <a href="#postprocess-panel">Postprocess Panel</a> and writes a half-float EXR sequence (ACEScg by default) plus a 10-bit BT.2020/HLG master, saved as a new version alongside the original.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Why this is different from EXR export · How it works</span></summary>
+                    <div class="wiki-more-body">
                 <h4>Why this is different from EXR export</h4>
                 <p>The <a href="#exr-export">latent &rarr; EXR</a> path recovers <em>precision</em>, not range. Its ceiling is the VAE's [0, 1] clamp, and bracketed decodes can only redistribute what the latent already held. Highlights that SDR clipped are simply not there to recover.</p>
                 <p>This model was trained on paired SDR/HDR plates and <em>synthesises</em> the range SDR threw away: blown skies, practicals, speculars. That makes it the real range path, and a different kind of operation. The highlights it writes are a learned reconstruction, not measured light, so judge them on the shot.</p>
@@ -885,6 +926,8 @@
                 <h4>How it works</h4>
                 <p>The SDR clip is the whole control signal. There is no prompt, no CFG and no text encoder; the LoRA ships a precomputed embedding of the one caption it was trained on.</p>
                 <p>FUK's LTX-2.5 normally runs through DiffSynth, but the HDR LoRA depends on more than a LoRA: an ACEScct input transform, seam keyframes at every 24/32-frame border, and a keyframe-aware diffusion VAE decode. Rather than port that, FUK runs Lightricks' own <code>ltx-pipelines</code> from a pinned checkout in <code>fuk/vendor/LTX-2</code>, in a subprocess, the same arrangement as SeedVR2.</p>
+                    </div>
+                </details>
 
                 <h4>Outputs</h4>
                 <table class="wiki-table">
@@ -911,9 +954,14 @@
                     </tbody>
                 </table>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Memory on a 24GB card</span></summary>
+                    <div class="wiki-more-body">
                 <h4>Memory on a 24GB card</h4>
                 <p>The 22B transformer does not fit 24GB even at FP8. Loading it alone reached 21.1GB and ran out before the first step, so on a 4090 <em>Auto</em> goes straight to offload. The bf16 weights are pinned in system RAM (~42GB) and streamed to the GPU per layer; every layer still computes on the GPU.</p>
                 <p>The whole clip is denoised as one attention window, so tiling cannot help and length &times; resolution is the limit. Measured on a 4090: 121 frames at 1920&times;1088 fits, 225 frames does not. A 17-frame 768&times;432 clip peaked at 7.7GB and finished in 39s including load. If a run runs out of memory, the error message estimates how many frames will fit at that resolution.</p>
+                    </div>
+                </details>
 
                 <h4>Practical Notes</h4>
                 <ul>
@@ -1009,6 +1057,9 @@
                     </tbody>
                 </table>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">It uses your config, not a baked transform · What the transform assumes · What it deliberately does not do</span></summary>
+                    <div class="wiki-more-body">
                 <h4>It uses your config, not a baked transform</h4>
                 <p>This is the part that matters in a facility. FUK does not ship a fixed ACES transform — it resolves an OCIO config in this order, first hit wins:</p>
                 <ol>
@@ -1034,6 +1085,8 @@
                 <div class="wiki-note">
                     <p><strong>OpenColorIO is optional.</strong> Without it, <code>Linear</code> and <code>sRGB</code> still work exactly as before — they use built-in transfer functions and need no config. The wide-gamut targets simply don't appear. If a saved project asks for one anyway, the export falls back to linear Rec.709, writes Rec.709 chromaticities so the header still describes the actual pixels, and returns a warning rather than failing. Install with <code>pip install opencolorio</code>.</p>
                 </div>
+                    </div>
+                </details>
 
                 <h3>Compatible Applications</h3>
                 <ul>
@@ -1140,6 +1193,9 @@
                 <p>Selected views appear in a vertical filmstrip between the settings and the viewport. Click any thumbnail to toggle it in or out of the solve — excluded views grey out but stay visible, so the angular spread of the full set stays readable while you narrow it down. All / None / Invert act on the whole set. Drag the splitter to trade filmstrip width against viewport size; double-click it to reset.</p>
                 <p>This matters more than it sounds. Finding a working image set is mostly elimination — bad angles, inconsistent subject scale, and views the generator rendered differently all drag the reconstruction down, and pulling them out is far quicker than re-picking the input from scratch.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Background Handling</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Background Handling</h3>
                 <p>VGGT reconstructs a <em>scene</em>, not an object — it assigns depth to every pixel, background included. A plain studio backdrop is textureless, so those depths are unconstrained and the model invents a curved sheet behind the subject. Across generated views those invented sheets disagree with each other, and the point cloud ends up with a shell of contradictory geometry wrapped around the subject. On a 64-view test orbit, <strong>69% of surviving points were backdrop</strong>.</p>
                 <div class="wiki-note">
@@ -1155,6 +1211,8 @@
                         <tr><td>Keep everything</td><td>Correct for environment and scene captures, where the background <em>is</em> the subject.</td></tr>
                     </tbody>
                 </table>
+                    </div>
+                </details>
 
                 <h3>Viewer</h3>
                 <p>A Three.js viewport with matcap shading — deliberately minimal, since this is a proxy review tool rather than a material editor. Left-drag orbits, scroll zooms, right-drag pans. Reframe recentres on the geometry. Toggle between <strong>Solid</strong>, <strong>Wireframe</strong> and <strong>Point Cloud</strong>; when a run exports more than one format, switch which file the viewport is showing. Meshes carrying a baked texture (TRELLIS) render with it rather than matcap. Download buttons are provided per exported format.</p>
@@ -1179,6 +1237,9 @@
     └── reconstruction_meta.json   ← inputs, model, settings, camera solve, timings</code></pre>
                 <p><code>reconstruction_meta.json</code> records the exact input list, so a good set of views can be reproduced or re-run against the other model tier. For VGGT it also stores the solved camera extrinsics and intrinsics for every view.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Tuning</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Tuning</h3>
                 <p>Sensible defaults cover most runs; the Advanced panel adapts to the selected model.</p>
                 <table class="wiki-table">
@@ -1198,12 +1259,19 @@
                 <div class="wiki-note">
                     <p>TRELLIS runtime is dominated by mesh postprocessing, not sampling. Sampling takes about 5 seconds; simplifying, hole filling, UV unwrapping and texture baking take the rest. The raw decoded mesh is far larger than the export — routinely 600k+ vertices reduced to around 13k — and a denser one can push a run to several minutes. The console reports the raw mesh size and warns when it is large.</p>
                 </div>
+                    </div>
+                </details>
 
                 <h3>Installation Note</h3>
                 <p>VGGT runs in FUK's main environment and needs no extra setup. TRELLIS requires CUDA extensions that conflict with FUK's PyTorch build, so it installs into its own isolated environment and runs as a subprocess — this keeps image and video generation safe from its dependencies. Run <code>bash fuk/core/threed/install_trellis_env.sh</code> once to build it. Until then TRELLIS shows as unavailable in the model list, with the missing pieces named; VGGT is unaffected.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Capture Rig Path</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Capture Rig Path</h3>
                 <p>The endpoint accepts an arbitrary list of images, so a multi-camera capture rig feeds the same multi-view path with no architectural changes — the rig simply becomes another input source alongside the file browser and Dataset Builder.</p>
+                    </div>
+                </details>
             </div>
 
             <!-- Cloud GPU (RunPod) -->
@@ -1299,6 +1367,9 @@
                 </table>
                 <p>Progress shows in the job's console, and as <em>Preparing models</em> on the Pod panel. A half-uploaded file is never treated as present, and an interrupted upload resumes. Your own LoRAs are sent the same way when a job uses them.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">How It Works</span></summary>
+                    <div class="wiki-more-body">
                 <h3>How It Works</h3>
                 <ul>
                     <li><strong>SSH only.</strong> The pod exposes nothing but SSH. FUK talks to the pod's FUK through a tunnel, and its UI is never published on a public URL</li>
@@ -1307,6 +1378,8 @@
                     <li><strong>Resilient.</strong> A dropped connection doesn't lose the job. It keeps running on the pod, and FUK reconnects, then follows or collects it</li>
                     <li><strong>Configs follow you.</strong> When your local configs change, the next job pushes them first. Paths are rewritten for the pod</li>
                 </ul>
+                    </div>
+                </details>
 
                 <h3>Cost Safety</h3>
                 <ul>
@@ -1316,14 +1389,19 @@
                     <li>Downloads alone don't count as activity, so a slow one can't keep an idle pod billing</li>
                 </ul>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Security</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Security</h3>
                 <ul>
                     <li>FUK listens on <code>localhost</code> only by default. It has no login, and the Pod endpoints can start and stop pods on your account. Use <code>./start.sh --lan</code> only on networks you trust</li>
                     <li>The API key is stored in <code>~/.config/fukpod/runpod.json</code>, readable only by your user. It is never sent to a pod, never shown back in the UI, and never logged</li>
                     <li>FUK connects with a dedicated, passphrase-less key (<code>~/.config/fukpod/id_ed25519</code>) that is only ever authorised on your own pods</li>
                 </ul>
+                    </div>
+                </details>
 
-                <h4>Practical Notes</h4>
+                <h3>Practical Notes</h3>
                 <ul>
                     <li>A project must be open, and inputs must live under your home folder</li>
                     <li>The pod runs the image, not your working tree. After changing FUK's code, rebuild with <code>build.sh --push</code> and start a new pod. The Pod panel shows which build a pod is running</li>
@@ -1463,6 +1541,9 @@
                 <h3>Relationship to Shot Files</h3>
                 <p>The storyboard does <strong>not</strong> sync bidirectionally with shot files. Send is one-way (storyboard → shot). If you edit the prompt in the Image or Video tab after sending, re-sending will overwrite that edit — version up the shot first if you want to preserve it.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">API Endpoints</span></summary>
+                    <div class="wiki-more-body">
                 <h3>API Endpoints</h3>
                 <ul>
                     <li><code>GET /api/storyboard</code>, <code>PUT /api/storyboard</code> — read or replace the whole manifest.</li>
@@ -1474,6 +1555,8 @@
                     <li><code>PUT /api/storyboard/sequence</code> — reorder panels.</li>
                     <li><code>POST /api/storyboard/snapshot</code>, <code>GET /api/storyboard/snapshots</code>, <code>POST /api/storyboard/snapshots/{filename}/restore</code> — snapshot lifecycle.</li>
                 </ul>
+                    </div>
+                </details>
             </div>
 
             <!-- Media Input -->
@@ -1629,6 +1712,9 @@
                 <h3>What "lossy" looks like</h3>
                 <p>With the same seed, every FP8 mode keeps the composition and subject, but small things move: tone, contrast, fine texture, and occasionally a detail flips, such as a lamp lit in one render and dark in the other. That is why images default to bf16. For video, the speed usually matters more and the drift is far harder to see across moving frames.</p>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Measured Speed</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Measured Speed</h3>
                 <p>Warm renders on an RTX 4090 (24GB) with the Low preset, same seed in every mode:</p>
                 <table class="wiki-table">
@@ -1640,6 +1726,8 @@
                     </tbody>
                 </table>
                 <p>The gains are largest where moving weights from RAM to the GPU dominates — smaller frames and fewer tokens per step. At 720p the GPU spends most of its time on maths the FP8 modes don't speed up much, so the gain shrinks to a few percent.</p>
+                    </div>
+                </details>
 
                 <h3>Switching</h3>
                 <ul>
@@ -1888,6 +1976,9 @@
                     <li><strong>Color</strong> — the output color space for the <em>beauty</em> pass. AOVs are never transformed, whatever this is set to</li>
                 </ul>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Color space</span></summary>
+                    <div class="wiki-more-body">
                 <h4>Color space</h4>
                 <p>The dropdown is populated from the OCIO config this machine resolved, not from a fixed list — so a target your config cannot deliver never appears as an option. See <a href="#exr-export">EXR Export → Color Management</a> for what each target is and how the config is resolved.</p>
                 <ul>
@@ -1898,6 +1989,8 @@
                 <p>Below the dropdown is a status line naming the OCIO version, where the config came from (<code>env</code>, <code>settings</code> or <code>builtin</code>) and its path. It is worth a glance before a delivery: it is how you confirm FUK picked up the facility config and did not quietly fall back to the built-in one. If OpenColorIO is not installed, the line says so and only Linear and sRGB are offered.</p>
                 <p>Hovering the dropdown explains the source assumption: output is treated as sRGB-encoded because that is what the model was trained on.</p>
                 <p>If a project was saved with a target this machine can no longer deliver — a config changed, or OpenColorIO was removed — the dropdown keeps showing it, marked unavailable, and the export falls back to Linear with a warning in the result rather than failing or silently substituting.</p>
+                    </div>
+                </details>
 
                 <h3>Channels Card</h3>
                 <p>A visual guide showing which input layer maps to which EXR channel group — useful for verifying the layer mapping before committing to a full export run.</p>
@@ -2038,6 +2131,9 @@
                     <li>Both buttons are disabled while a generation is running on the host tab.</li>
                 </ul>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Tag Marker Format · API Endpoints</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Tag Marker Format</h3>
                 <p>Markers are lowercased, slug-safe versions of the token name: spaces become <code>_</code>, and only letters/digits/underscore/hyphen are allowed in the body. A tag named <em>Low Key</em> becomes <code>#low_key</code>. LoRA markers come straight from each entry's <code>trigger_word</code> field, so however you spell the trigger in <code>defaults_loras.json</code> is the marker you type.</p>
                 <p>Marker collisions resolve in this order, first match wins: tags, then LoRA triggers. That means a user-authored tag of the same name overrides the auto-generated LoRA shorthand — useful when you want to swap a LoRA's default <code>inject_text</code> for your own phrasing without touching the LoRA config.</p>
@@ -2048,6 +2144,8 @@
                     <li><code>POST /api/prompt/compile</code> — deterministic expansion. Body <code>{ text, model?, active_loras?, style_chips?, style_label? }</code>, returns <code>{ compiled, expanded_markers, unknown_markers, missing_lora_triggers, style_sentence }</code>.</li>
                     <li><code>POST /api/prompt/expand</code> — LLM refinement. Body <code>{ text, model?, active_loras?, style_chips?, mode, intent? }</code>, returns <code>{ positive, negative, notes?, model, mode }</code>.</li>
                 </ul>
+                    </div>
+                </details>
             </div>
 
             <!-- Describe & Tag -->
@@ -2123,6 +2221,9 @@
                     <li><strong>Delete</strong> — trash-can icon with a confirmation prompt</li>
                 </ul>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">API Endpoints</span></summary>
+                    <div class="wiki-more-body">
                 <h3>API Endpoints</h3>
                 <p>Exposed under <code>/api</code> for use by future features and external tooling:</p>
                 <ul>
@@ -2134,6 +2235,8 @@
                     <li><code>DELETE /api/tags/{id}</code> — remove</li>
                     <li><code>GET /api/tags/categories</code> — the current category list</li>
                 </ul>
+                    </div>
+                </details>
             </div>
 
             <!-- Generation History -->
@@ -2299,6 +2402,9 @@
                     <p>Each model is typically 15–30GB. Review this file before running <code>download_models.sh</code> and remove entries for models you don't need. The download script fetches everything listed. The <a href="#model-manager">Model Manager</a> downloads one model at a time instead, and shows what each would actually pull before you commit to it.</p>
                 </div>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Model Entry Structure</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Model Entry Structure</h3>
                 <p>Each top-level key is a model ID (e.g. <code>"qwen_image"</code>). Keys beginning with an underscore are comments and are skipped by every reader. An entry's value is an object with these fields — only the first six are required:</p>
                 <table class="wiki-table">
@@ -2326,6 +2432,8 @@
                     </tbody>
                 </table>
                 <p>The two 3D entries are a different shape, because their weights do not come through the DiffSynth loader: they carry <code>type</code>, <code>name</code>, <code>path</code>, <code>vram_gb_estimate</code>, and — for TRELLIS — <code>isolated_env</code> and <code>install</code> naming the separate environment and the script that builds it. VGGT adds <code>max_input_dim</code>.</p>
+                    </div>
+                </details>
 
                 <h3>Registered Models</h3>
                 <p>Every entry below is registered and downloadable from <strong>Utilities → Models</strong>. <em>Default</em> is what the entry's <code>enabled</code> flag ships as: <strong>on</strong> models appear in their tab's dropdown immediately, <strong>off</strong> ones stay listed in the Model Manager with their checkbox clear — usually because they are a large download or a second variant of something already registered. Ticking one registers it without a re-download, and unticking hides it again without deleting anything. A missing <code>enabled</code> key counts as on.</p>
@@ -2546,6 +2654,9 @@
                     </tbody>
                 </table>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">auto_mask_generator thresholds</span></summary>
+                    <div class="wiki-more-body">
                 <h4>auto_mask_generator thresholds</h4>
                 <table class="wiki-table">
                     <thead><tr><th>Key</th><th>Default</th><th>Description</th></tr></thead>
@@ -2556,6 +2667,8 @@
                         <tr><td><code>min_mask_region_area</code></td><td><code>100</code></td><td>Minimum segment size in pixels; increase to filter out tiny noise segments</td></tr>
                     </tbody>
                 </table>
+                    </div>
+                </details>
             </div>
 
             <!-- Keyboard Shortcuts -->
@@ -2930,6 +3043,9 @@
                     <p>A combined control needs every one of its view layers. If the Rig Layer or Canny Layer is missing, the panel says so and the render stops rather than sending a partial map. White canny lines also disappear against very bright (very near) depth, so keep line work on surfaces that sit further back, or use Canny + OpenPose without depth.</p>
                 </div>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">The OpenPose Rig</span></summary>
+                    <div class="wiki-more-body">
                 <h3>The OpenPose Rig</h3>
                 <p>The pose skeleton is generated on top of an Auto-Rig Pro character by <code>fuk/plugins/blender/openpose_gn_prototype.py</code>. The rig file itself is not part of the repository; the script builds the skeleton, its view layer and its drivers into your own rig file.</p>
                 <ul>
@@ -2947,6 +3063,8 @@ blender -b MyRig_OP.blend --python fuk/plugins/blender/openpose_gn_prototype.py 
 # refresh only the size drivers and view-layer setup
 blender -b MyRig_OP.blend --python fuk/plugins/blender/openpose_gn_prototype.py -- --drive-only</code></pre>
                 <p>Options: <code>--no-face</code> builds the body and hands only, and <code>--face-min-px N</code> changes the size at which the face appears (<code>0</code> always draws it). Close Blender on the file before running these, or reload it afterwards without saving.</p>
+                    </div>
+                </details>
 
                 <h3>Describe Shot</h3>
                 <p>A control map tells the model where the figure is, but it does not make the model want that composition. With a prompt that only describes the character and the place, a full-body skeleton usually still comes back as a head-and-shoulders portrait. The prompt has to agree with the map.</p>
@@ -3047,8 +3165,13 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
                     <li><strong>Stills only.</strong> FilmCraft and the other ArtCraft apps are not bridged yet.</li>
                 </ul>
 
+                <details class="wiki-more">
+                    <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Security</span></summary>
+                    <div class="wiki-more-body">
                 <h3>Security</h3>
                 <p>The control port listens on loopback only and needs a 256-bit token, stored in a file only your user can read. Network access is shared only with PhotoCraft instances the launcher starts, unless you used <code>--persist</code>.</p>
+                    </div>
+                </details>
             </div>
 
         </main>
@@ -3061,6 +3184,24 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
     </footer>
 
     <script>
+        // Learn-more blocks: open any collapsed block that holds a link target,
+        // so #anchors into technical detail still land on visible text.
+        function revealTarget(hash) {
+            if (!hash || hash.length < 2) return null;
+            const el = document.getElementById(decodeURIComponent(hash.slice(1)));
+            for (let d = el && el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+            return el;
+        }
+        document.addEventListener('click', (e) => {
+            const a = e.target.closest('a[href^="#"]');
+            if (a) revealTarget(a.getAttribute('href'));
+        });
+        window.addEventListener('hashchange', () => {
+            const el = revealTarget(location.hash);
+            if (el) el.scrollIntoView();
+        });
+        if (revealTarget(location.hash)) document.getElementById(decodeURIComponent(location.hash.slice(1))).scrollIntoView();
+
         // Accordion: open one group, close all others
         function openGroup(btn) {
             document.querySelectorAll('.sidebar-category').forEach(b => {

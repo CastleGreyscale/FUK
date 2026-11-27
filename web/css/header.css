@@ -1,0 +1,65 @@
+/* Shared site header: used by index.html (with landing.css) and wiki.html (with styles.css). */
+
+:root { --header-h: 64px; }
+
+.site-header {
+    position: fixed; inset: 0 0 auto 0; z-index: 1000;
+    padding-top: env(safe-area-inset-top, 0px);
+    background: rgba(9, 9, 11, 0.72);
+    backdrop-filter: saturate(140%) blur(14px);
+    -webkit-backdrop-filter: saturate(140%) blur(14px);
+    border-bottom: 1px solid transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    transition: border-color .25s ease, background-color .25s ease;
+}
+.site-header.scrolled { border-bottom-color: #25252c; background: rgba(9, 9, 11, 0.88); }
+
+.site-header .nav {
+    max-width: 1200px; margin: 0 auto; padding-inline: clamp(1rem, 4vw, 2rem);
+    height: var(--header-h);
+    display: flex; align-items: center; gap: 2rem;
+}
+.site-header .brand { display: flex; align-items: center; gap: .75rem; text-decoration: none; flex-shrink: 0; }
+.site-header .brand img { display: block; height: 26px; width: auto; }
+.site-header .brand span {
+    font-size: .8rem; line-height: 1.6; color: #a1a1ab; letter-spacing: .02em;
+    padding-left: .75rem; border-left: 1px solid #25252c;
+}
+
+.site-header .nav-links { display: flex; gap: .25rem; margin-right: auto; }
+.site-header .nav-links a {
+    font-size: .9rem; line-height: 1.6; color: #a1a1ab; text-decoration: none;
+    padding: .4rem .7rem; border-radius: 6px;
+    transition: color .15s ease, background-color .15s ease;
+}
+.site-header .nav-links a:hover { color: #f4f4f6; background: rgba(255, 255, 255, .05); }
+.site-header .nav-links a[aria-current="page"] { color: #f4f4f6; background: rgba(129, 32, 214, .16); }
+
+.site-header .nav-icons { display: flex; gap: .25rem; align-items: center; }
+.site-header .nav-icons a {
+    display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px;
+    color: #a1a1ab; transition: color .15s ease, background-color .15s ease;
+}
+.site-header .nav-icons a:hover { color: #f4f4f6; background: rgba(255, 255, 255, .05); }
+.site-header .nav-icons svg { display: block; width: 18px; height: 18px; }
+
+.site-header .nav-icons a.nav-cta {
+    width: auto; height: auto; margin-left: .5rem;
+    display: inline-flex; align-items: center;
+    padding: .55rem .9rem; border-radius: 8px;
+    font-size: .85rem; font-weight: 600; line-height: 1; color: #fff; text-decoration: none; white-space: nowrap;
+    background: #8120d6;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .08) inset, 0 8px 30px -8px rgba(129, 32, 214, .35);
+}
+.site-header .nav-icons a.nav-cta:hover { background: #9a3cf0; }
+
+.site-header a:focus-visible { outline: 2px solid #b98bff; outline-offset: 2px; }
+
+@media (max-width: 860px) {
+    .site-header .nav-links { display: none; }
+    .site-header .nav { gap: 1rem; justify-content: space-between; }
+    .site-header .brand span { display: none; }
+}
+@media (max-width: 560px) {
+    .site-header .nav-icons a.opt { display: none; }
+}

@@ -11,9 +11,9 @@ Two kinds of thing appear in the panel and they behave differently on purpose:
            the app. They are installed by setup.sh, not from here, so the panel
            surfaces their existing availability checks and the hint each one
            already carries rather than inventing new ones. The exception is a
-           tool whose weights nothing else fetches (LTX SDR→HDR): those are
-           listed in _TOOL_DOWNLOADS and get a download button for whatever
-           is missing.
+           tool whose weights nothing else fetches (LTX SDR→HDR), or that a
+           pod should be able to prefetch (SeedVR2): those are listed in
+           _TOOL_DOWNLOADS and get a download button for whatever is missing.
 
   Models   Registry entries from models.json. Each gets a download button and
            an active checkbox. Unchecking one unregisters it: it disappears
@@ -42,6 +42,7 @@ import glob
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -580,14 +581,119 @@ def _ltx_hdr_targets() -> List[tuple]:
             for w in ltx_hdr_backend.missing_weights()]
 
 
+def _seedvr2_targets() -> List[tuple]:
+    """Missing default SeedVR2 files as (label, "seedvr2", filename).
+
+    Only for listing and job progress: _run_seedvr2_job fetches them through
+    the engine's own SHA-checked downloader, not download_model_component.
+    """
+    from core import seedvr2_backend
+    return [(f["label"], "seedvr2", f["filename"])
+            for f in seedvr2_backend.download_files() if not f["present"]]
+
+
+_SEEDVR2_DOWNLOAD_SCRIPT = (
+    "import json, sys\n"
+    "from core import seedvr2_backend\n"
+    "print('RESULT ' + json.dumps(seedvr2_backend.download_weights([sys.argv[1]])), flush=True)\n"
+)
+
+
+def _run_seedvr2_job(job_id: str, job_key: str, targets: List[tuple],
+                     models_root: Path, log) -> None:
+    """SeedVR2's download job: one engine download per missing file."""
+    from core import seedvr2_backend
+    by_file = {f["filename"]: f["key"] for f in seedvr2_backend.download_files()}
+    done, failed = 0, []
+    for label, model_id, filename in targets:
+        _update_job(job_id, current=f"{label}: {filename}")
+        # Every engine download also fetches the VAE, so a VAE-only gap goes
+        # through the default variant (already on disk: a cached hash check).
+        variant = by_file.get(filename)
+        if variant in (None, "vae"):
+            variant = seedvr2_backend.DEFAULT_VARIANT
+        # In a child process: the engine's downloader imports its package as
+        # a top-level `src`, which loads its model classes and touches CUDA —
+        # none of which belongs in the server process.
+        try:
+            r = subprocess.run(
+                [sys.executable, "-c", _SEEDVR2_DOWNLOAD_SCRIPT, variant],
+                cwd=str(Path(__file__).resolve().parent.parent),
+                capture_output=True, text=True, timeout=6 * 3600)
+            result = next((json.loads(line[7:]) for line in r.stdout.splitlines()
+                           if line.startswith("RESULT ")), None)
+            ok = bool(result) and variant in result["fetched"]
+            if not ok:
+                log.warning("ModelManager", f"{job_key} {label} failed: "
+                            + (r.stderr or r.stdout).strip()[-400:])
+        except Exception as e:
+            ok = False
+            log.warning("ModelManager", f"{job_key} {label} raised: {e}")
+        if ok:
+            done += 1
+        else:
+            failed.append({"label": label, "model_id": model_id, "pattern": filename})
+        _update_job(job_id, completed=done, failed=failed)
+    _update_job(job_id, status="completed" if not failed else "partial",
+                current=None, finished_at=time.time())
+    log.info("ModelManager", f"{job_key} download finished: {done}/{len(targets)}"
+             + (f", {len(failed)} failed" if failed else ""))
+
+
 # Tools that need weights nothing else fetches. Most tools install through
 # setup.sh or pull weights on first use; these need ~40GB up front, which is too
 # much to start silently from a Postprocess click, so the panel offers it
 # explicitly. Each lister returns the (label, model_id, pattern) targets still
-# missing, in the shape _run_download_job takes.
+# missing, in the shape _run_download_job takes. SeedVR2 would fetch on first
+# use, but listing it here lets a pod prefetch it (tool:seedvr2).
 _TOOL_DOWNLOADS: Dict[str, Callable[[], List[tuple]]] = {
     "ltx_hdr": _ltx_hdr_targets,
+    "seedvr2": _seedvr2_targets,
 }
+
+# Tools whose files don't follow the models_root/<model_id>/<pattern> layout
+# get their own job runner (same signature as _run_download_job).
+_TOOL_RUNNERS: Dict[str, Callable[..., None]] = {
+    "seedvr2": _run_seedvr2_job,
+}
+
+
+def _tool_size_units(key: str, models_root: Path) -> Optional[List[tuple]]:
+    """Every file a tool download covers, as (local_root, repo, pattern) — for sizing."""
+    if key == "ltx_hdr":
+        from core import ltx_hdr_backend
+        return [(models_root / m, m, p) for m, p in ltx_hdr_backend.WEIGHTS.values()]
+    if key == "seedvr2":
+        from core import seedvr2_backend
+        d = seedvr2_backend.weights_dir()
+        return [(d, f["repo"], f["filename"]) for f in seedvr2_backend.download_files()]
+    return None
+
+
+def _unit_files(local_root: Optional[Path], repo: Optional[str],
+                pattern: str) -> Optional[Dict[tuple, int]]:
+    """{(repo, path): bytes} for one download target, or None if unknown.
+
+    The hub listing first, so a half-downloaded model still counts in full;
+    local files when the hub can't say (gated, ModelScope-only, offline).
+    Keyed by repo path so a file two items share is counted once.
+    """
+    if repo:
+        remote = _pattern_matches(repo, pattern)
+        if remote:
+            return {(repo, p): size for p, size in remote.items()}
+    if local_root is None or not local_root.exists():
+        return None
+    files: Dict[tuple, int] = {}
+    for m in glob.glob(_expand_pattern(pattern), root_dir=str(local_root)):
+        p = local_root / m
+        if p.is_file():
+            files[(repo or str(local_root), m)] = p.stat().st_size
+        elif p.is_dir():
+            for f in p.rglob("*"):
+                if f.is_file():
+                    files[(repo or str(local_root), str(f.relative_to(local_root)))] = f.stat().st_size
+    return files or None
 
 
 def _tool_status(generation_backend, log) -> List[dict]:
@@ -848,7 +954,7 @@ def setup_model_manager_routes(
         job_key = f"tool:{tool_key}"
         root = _models_root()
         job_id = _new_job(job_key, targets)
-        threading.Thread(target=_run_download_job,
+        threading.Thread(target=_TOOL_RUNNERS.get(tool_key, _run_download_job),
                          args=(job_id, job_key, targets, root, log),
                          name=f"dl-{job_key}", daemon=True).start()
         log.info("ModelManager", f"{job_key} download started ({len(targets)} targets)")
@@ -965,6 +1071,58 @@ def setup_model_manager_routes(
                 "complete": bool(matches),
             }
         return {"sizes": out}
+
+    @app.get("/api/models/manage/prefetch-size")
+    async def prefetch_size(items: str = ""):
+        """Download size of a pod prefetch list (space- or comma-separated).
+
+        Items as FUK_PREFETCH takes them: <model_key>, <model_key>:loras,
+        tool:<key>. Files several items share (a VAE, a text encoder) count once
+        in the total. These are full sizes — what an empty pod pulls; a network
+        volume that already holds some of it pulls less.
+        """
+        import asyncio
+        wanted = [i for i in items.replace(",", " ").split() if i]
+        return await asyncio.to_thread(_measure_prefetch, wanted)
+
+    def _measure_prefetch(wanted: List[str]) -> dict:
+        models_config = _load_models()
+        root = _models_root()
+        loras_config = None
+        seen: Dict[tuple, int] = {}
+        per_item: Dict[str, dict] = {}
+        for item in wanted:
+            units: Optional[List[tuple]] = None
+            if item.startswith("tool:"):
+                units = _tool_size_units(item[5:], root)
+            elif item.endswith(":loras"):
+                if loras_config is None:
+                    loras_config = _load_loras_config(config_dir)
+                rows = _addon_loras(loras_config, item[:-6])
+                units = [(Path(r["install_path"]).parent if r["install_path"] else None,
+                          r["repo"], r["filename"]) for r in rows] or None
+            else:
+                entry = models_config.get(item)
+                if isinstance(entry, dict) and "pipeline" in entry:
+                    units = [(root / m, m, p) for _, m, p in _entry_targets(entry)]
+            if units is None:
+                per_item[item] = {"bytes": 0, "complete": False, "known": False}
+                continue
+            mine: Dict[tuple, int] = {}
+            complete = True
+            for local_root, repo, pattern in units:
+                files = _unit_files(local_root, repo, pattern)
+                if files is None:
+                    complete = False
+                else:
+                    mine.update(files)
+            seen.update(mine)
+            per_item[item] = {"bytes": sum(mine.values()), "complete": complete, "known": True}
+        return {
+            "total_bytes": sum(seen.values()),
+            "complete": all(v["complete"] for v in per_item.values()),
+            "items": per_item,
+        }
 
     @app.get("/api/models/manage/sizes")
     async def model_sizes(keys: str = ""):

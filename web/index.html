@@ -2,30 +2,32 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#09090b">
+
     <!-- Primary Meta Tags -->
     <title>FUK - Framework for Unified Kreation | Professional AI Rendering Pipeline</title>
     <meta name="title" content="FUK - Framework for Unified Kreation | Professional AI Rendering Pipeline">
-    <meta name="description" content="Local-first AI rendering pipeline for VFX professionals. Generate images, videos, and technical outputs with proper project organization and EXR workflows.">
-    <meta name="keywords" content="AI rendering, VFX pipeline, image generation, video generation, EXR workflow, depth maps, cryptomatte, local AI, professional AI tools">
+    <meta name="description" content="Local-first AI rendering pipeline for VFX professionals. Generate images and video on your own GPU, with every output versioned in your project and delivered as multi-layer 32-bit EXR.">
+    <meta name="keywords" content="AI rendering, VFX pipeline, image generation, video generation, EXR workflow, depth maps, cryptomatte, ACES, local AI, professional AI tools, Blender">
     <meta name="author" content="Brad Larson">
     <meta name="robots" content="index, follow">
-    
+    <link rel="canonical" href="https://fuk-ai.io/">
+
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://fuk-ai.io/">
     <meta property="og:title" content="FUK - Professional AI Rendering Pipeline">
     <meta property="og:description" content="Local-first AI rendering pipeline built for VFX professionals. Your hardware. Your workflow. Your control.">
     <meta property="og:image" content="https://fuk-ai.io/images/og_img.jpg">
-    
+
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image">
     <meta property="twitter:url" content="https://fuk-ai.io/">
     <meta property="twitter:title" content="FUK - Professional AI Rendering Pipeline">
     <meta property="twitter:description" content="Local-first AI rendering pipeline built for VFX professionals. Your hardware. Your workflow. Your control.">
     <meta property="twitter:image" content="https://fuk-ai.io/images/og_img.jpg">
-    
+
     <!-- Structured Data -->
     <script type="application/ld+json">
     {
@@ -33,265 +35,499 @@
       "@type": "SoftwareApplication",
       "name": "FUK - Framework for Unified Kreation",
       "applicationCategory": "MultimediaApplication",
-      "operatingSystem": "Linux, Windows",
+      "operatingSystem": "Linux, Windows (WSL2)",
+      "license": "https://opensource.org/licenses/MIT",
       "description": "Local-first AI rendering pipeline for professional VFX workflows with native EXR support and proper project organization.",
-      "offers": {
-        "@type": "Offer",
-        "price": "0",
-        "priceCurrency": "USD"
-      }
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
     }
     </script>
-    
-    <!-- Favicon -->
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 
-    <!-- Styles -->
-    <link rel="stylesheet" href="./css/styles.css">
-    
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="./css/header.css">
+    <link rel="stylesheet" href="./css/landing.css">
+    <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
-    <!-- Header -->
-    <header>
-        <div class="header-content">
-            <div class="logo-section">
-                <img class="logo-image" src="./images/fuk_sm.svg">
-                <span class="logo-text">Framework for Unified Kreation</span>
+
+<!-- ================================================================ Header -->
+<header class="site-header">
+    <div class="nav">
+        <a class="brand" href="./index.html" aria-label="FUK home">
+            <img src="./images/fuk_sm.svg" alt="FUK">
+            <span>Framework for Unified Kreation</span>
+        </a>
+        <nav class="nav-links" aria-label="Sections">
+            <a href="#passes">Passes</a>
+            <a href="#pipeline">Pipeline</a>
+            <a href="#models">Models</a>
+            <a href="#roadmap">Roadmap</a>
+            <a href="./demos.html">Demos</a>
+            <a href="./wiki.html">Wiki</a>
+        </nav>
+        <div class="nav-icons">
+            <a class="opt" href="https://bradwalter.substack.com/" target="_blank" rel="noopener" aria-label="Substack">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.539 8.242H1.46V5.406h21.08v2.836zM1.46 10.812V24L12 18.11 22.54 24V10.812H1.46zM22.54 0H1.46v2.836h21.08V0z"/></svg>
+            </a>
+            <a class="opt" href="https://framerate.tv/showcase/408e0d43-8909-4015-ab5a-276b33e2c931" target="_blank" rel="noopener" aria-label="FrameRate">
+                <svg viewBox="0 0 400 400" fill="currentColor"><path d="M0,0v400h400V0H0ZM347.34,347.34h-66.98v-66.98h66.98v66.98ZM347.34,227.7h-119.64v119.64h-59.26v-178.9h178.9v59.26ZM347.34,115.78H115.78v231.56h-63.12V52.66h294.68v63.12Z"/></svg>
+            </a>
+            <a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener" aria-label="GitHub">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+            </a>
+            <a class="nav-cta" href="#install">Get FUK</a>
+        </div>
+    </div>
+</header>
+
+<main>
+
+<!-- ================================================================== Hero -->
+<section class="hero">
+    <div class="wrap hero-inner">
+        <a class="pill" href="#pipeline"><b>NEW</b> Run on pod: video on a rented H100</a>
+        <h1>AI shots that drop <em>straight into comp.</em></h1>
+        <p class="hero-sub">FUK is a local-first pipeline for image and video generation. Every output lands versioned in your project, with depth, normals and mattes in multi-layer 32-bit EXR, ready for Nuke, Resolve or Blender.</p>
+        <div class="hero-cta">
+            <a class="btn btn-primary" href="#install">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                Install FUK
+            </a>
+            <a class="btn btn-ghost" href="./wiki.html">Read the wiki</a>
+        </div>
+        <div class="hero-meta">
+            <span>Free &amp; MIT licensed</span>
+            <span>Linux · Windows via WSL2</span>
+            <span>NVIDIA, 8GB+ VRAM</span>
+            <span>No telemetry</span>
+        </div>
+
+        <div class="window reveal">
+            <div class="window-bar">
+                <div class="window-title">FUK · <b>reel</b></div>
+                <div class="window-tag">rendered locally</div>
             </div>
-            <nav class="main-nav">
-                <a href="./wiki.html" class="nav-link">Wiki</a>
-            </nav>
-            <nav class="social-links">
-                <a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener" aria-label="GitHub">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-                </a>
-                <a href="https://bradwalter.substack.com/" target="_blank" rel="noopener" aria-label="Substack">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M22.539 8.242H1.46V5.406h21.08v2.836zM1.46 10.812V24L12 18.11 22.54 24V10.812H1.46zM22.54 0H1.46v2.836h21.08V0z"/></svg>
-                </a>
-                <a href="https://framerate.tv/showcase/408e0d43-8909-4015-ab5a-276b33e2c931" target="_blank" rel="noopener" aria-label="FrameRate">
-                    <svg width="24" height="24" viewBox="0 0 400 400" fill="currentColor"><path d="M0,0v400h400V0H0ZM347.34,347.34h-66.98v-66.98h66.98v66.98ZM347.34,227.7h-119.64v119.64h-59.26v-178.9h178.9v59.26ZM347.34,115.78H115.78v231.56h-63.12V52.66h294.68v63.12Z"/></svg>
-                </a>
-                <a href="mailto:hello@fuk-ai.io" aria-label="Email">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-                </a>
-            </nav>
-        </div>
-    </header>
-
-    <!-- Hero Section -->
-    <section class="hero">
-        <div class="hero-video">
-            <iframe src="https://framerate.tv/watch/OXcLWZ3P"
-                    frameborder="0"
-                    allow="autoplay; fullscreen; picture-in-picture"
-                    allowfullscreen>
-            </iframe>
-        </div>
-        <div class="hero-content">
-            <p class="hero-tagline">Local-first rendering pipeline for professional AI generation</p>
-            <a href="./wiki.html" class="hero-cta">Get Started</a>
-        </div>
-    </section>
-
-    <!-- Download Section -->
-    <section id="download">
-        <h2>Available Now on GitHub</h2>
-        <p>Clone the repo and run the setup script to get FUK running on your machine. The wiki walks through installation step by step.</p>
-        <a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener" class="secondary-cta">View on GitHub</a>
-        <p class="installer-note">A more user-friendly installer is coming soon.</p>
-    </section>
-
-<section id="status">
-    <div class="wip-banner">
-        <img src="images/under-construction90s-90s.webp">
-        <div class="wip-text">
-            <p>FUK is in active development. Core functionality is working and the app is stable, but AOV outputs need refinement, and it needs beta testing.</p>
-            <p>Contributions, testers, and suggestions are highly appreciated.</p>
-            <p class="status-note">Currently focusing on: Improving AOV quality, quality of life improvements, localized data collection, speed and optimization. Before moving on to big features planned for later.</p>
+            <div class="reel">
+                <iframe src="https://framerate.tv/watch/OXcLWZ3P" title="FUK reel" allow="autoplay; fullscreen; picture-in-picture" loading="lazy"></iframe>
+            </div>
         </div>
     </div>
 </section>
 
-    <!-- Mission Section -->
-    <section id="mission">
-        <h2>Built for Production</h2>
-        <p class="mission-statement">
-            Professional AI generation tools shouldn't force you to work around them. 
-            FUK integrates into your existing workflows with proper project organization, 
-            native lossless EXR support, and stable infrastructure that doesn't break with every update.
-        </p>
-        <p>Your hardware. Your models. Your data. No mandatory cloud services. No compromises.</p>
-    </section>
+<!-- ================================================================ 01 Passes -->
+<section class="section" id="passes">
+    <div class="wrap split">
+        <div class="split-copy reveal">
+            <div class="section-head">
+                <div class="eyebrow" data-n="01">AOVs &amp; passes</div>
+                <h2>One generation. Every pass.</h2>
+                <p>The Layers panel builds the technical passes from your beauty render and writes them into one multi-layer EXR. Wipe across the frame and hover to read the actual stored values.</p>
+            </div>
+            <div class="layers" aria-label="EXR layer structure">
+                <div class="head"><span>Layer</span><span>Channels</span></div>
+                <div><span>RGBA</span><span>R G B A</span></div>
+                <div><span>depth</span><span>Z</span></div>
+                <div><span>normal</span><span>R G B</span></div>
+                <div><span>crypto_object</span><span>R G B A</span></div>
+                <div><span>crypto_material</span><span>R G B A</span></div>
+            </div>
+            <p class="fine" style="margin-top:1rem">The demo uses a toy ray-traced scene. FUK's passes are estimated from a finished image by inference models, so treat critical passes as a starting point. <a href="./wiki.html#aovs">What to expect &rarr;</a></p>
+        </div>
 
-    <!-- System Requirements Section -->
-    <section id="requirements">
-        <h2>System Requirements</h2>
-        <p>What you'll need to run FUK effectively on your local hardware.</p>
-        
-        <div class="requirements-grid">
-            <div class="requirement-item">
-                <h4>Storage Space</h4>
+        <div class="demo reveal" id="aov-demo">
+            <div class="demo-bar">
+                <span class="demo-file"><b>generated.exr</b> · 800×450 · float32</span>
+                <div class="seg" role="group" aria-label="Pass">
+                    <button type="button" data-pass="beauty" aria-pressed="false">Beauty</button>
+                    <button type="button" data-pass="depth" aria-pressed="true">Depth</button>
+                    <button type="button" data-pass="normal" aria-pressed="false">Normals</button>
+                    <button type="button" data-pass="crypto" aria-pressed="false">Crypto</button>
+                    <button type="button" data-pass="alpha" aria-pressed="false">Alpha</button>
+                </div>
+            </div>
+            <div class="stage" tabindex="0" role="slider" aria-label="Wipe position between beauty and selected pass" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+                <canvas aria-hidden="true"></canvas>
+                <div class="wipe-handle" style="left:50%"></div>
+                <span class="stage-label l">RGBA</span>
+                <span class="stage-label r">depth.Z</span>
+                <span class="stage-hint">Drag to wipe</span>
+            </div>
+            <div class="readout">Hover the frame to probe pixels</div>
+        </div>
+    </div>
+</section>
+
+<!-- ============================================================== 02 Range -->
+<section class="section" id="range">
+    <div class="wrap split flip">
+        <div class="demo reveal" id="expo-demo">
+            <div class="demo-bar">
+                <span class="demo-file"><b>sh010</b> · exposure check</span>
+                <div class="seg" role="group" aria-label="Bit depth">
+                    <button type="button" data-depth="float" class="hot" aria-pressed="true">32-bit float</button>
+                    <button type="button" data-depth="sdr" class="hot" aria-pressed="false">8-bit SDR</button>
+                </div>
+            </div>
+            <div class="stage">
+                <canvas aria-hidden="true"></canvas>
+                <span class="stage-label l">EXR · 32-bit float</span>
+                <span class="stage-hint">Drag exposure &darr;</span>
+            </div>
+            <div class="slider-row">
+                <label for="expo">Exposure</label>
+                <input id="expo" type="range" min="-5" max="3" step="0.1" value="-2">
+                <output for="expo">-2.0</output>
+            </div>
+            <div class="readout">&nbsp;</div>
+        </div>
+
+        <div class="split-copy reveal">
+            <div class="section-head">
+                <div class="eyebrow" data-n="02">Colour &amp; range</div>
+                <h2>Highlights you can still grade.</h2>
+                <p>Pull the exposure down. In float, the sun and the practical keep their shape. In 8-bit they flatten to grey, because the detail was thrown away at 1.0.</p>
+            </div>
+            <ul class="ticks">
+                <li><span><b>Latent &rarr; EXR.</b> Decodes straight to float, skipping the 8-bit round trip.</span></li>
+                <li><span><b>SDR &rarr; HDR.</b> The LTX-2.5 IC-LoRA rebuilds the range an SDR clip clipped: skies, practicals, speculars.</span></li>
+                <li><span><b>ACES via OpenColorIO.</b> Writes ACEScg, ACES2065-1 or Linear Rec.2020 with the right chromaticities, so Nuke reads it untouched.</span></li>
+            </ul>
+        </div>
+    </div>
+</section>
+
+<!-- ======================================================= 03 Organization -->
+<section class="section" id="organized">
+    <div class="wrap split">
+        <div class="split-copy reveal">
+            <div class="section-head">
+                <div class="eyebrow" data-n="03">Projects, shots, versions</div>
+                <h2>Organized like a facility, not a downloads folder.</h2>
+                <p>Every generation is saved under project, shot and version, with a JSON sidecar beside it. Drop any output back onto a tab and its settings load. Nothing is ephemeral unless you want it to be.</p>
+            </div>
+            <ul class="ticks">
+                <li><span><b>Reproducible from the sidecar alone</b> on any machine with the same model files.</span></li>
+                <li><span><b>Storyboard first.</b> Plan the shot list with shared tags, mood and LoRAs, then push panels into shots.</span></li>
+                <li><span><b>Your folders.</b> Projects live wherever you point them. No database, no lock-in.</span></li>
+            </ul>
+        </div>
+
+        <div class="tree-card reveal" data-tabs>
+            <div class="tree-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" aria-controls="pane-tree" id="tab-tree">project/</button>
+                <button type="button" role="tab" aria-selected="false" aria-controls="pane-meta" id="tab-meta">metadata.json</button>
+            </div>
+            <div class="tree-pane" id="pane-tree" role="tabpanel" aria-labelledby="tab-tree">
+<pre><span class="dir">nightfall/</span>
+├─ nightfall_storyboard.json        <span class="note"># shot list, tags, mood</span>
+├─ nightfall_shot010_261126.json    <span class="note"># prompt, seed, settings</span>
+├─ nightfall_shot020_261126.json
+└─ <span class="dir">cache/</span>
+   └─ <span class="dir">nightfall_shot010_261126/</span>
+      ├─ <span class="dir">img_gen_001/</span>
+      ├─ <span class="cur">img_gen_002/</span>                 <span class="badge">pinned</span>
+      │  ├─ generated.png
+      │  ├─ generated.exr            <span class="note"># float, all layers</span>
+      │  ├─ latent.safetensors       <span class="note"># re-decode any time</span>
+      │  └─ <span class="cur">metadata.json</span>
+      ├─ <span class="dir">layers_003/</span>                  <span class="note"># depth · normals · crypto</span>
+      └─ <span class="dir">video_004/</span>
+         ├─ generated.mp4
+         └─ metadata.json</pre>
+            </div>
+            <div class="tree-pane" id="pane-meta" role="tabpanel" aria-labelledby="tab-meta" hidden>
+<pre>{
+  <span class="k">"timestamp"</span>: <span class="s">"2026-11-26T09:14:02"</span>,
+  <span class="k">"prompt"</span>: {
+    <span class="k">"original"</span>: <span class="s">"#mara at the window, rain, practical lamp"</span>,
+    <span class="k">"enhanced"</span>: <span class="s">"Mara, mid-30s, grey wool coat, at a ..."</span>
+  },
+  <span class="k">"model"</span>: <span class="s">"qwen_image_2512"</span>,
+  <span class="k">"seed"</span>: <span class="n">418229731</span>,
+  <span class="k">"image_size"</span>: [<span class="n">1920</span>, <span class="n">1088</span>],
+  <span class="k">"lora"</span>: <span class="s">"mara_v3.safetensors"</span>,
+  <span class="k">"lora_multiplier"</span>: <span class="n">0.85</span>,
+  <span class="k">"infer_steps"</span>: <span class="n">30</span>,
+  <span class="k">"guidance_scale"</span>: <span class="n">4.0</span>,
+  <span class="k">"negative_prompt"</span>: <span class="s">""</span>,
+  <span class="note">...</span>
+}</pre>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ========================================================= 04 Pipeline -->
+<section class="section" id="pipeline">
+    <div class="wrap">
+        <div class="section-head reveal">
+            <div class="eyebrow" data-n="04">Works with your tools</div>
+            <h2>Plugs into the pipeline you already have.</h2>
+            <p>FUK treats generation as source material for a real pipeline. The bridges move work in and out without exporting and re-importing by hand.</p>
+        </div>
+        <div class="cards">
+            <a class="card reveal" href="./wiki.html#blender-plugin">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5"/><path d="M12 12v10"/></svg></div>
+                <h3>Blender Bridge <span class="tag live">Available</span></h3>
+                <p>Exact depth and pose passes from your scene drive generation, with a live preview in the viewport. Camera moves drive VACE video.</p>
+                <span class="more">Blender 4.2+ &rarr;</span>
+            </a>
+            <a class="card reveal" href="./wiki.html#cloud-gpu">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4 12.5 3.5 3.5 0 0 0 6.5 19z"/><path d="M12 12v6"/><path d="m9 15 3-3 3 3"/></svg></div>
+                <h3>Run on pod <span class="tag new">New</span></h3>
+                <p>Tick one box and the job runs on a rented RunPod GPU. Results come back into your project history like any local job.</p>
+                <div class="stat"><b>2.2×</b><span>faster LTX-2.5 at 1080p<br>H100 vs RTX 4090</span></div>
+            </a>
+            <a class="card reveal" href="./wiki.html#photocraft-plugin">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19 7-7 3 3-7 7z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><path d="m2 2 7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg></div>
+                <h3>PhotoCraft Bridge <span class="tag beta">Beta</span></h3>
+                <p>Paint a mask or rough out a comp in ArtCraft's PhotoCraft, generate in FUK, and send the result back as a new layer.</p>
+                <span class="more">ArtCraft &rarr;</span>
+            </a>
+            <div class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 22h8"/><path d="M12 18v4"/><path d="m10 9 5 2-5 2z"/></svg></div>
+                <h3>DaVinci Resolve <span class="tag next">Next</span></h3>
+                <p>Direct integration is on the roadmap. Until then, EXR sequences and HLG masters drop straight onto the timeline.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================== 05 Models -->
+<section class="section" id="models">
+    <div class="wrap">
+        <div class="section-head reveal">
+            <div class="eyebrow" data-n="05">The lineup</div>
+            <h2>Open models, wired straight in.</h2>
+            <p>FUK calls each model's own API with no node graph in between. Download what you need from the Model Manager and skip the rest.</p>
+        </div>
+        <div class="lineup reveal">
+            <div class="lane">
+                <h3>Image <span>●</span></h3>
                 <ul>
-                    <li>Base Install: ~15GB</li>
-                    <li>Models: 50-900GB (depending on selection)</li>
+                    <li><b>Qwen-Image</b><span>2512 · Edit · Control · EliGen</span></li>
+                    <li><b>FLUX.2-klein</b><span>4B · Apache-2.0</span></li>
+                    <li><b>FLUX.2-dev</b><span class="nc">editing · check licence for paid work</span></li>
+                    <li><b>Krea-2</b><span>Raw · Turbo (8 steps)</span></li>
                 </ul>
             </div>
-            
-            <div class="requirement-item">
-                <h4>Hardware (Tested On)</h4>
+            <div class="lane">
+                <h3>Video <span>●</span></h3>
                 <ul>
-                    <li>NVIDIA RTX 4090 (24GB VRAM)</li>
-                    <li>AMD Threadripper</li>
-                    <li>256GB RAM</li>
-                    <li>M2 SSDs</li>
+                    <li><b>Wan 2.2</b><span>I2V · Fun Control · FFLF · Animate</span></li>
+                    <li><b>LTX-2.5</b><span>audio + video · 48kHz</span></li>
+                    <li><b>MiniMax-H3</b><span>FL2VA · Ref2VA</span></li>
                 </ul>
             </div>
-            
-            <div class="requirement-item">
-                <h4>Operating Systems</h4>
+            <div class="lane">
+                <h3>Passes <span>●</span></h3>
                 <ul>
-                    <li>Linux: Primary platform (Ubuntu 22.04+)</li>
-                    <li>Windows: WSL2 recommended</li>
+                    <li><b>Depth-Anything-V3</b><span>depth · mono &amp; stereo</span></li>
+                    <li><b>SAM2</b><span>segmentation &rarr; cryptomatte</span></li>
+                    <li><b>DSINE</b><span class="nc">surface normals · non-commercial</span></li>
+                    <li><b>OpenPose · Canny</b><span>pose &amp; edge control</span></li>
                 </ul>
             </div>
-            
-            <div class="requirement-item">
-                <h4>Dependencies</h4>
+            <div class="lane">
+                <h3>Post &amp; 3D <span>●</span></h3>
                 <ul>
-                    <li>Python 3.10+</li>
-                    <li>CUDA 11.8+ (for NVIDIA)</li>
-                    <li>FFmpeg for video processing</li>
-                    <li>See GitHub for complete list</li>
+                    <li><b>SeedVR2 · Real-ESRGAN</b><span>image &amp; video upscale</span></li>
+                    <li><b>FILM</b><span>frame interpolation</span></li>
+                    <li><b>LTX SDR&rarr;HDR</b><span>IC-LoRA · EXR + HLG out</span></li>
+                    <li><b>TRELLIS</b><span>single image &rarr; textured mesh</span></li>
+                    <li><b>VGGT</b><span class="nc">multi-view 3D · non-commercial</span></li>
                 </ul>
             </div>
         </div>
-    </section>
+        <div class="lineup-foot">
+            <p class="fine">Using it for paid work? Most components are commercially usable; DSINE, VGGT and FLUX.2-dev need a closer look. <a href="./wiki.html#licensing">Licensing &amp; commercial use &rarr;</a></p>
+            <p class="fine"><a href="./wiki.html#image-generation">Full model notes &rarr;</a></p>
+        </div>
+    </div>
+</section>
 
-    <!-- Features Section -->
-    <section id="features">
-        <h2>Core Functionality</h2>
-        <div class="features-grid">
-            <div class="feature-card">
-                <h3>Professional Generation</h3>
-                <p>Image and video generation with proper project/shot/version organization. Industry-standard hierarchies that integrate with existing pipelines.</p>
+<!-- ======================================================= 06 Principles -->
+<section class="section" id="principles">
+    <div class="wrap">
+        <div class="section-head reveal">
+            <div class="eyebrow" data-n="06">Principles</div>
+            <h2>Built for production, on purpose.</h2>
+        </div>
+        <div class="principles">
+            <div class="principle reveal">
+                <h3>Local first</h3>
+                <p>Runs entirely on your hardware. No API keys, usage limits, telemetry or surprise logins. The cloud is opt-in, one job at a time.</p>
             </div>
-            <div class="feature-card">
-                <h3>Technical Outputs</h3>
-                <p>Depth maps, normal passes, cryptomattes. Multi-layer 32-bit EXR export ready for professional applications.</p>
+            <div class="principle reveal">
+                <h3>Stability over novelty</h3>
+                <p>Direct model APIs and pinned vendors, so a tool that works today still works next month. Your pipeline doesn't break with every update.</p>
             </div>
-            <div class="feature-card">
-                <h3>Controlled Workflows</h3>
-                <p>Preprocessor integration for OpenPose, depth, edge detection and regional conditioning via masked zones. Generate with precision using external image inputs.</p>
+            <div class="principle reveal">
+                <h3>Your files, your structure</h3>
+                <p>Plain folders and JSON sidecars wherever you put them. No database to migrate, nothing hidden in an app bundle.</p>
             </div>
-            <div class="feature-card">
-                <h3>Post-Processing</h3>
-                <p>Upscaling via Real-ESRGAN or SeedVR2 and frame interpolation via FILM. Professional quality enhancement for generated content.</p>
+            <div class="principle reveal">
+                <h3>Deliverable outputs</h3>
+                <p>Multi-layer EXR, real bit depth, ACES colour management and spec-compliant resolutions. The housekeeping is automated.</p>
             </div>
-            <div class="feature-card">
-                <h3>Local Control</h3>
-                <p>Runs entirely on your hardware. No telemetry, no cloud requirements, no surprise authentication. Your data stays yours.</p>
+            <div class="principle reveal">
+                <h3>Modular</h3>
+                <p>Each model is a self-contained module. Use the parts you need, ignore the rest, and add a new family by extending a base class.</p>
             </div>
-            <div class="feature-card">
-                <h3>Stable Infrastructure</h3>
-                <p>Built on stable APIs without fragile dependencies. Tools that work today will work tomorrow without breaking your pipeline.</p>
+            <div class="principle reveal">
+                <h3>Honest about limits</h3>
+                <p>Inferred passes aren't rendered passes, and the docs say so. Licences are audited and the restricted ones are flagged.</p>
             </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- New & Notable Section -->
-    <section id="whats-new">
-        <h2>New &amp; Notable</h2>
-        <p>Recently landed features. Full details are in the wiki.</p>
-        <div class="features-grid">
-            <div class="feature-card">
-                <h3>Storyboard Tab</h3>
-                <p>Plan a whole shot list before you generate a frame. Panels carry their own prompt, mood, and seed, with project-wide tags and active LoRAs shared across them.</p>
-                <a class="feature-link" href="./wiki.html#storyboard-tab">Read more in the wiki &rarr;</a>
-            </div>
-            <div class="feature-card">
-                <h3>Tag System</h3>
-                <p>Type <code>#</code> in any prompt field to autocomplete reusable markers for characters, props, locations, and style &mdash; expanded automatically at generation time.</p>
-                <a class="feature-link" href="./wiki.html#prompt-panel">Read more in the wiki &rarr;</a>
-            </div>
-            <div class="feature-card">
-                <h3>LoRA Dataset Builder</h3>
-                <p>Point it at a folder of images, pick a content preset, and it curates and captions a training-ready dataset automatically.</p>
-                <a class="feature-link" href="./wiki.html#lora-dataset-builder">Read more in the wiki &rarr;</a>
-            </div>
-            <div class="feature-card">
-                <h3>Blender Bridge</h3>
-                <p>Drive FUK straight from Blender's viewport &mdash; scene-accurate control passes, live IPR-style preview, and VACE video generation from your camera moves.</p>
-                <a class="feature-link" href="./wiki.html#blender-plugin">Read more in the wiki &rarr;</a>
-            </div>
-            <div class="feature-card">
-                <h3>Professional Outputs</h3>
-                <p>SDR &rarr; HDR via the LTX-2.5 IC-LoRA rebuilds clipped highlight range, and ACES color management via OpenColorIO writes ACEScg or ACES2065-1 for your facility's config. All of it lands in multi-layer 32-bit float EXR.</p>
-                <a class="feature-link" href="./wiki.html#exr-export">Read more in the wiki &rarr;</a>
+<!-- ========================================================== 07 Roadmap -->
+<section class="section" id="roadmap">
+    <div class="wrap">
+        <div class="section-head reveal">
+            <div class="eyebrow" data-n="07">Status</div>
+            <h2>Where it's at.</h2>
+            <p>Active development with a clear direction. No hype, just what's actually being worked on.</p>
+        </div>
+
+        <div class="status reveal">
+            <img src="./images/under-construction90s-90s.webp" alt="Under construction">
+            <div>
+                <p>Core functionality works and the app is stable. AOV outputs still need refinement, and it needs beta testers.</p>
+                <p>Contributions, testers and suggestions are very welcome. Open an issue on GitHub or get in touch.</p>
             </div>
         </div>
-    </section>
 
-    <!-- Roadmap Section -->
-    <section id="roadmap">
-        <h2>Roadmap</h2>
-        <p class="roadmap-intro">Active development with a clear direction. No hype, just what's actually being worked on.</p>
-
-        <div class="roadmap-columns">
-            <div class="roadmap-column">
-                <div class="roadmap-column-header now">Now</div>
-                <ul class="roadmap-list">
+        <div class="roadmap">
+            <div class="col now reveal">
+                <h3>Now</h3>
+                <ul>
                     <li>AOV quality improvements</li>
                     <li>Quality of life improvements</li>
                     <li>Speed &amp; optimization</li>
                     <li>ArtCraft Bridge</li>
                 </ul>
             </div>
-            <div class="roadmap-column">
-                <div class="roadmap-column-header next">Next</div>
-                <ul class="roadmap-list">
+            <div class="col next reveal">
+                <h3>Next</h3>
+                <ul>
                     <li>DaVinci Resolve integration</li>
-                    <li>Easy Installer</li>
-                    <li>Standalone App</li>
-                    <li>RunPod Offloading</li>
+                    <li>Easy installer</li>
+                    <li>Standalone app</li>
                 </ul>
             </div>
-            <div class="roadmap-column">
-                <div class="roadmap-column-header later">Later</div>
-                <ul class="roadmap-list">
+            <div class="col later reveal">
+                <h3>Later</h3>
+                <ul>
                     <li>Latent space transformers</li>
-                    <li>Multi-Camera Processing</li>
+                    <li>Multi-camera processing</li>
+                    <li>AMD ROCm &amp; Apple Silicon</li>
                 </ul>
             </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- Newsletter Section -->
-    <section id="newsletter">
-        <div class="newsletter">
-            <h3>Stay Updated</h3>
-            <p>Follow the links below to get notified about releases, updates, and technical deep-dives</p>
-            <div class="follow-links">
-                <a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener" aria-label="GitHub">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-                </a>
-                <a href="https://bradwalter.substack.com/" target="_blank" rel="noopener" aria-label="Substack">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M22.539 8.242H1.46V5.406h21.08v2.836zM1.46 10.812V24L12 18.11 22.54 24V10.812H1.46zM22.54 0H1.46v2.836h21.08V0z"/></svg>
-                </a>
-                <a href="https://framerate.tv/showcase/408e0d43-8909-4015-ab5a-276b33e2c931" target="_blank" rel="noopener" aria-label="FrameRate">
-                    <svg width="24" height="24" viewBox="0 0 400 400" fill="currentColor"><path d="M0,0v400h400V0H0ZM347.34,347.34h-66.98v-66.98h66.98v66.98ZM347.34,227.7h-119.64v119.64h-59.26v-178.9h178.9v59.26ZM347.34,115.78H115.78v231.56h-63.12V52.66h294.68v63.12Z"/></svg>
-                </a>
-                <a href="https://www.linkedin.com/company/framework-for-unified-kreation" target="_blank" rel="noopener" aria-label="LinkedIn">
-                    <svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M21,21H17V14.25C17,13.19 15.81,12.31 14.75,12.31C13.69,12.31 13,13.19 13,14.25V21H9V9H13V11C13.66,9.93 15.36,9.24 16.5,9.24C19,9.24 21,11.28 21,13.75V21M7,21H3V9H7V21M5,3A2,2 0 0,1 7,5A2,2 0 0,1 5,7A2,2 0 0,1 3,5A2,2 0 0,1 5,3Z" /></svg>
-                </a>
+<!-- ========================================================== 08 Install -->
+<section class="section" id="install">
+    <div class="wrap split">
+        <div class="split-copy reveal">
+            <div class="section-head">
+                <div class="eyebrow" data-n="08">Get started</div>
+                <h2>Three commands to your first render.</h2>
+                <p>Setup builds the environment, installs PyTorch with its CUDA runtime, and fetches the vendor repos. Then pick models in <b>Utilities &rarr; Models</b>. <a href="./wiki.html#installation">Full install guide &rarr;</a></p>
+            </div>
+            <dl class="reqs">
+                <div class="req"><dt>GPU</dt><dd>NVIDIA, 8GB+ VRAM<small>24GB for the full pipeline</small></dd></div>
+                <div class="req"><dt>Driver</dt><dd>580 or newer<small>no system CUDA toolkit needed</small></dd></div>
+                <div class="req"><dt>System</dt><dd>Linux, or Windows via WSL2<small>32GB RAM recommended</small></dd></div>
+                <div class="req"><dt>Disk</dt><dd>~15GB + models<small>50GB to 500GB+, fast NVMe</small></dd></div>
+            </dl>
+        </div>
+
+        <div class="reveal">
+            <div class="terminal">
+                <div class="window-bar">
+                    <div class="window-dots"><i></i><i></i><i></i></div>
+                    <div class="window-title">bash</div>
+                    <button type="button" class="copy" data-copy="cmds">Copy</button>
+                </div>
+<pre id="cmds"><span class="c"># clone</span>
+<span class="p">$ </span><span data-cmd>git clone https://github.com/CastleGreyscale/FUK &amp;&amp; cd FUK</span>
+<span class="c"># environment, PyTorch, vendors</span>
+<span class="p">$ </span><span data-cmd>./setup.sh</span>
+<span class="c"># launch the web UI</span>
+<span class="p">$ </span><span data-cmd>./start.sh</span></pre>
+            </div>
+            <p class="fine" style="margin-top:1rem">An easier installer is in the works: a single <code>fuk</code> command built on uv, plus <code>fuk doctor</code> to point out what's broken.</p>
+        </div>
+    </div>
+</section>
+
+<!-- ============================================================ Closer -->
+<section class="wrap" aria-label="Follow along">
+    <div class="closer reveal">
+        <h2>Get FUKed. Render locally.</h2>
+        <p>Follow along for releases, updates and technical deep-dives.</p>
+        <div class="hero-cta">
+            <a class="btn btn-primary" href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+                Star on GitHub
+            </a>
+            <a class="btn btn-ghost" href="https://bradwalter.substack.com/" target="_blank" rel="noopener">Substack</a>
+            <a class="btn btn-ghost" href="https://www.linkedin.com/company/framework-for-unified-kreation" target="_blank" rel="noopener">LinkedIn</a>
+        </div>
+    </div>
+</section>
+
+</main>
+
+<!-- ============================================================ Footer -->
+<footer class="site-footer">
+    <div class="wrap">
+        <div class="foot">
+            <div class="foot-brand">
+                <img src="./images/fuk_sm.svg" alt="FUK">
+                <p>Framework for Unified Kreation. A local-first AI rendering pipeline for professional VFX workflows.</p>
+                <p class="tagline">hello@fuk-ai.io</p>
+            </div>
+            <div>
+                <h4>Product</h4>
+                <ul>
+                    <li><a href="#passes">Passes &amp; EXR</a></li>
+                    <li><a href="#pipeline">Integrations</a></li>
+                    <li><a href="#models">Models</a></li>
+                    <li><a href="#roadmap">Roadmap</a></li>
+                    <li><a href="./demos.html">Demos</a></li>
+                </ul>
+            </div>
+            <div>
+                <h4>Docs</h4>
+                <ul>
+                    <li><a href="./wiki.html">Wiki</a></li>
+                    <li><a href="./wiki.html#installation">Installation</a></li>
+                    <li><a href="./wiki.html#licensing">Licensing</a></li>
+                    <li><a href="./wiki.html#shortcuts">Shortcuts</a></li>
+                </ul>
+            </div>
+            <div>
+                <h4>Community</h4>
+                <ul>
+                    <li><a href="https://github.com/CastleGreyscale/FUK" target="_blank" rel="noopener">GitHub</a></li>
+                    <li><a href="https://bradwalter.substack.com/" target="_blank" rel="noopener">Substack</a></li>
+                    <li><a href="https://framerate.tv/showcase/408e0d43-8909-4015-ab5a-276b33e2c931" target="_blank" rel="noopener">FrameRate</a></li>
+                    <li><a href="https://www.linkedin.com/company/framework-for-unified-kreation" target="_blank" rel="noopener">LinkedIn</a></li>
+                    <li><a href="mailto:hello@fuk-ai.io">Email</a></li>
+                </ul>
             </div>
         </div>
-    </section>
+        <div class="foot-base">
+            <span>&copy; 2026 FUK - Framework for Unified Kreation. Open source under the MIT License.</span>
+            <span>Get FUKed. Render locally.</span>
+        </div>
+    </div>
+</footer>
 
-    <!-- Footer -->
-    <footer>
-        <p>&copy; 2026 FUK - Framework for Unified Kreation. Open source under MIT License.</p>
-        <p>Get FUKed. Render locally.</p>
-    </footer>
-
+<script src="./js/landing.js" defer></script>
 </body>
 </html>

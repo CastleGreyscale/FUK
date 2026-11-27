@@ -53,7 +53,8 @@ const SOURCE_BADGE = {
   caption: { label: 'phrase', className: 'prompt-token-badge--caption' },
 };
 
-function scoreToken(token, query) {
+// Exported so other pickers (Pod panel prefetch) rank the same way tags do.
+export function scoreToken(token, query) {
   if (!query) return 0;
   const q = query.toLowerCase();
   const name = (token.name || '').toLowerCase();
@@ -74,6 +75,52 @@ function useAutoResize(ref, value, autoResize) {
     el.style.height = 'auto';
     el.style.height = el.scrollHeight + 'px';
   }, [ref, value, autoResize]);
+}
+
+// Fixed-position placement for a dropdown under (or over) `anchorRef`:
+// opens toward the side with more room and escapes ancestor overflow
+// clipping. `trigger` null = closed; any change re-measures (the textarea
+// grows as you type). Re-measures on scroll — captured, so an ancestor
+// scroll container (e.g. the storyboard tab's wrapper) counts — and resize.
+export function useDropdownStyle(anchorRef, trigger) {
+  const [style, setStyle] = useState(null);
+  useEffect(() => {
+    if (!trigger) {
+      setStyle(null);
+      return;
+    }
+    const compute = () => {
+      const ta = anchorRef.current;
+      if (!ta) return;
+      const r = ta.getBoundingClientRect();
+      const margin = 8;            // gap from the anchor edge
+      const cap = 260;             // visual ceiling for the dropdown
+      const viewportH = window.innerHeight;
+      const spaceBelow = viewportH - r.bottom - margin;
+      const spaceAbove = r.top - margin;
+      // Prefer downward when tied since users read top-to-bottom.
+      const openDown = spaceBelow >= spaceAbove;
+      const maxH = Math.max(120, Math.min(cap, openDown ? spaceBelow : spaceAbove));
+      const base = {
+        position: 'fixed',
+        left: r.left + 'px',
+        width: r.width + 'px',
+        maxHeight: maxH + 'px',
+        zIndex: 1000,
+      };
+      setStyle(openDown
+        ? { ...base, top: (r.bottom + margin) + 'px' }
+        : { ...base, top: (r.top - margin - maxH) + 'px' });
+    };
+    compute();
+    window.addEventListener('scroll', compute, true);
+    window.addEventListener('resize', compute);
+    return () => {
+      window.removeEventListener('scroll', compute, true);
+      window.removeEventListener('resize', compute);
+    };
+  }, [anchorRef, trigger]);
+  return style;
 }
 
 const MarkerTextarea = forwardRef(function MarkerTextarea({
@@ -133,48 +180,7 @@ const MarkerTextarea = forwardRef(function MarkerTextarea({
   const [autocomplete, setAutocomplete] = useState(null); // { query, selected, markerStart, caret }
   // Computed JS positioning so the dropdown can flip up/down based on
   // available space and escape ancestor `overflow: hidden/auto` clipping.
-  const [dropdownStyle, setDropdownStyle] = useState(null);
-
-  // Re-compute placement on open and on scroll/resize while open. Capture
-  // the scroll listener so an ancestor scroll container (e.g. the storyboard
-  // tab's overflow-y: auto wrapper) still triggers a reposition.
-  useEffect(() => {
-    if (!autocomplete) {
-      setDropdownStyle(null);
-      return;
-    }
-    const compute = () => {
-      const ta = innerRef.current;
-      if (!ta) return;
-      const r = ta.getBoundingClientRect();
-      const margin = 8;            // gap from the textarea edge
-      const cap = 260;             // visual ceiling for the dropdown
-      const viewportH = window.innerHeight;
-      const spaceBelow = viewportH - r.bottom - margin;
-      const spaceAbove = r.top - margin;
-      // Open in whichever direction has more room. Prefer downward when tied
-      // since users read top-to-bottom.
-      const openDown = spaceBelow >= spaceAbove;
-      const maxH = Math.max(120, Math.min(cap, openDown ? spaceBelow : spaceAbove));
-      const base = {
-        position: 'fixed',
-        left: r.left + 'px',
-        width: r.width + 'px',
-        maxHeight: maxH + 'px',
-        zIndex: 1000,
-      };
-      setDropdownStyle(openDown
-        ? { ...base, top: (r.bottom + margin) + 'px' }
-        : { ...base, top: (r.top - margin - maxH) + 'px' });
-    };
-    compute();
-    window.addEventListener('scroll', compute, true);
-    window.addEventListener('resize', compute);
-    return () => {
-      window.removeEventListener('scroll', compute, true);
-      window.removeEventListener('resize', compute);
-    };
-  }, [autocomplete]);
+  const dropdownStyle = useDropdownStyle(innerRef, autocomplete);
 
   const handleResize = useCallback((e) => {
     if (!autoResize) return;
@@ -312,11 +318,12 @@ const MarkerTextarea = forwardRef(function MarkerTextarea({
 
 export default MarkerTextarea;
 
-function TokenDropdown({ tokens, selected, onPick, onHover, style }) {
+// `t.badge` ({label, className}) overrides the source badge for non-prompt lists.
+export function TokenDropdown({ tokens, selected, onPick, onHover, style }) {
   return (
     <ul className="prompt-token-dropdown" role="listbox" style={style}>
       {tokens.map((t, idx) => {
-        const badge = SOURCE_BADGE[t.source] || SOURCE_BADGE.tag;
+        const badge = t.badge || SOURCE_BADGE[t.source] || SOURCE_BADGE.tag;
         const isSelected = idx === selected;
         return (
           <li
