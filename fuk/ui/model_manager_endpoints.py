@@ -30,6 +30,11 @@ Two kinds of thing appear in the panel and they behave differently on purpose:
           touched read slower every month. The work is in
           fuk/utils/nand_refresh.py, which also runs headless.
 
+  HF token A Hugging Face access token for gated repos (SAM 3, Krea 2,
+          FLUX.2...). Stored by huggingface_hub itself, owner-only, never
+          returned to the browser, changeable only from this machine — see
+          hf_token.py.
+
 Downloads prefer HuggingFace. DiffSynth defaults to ModelScope, but HF is
 usually faster and steadier, and the per-component fallback in
 fuk/utils/download_models.py means the ModelScope-only repos (the DiffSynth
@@ -50,8 +55,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import BaseModel
+
+import hf_token
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +90,10 @@ class MaintenanceRequest(BaseModel):
     # Rewrite everything regardless of measured speed. For the case where the
     # threshold is wrong rather than the drive.
     rewrite_all: bool = False
+
+
+class HfTokenRequest(BaseModel):
+    token: str
 
 
 class DeleteRequest(BaseModel):
@@ -444,14 +455,18 @@ def _fetch_repo_files(model_id: str) -> Optional[List[dict]]:
 
     import urllib.request
 
-    def _get(url, timeout=12):
-        req = urllib.request.Request(url, headers={"User-Agent": "FUK-ModelManager"})
+    def _get(url, timeout=12, extra_headers=None):
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "FUK-ModelManager", **(extra_headers or {})})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
 
     files = None
     try:
-        d = _get(f"https://huggingface.co/api/models/{model_id}?blobs=true")
+        # With a token, gated repos the account can access list like any other.
+        # Only ever sent to huggingface.co — never to the ModelScope fallback.
+        d = _get(f"https://huggingface.co/api/models/{model_id}?blobs=true",
+                 extra_headers=hf_token.auth_headers())
         files = [{"path": s["rfilename"], "size": s.get("size") or 0}
                  for s in d.get("siblings", [])]
     except Exception:
@@ -640,6 +655,55 @@ def _run_seedvr2_job(job_id: str, job_key: str, targets: List[tuple],
              + (f", {len(failed)} failed" if failed else ""))
 
 
+SAM3_REPO = "facebook/sam3"
+
+
+def _sam3_cached() -> Optional[str]:
+    """Path of SAM 3's config in the HF cache (or the local override), else None."""
+    local = Path.home() / "ai" / "models" / "sam3"
+    if (local / "config.json").exists():
+        return str(local)
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        hit = try_to_load_from_cache(SAM3_REPO, "config.json")
+        return hit if isinstance(hit, str) else None
+    except Exception:
+        return None
+
+
+def _sam3_targets() -> List[tuple]:
+    return [] if _sam3_cached() else [("SAM 3", SAM3_REPO, "*")]
+
+
+def _run_sam3_job(job_id: str, job_key: str, targets: List[tuple],
+                  models_root: Path, log) -> None:
+    """Fetch SAM 3 into the HF cache, where transformers' from_pretrained looks.
+
+    Gated: needs an accepted licence on the model page plus a token (the HF
+    token card). The original .pt checkpoint is skipped — transformers loads
+    the safetensors build.
+    """
+    _update_job(job_id, current=f"SAM 3: {SAM3_REPO}")
+    try:
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.errors import GatedRepoError
+        try:
+            snapshot_download(SAM3_REPO, ignore_patterns=["*.pt", "*.pth"])
+            _update_job(job_id, completed=1, status="completed",
+                        current=None, finished_at=time.time())
+            log.info("ModelManager", f"{job_key} download finished")
+            return
+        except GatedRepoError:
+            err = ("access not granted — accept the SAM License on the model page, "
+                   "and add a Hugging Face token above")
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+    _update_job(job_id, status="failed", error=err, current=None,
+                failed=[{"label": "SAM 3", "model_id": SAM3_REPO, "pattern": "*"}],
+                finished_at=time.time())
+    log.warning("ModelManager", f"{job_key} failed: {err}")
+
+
 # Tools that need weights nothing else fetches. Most tools install through
 # setup.sh or pull weights on first use; these need ~40GB up front, which is too
 # much to start silently from a Postprocess click, so the panel offers it
@@ -649,12 +713,14 @@ def _run_seedvr2_job(job_id: str, job_key: str, targets: List[tuple],
 _TOOL_DOWNLOADS: Dict[str, Callable[[], List[tuple]]] = {
     "ltx_hdr": _ltx_hdr_targets,
     "seedvr2": _seedvr2_targets,
+    "sam3": _sam3_targets,
 }
 
 # Tools whose files don't follow the models_root/<model_id>/<pattern> layout
 # get their own job runner (same signature as _run_download_job).
 _TOOL_RUNNERS: Dict[str, Callable[..., None]] = {
     "seedvr2": _run_seedvr2_job,
+    "sam3": _run_sam3_job,
 }
 
 
@@ -812,6 +878,20 @@ def _tool_status(generation_backend, log) -> List[dict]:
             lambda d: [] if list((d / "checkpoints").glob("*.pt")) else ["SAM2 checkpoints"],
         ),
         docs_url="https://github.com/facebookresearch/segment-anything-2")
+
+    def _sam3():
+        hit = _sam3_cached()
+        if hit:
+            return {"available": True, "detail": "weights cached"}
+        token, _src = hf_token.active_token()
+        return {"available": False,
+                "missing": ["SAM 3 weights"],
+                "hint": None if token else "add a Hugging Face token below first"}
+
+    add("sam3", "SAM 3 — named-concept cryptomattes",
+        "Text-prompted segmentation (\"person, car\") for Cryptomatte concepts mode. "
+        "Gated: accept the SAM License on the model page, then download.",
+        _sam3, docs_url=f"https://huggingface.co/{SAM3_REPO}")
 
     add("depth_anything_3", "Depth Anything 3 — depth",
         "Depth maps for control passes and the depth AOV.",
@@ -1045,6 +1125,70 @@ def setup_model_manager_routes(
         log.info("ModelManager",
                  f"{model_key} LoRA download started ({len(entries)} LoRAs)")
         return {"success": True, "job_id": job_id, "total": len(entries)}
+
+    # ------------------------------------------------------------------
+    # Hugging Face token (see hf_token.py for the storage/security model)
+    # ------------------------------------------------------------------
+
+    def _require_local(request: Request) -> None:
+        if not hf_token.is_local_request(request):
+            raise HTTPException(
+                status_code=403,
+                detail="Hugging Face token settings are only available on the machine running FUK.")
+
+    def _gated_candidates() -> Dict[str, str]:
+        pairs: Dict[str, List[str]] = {}
+        try:
+            for key, entry in _iter_models(_load_models()):
+                name = (entry.get("name")
+                        or (entry.get("description") or "").split(" — ")[0].strip()
+                        or key)
+                for _label, repo, _pattern in _entry_targets(entry):
+                    if "/" in repo:
+                        pairs.setdefault(repo, [])
+                        if name not in pairs[repo]:
+                            pairs[repo].append(name)
+        except Exception as e:
+            log.warning("ModelManager", f"gated repo scan: {e}")
+        return hf_token.candidate_repos((r, ", ".join(n)) for r, n in pairs.items())
+
+    @app.get("/api/models/manage/hf-token")
+    async def hf_token_status(request: Request, refresh: bool = False):
+        """Whether a token is set, from where, for which account — never the token."""
+        import asyncio
+        local = hf_token.is_local_request(request)
+        return await asyncio.to_thread(hf_token.status, local, refresh)
+
+    @app.post("/api/models/manage/hf-token")
+    async def hf_token_save(request: Request, body: HfTokenRequest):
+        import asyncio
+        _require_local(request)
+        try:
+            await asyncio.to_thread(hf_token.save, body.token)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        with _repo_cache_lock:
+            _repo_cache.clear()   # gated repos may now list
+        log.info("ModelManager", "Hugging Face token saved")
+        return await asyncio.to_thread(hf_token.status, True, False)
+
+    @app.delete("/api/models/manage/hf-token")
+    async def hf_token_clear(request: Request):
+        import asyncio
+        _require_local(request)
+        await asyncio.to_thread(hf_token.clear)
+        with _repo_cache_lock:
+            _repo_cache.clear()
+        log.info("ModelManager", "Hugging Face token removed")
+        return await asyncio.to_thread(hf_token.status, True, False)
+
+    @app.get("/api/models/manage/hf-token/access")
+    async def hf_token_access(request: Request, refresh: bool = False):
+        """Gated repos FUK uses, and whether the active token can download each."""
+        import asyncio
+        _require_local(request)
+        repos = _gated_candidates()
+        return {"repos": await asyncio.to_thread(hf_token.access, repos, refresh)}
 
     @app.get("/api/models/manage/{model_key}/loras/sizes")
     async def model_lora_sizes(model_key: str):

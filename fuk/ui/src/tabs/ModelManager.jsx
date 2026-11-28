@@ -17,6 +17,11 @@
  *            and in-context controls — list those under the model row, picked
  *            and downloaded one at a time.
  *
+ *   HF token Hugging Face access token for gated repos (SAM 3, Krea 2, FLUX.2).
+ *            Written by huggingface_hub to an owner-only file; the server never
+ *            sends it back, and it can only be changed from this machine. The
+ *            input is cleared after saving and nothing is kept client-side.
+ *
  *   Storage  Read-speed check and refresh pass over the weights. Flash loses
  *            charge, so files written once and never touched read slower every
  *            month; rewriting them restores full speed.
@@ -611,6 +616,201 @@ function StorageCard({ state, onStart, onCancel, busy }) {
 }
 
 // ============================================================================
+// Hugging Face token
+// ============================================================================
+
+const ACCESS_LABELS = {
+  granted: ['complete', 'access'],
+  no_access: ['partial', 'no access'],
+  no_token: ['missing', 'needs token'],
+  unknown: ['na', 'unknown'],
+  not_found: ['na', 'not found'],
+};
+
+function HfTokenCard({ onChanged }) {
+  const [st, setSt] = useState(null);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState(null);           // { kind: 'ok'|'err', text }
+  const [repos, setRepos] = useState(null);
+  const [checking, setChecking] = useState(false);
+
+  const loadStatus = useCallback(async (refresh = false) => {
+    try {
+      const res = await fetch(`${API_URL}/models/manage/hf-token${refresh ? '?refresh=true' : ''}`);
+      if (res.ok) setSt(await res.json());
+    } catch { /* card shows nothing rather than blocking the panel */ }
+  }, []);
+
+  const loadAccess = useCallback(async (refresh = false) => {
+    setChecking(true);
+    try {
+      const res = await fetch(`${API_URL}/models/manage/hf-token/access${refresh ? '?refresh=true' : ''}`);
+      if (res.ok) setRepos((await res.json()).repos);
+    } catch { /* advisory */ }
+    finally { setChecking(false); }
+  }, []);
+
+  useEffect(() => { loadStatus(); }, [loadStatus]);
+  useEffect(() => { if (st?.can_edit) loadAccess(); }, [st?.can_edit, st?.masked, loadAccess]);
+
+  const save = async () => {
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`${API_URL}/models/manage/hf-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: draft }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+      setSt(body);
+      setMsg({ kind: 'ok', text: `Saved — signed in as ${body.username}` });
+      loadAccess(true);
+      onChanged?.();
+    } catch (e) {
+      setMsg({ kind: 'err', text: String(e.message || e) });
+    } finally {
+      setDraft('');      // never keep the token around after a submit
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`${API_URL}/models/manage/hf-token`, { method: 'DELETE' });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+      setSt(body);
+      setMsg({ kind: 'ok', text: 'Token removed from this machine' });
+      loadAccess(true);
+      onChanged?.();
+    } catch (e) {
+      setMsg({ kind: 'err', text: String(e.message || e) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!st) return null;
+
+  const ok = st.configured && st.valid !== false;
+  return (
+    <div className="fuk-card mm-card">
+      <span className="fuk-label">Hugging Face access</span>
+      <div className="mm-sub mm-sub--card">
+        Some models are gated — SAM 3, Krea 2, FLUX.2, LTX-2.5 — and only download
+        with an access token from an account that has accepted their licence.
+        {' '}<a className="mm-hf-link" href="https://huggingface.co/settings/tokens"
+                target="_blank" rel="noreferrer">Create a token <Link className="fuk-icon--sm" /></a>
+        {' '}— a <b>Read</b> token, or fine-grained with &ldquo;read access to contents of
+        all public gated repos you can access&rdquo;.
+      </div>
+
+      <div className="mm-hf-status">
+        <span className={`mm-dot ${ok ? 'mm-dot--ok' : 'mm-dot--bad'}`} />
+        <div>
+          {!st.configured && <span>No token set — gated models won&apos;t download.</span>}
+          {st.configured && st.can_edit && (
+            <>
+              {st.valid === true && <>Signed in as <b>{st.username}</b>
+                {st.role && <> · {st.role === 'fineGrained' ? 'fine-grained' : st.role} token</>}</>}
+              {st.valid === false && <span className="mm-hf-bad">{st.error}</span>}
+              {st.valid == null && <span>Token set — {st.error || 'not verified'}</span>}
+              {' · '}<code>{st.masked}</code>
+              <div className="mm-tool-desc">
+                {st.source === 'environment'
+                  ? <>From the <code>HF_TOKEN</code> environment variable{st.shadowed_by_env
+                      && ' — it overrides the saved token'}.</>
+                  : <>Saved by huggingface_hub to an owner-only file (<code>{st.token_path}</code>),
+                      shared with the <code>hf</code> CLI.</>}
+              </div>
+            </>
+          )}
+          {st.configured && !st.can_edit && (
+            <span>A token is set on the machine running FUK.</span>
+          )}
+        </div>
+      </div>
+
+      {st.can_edit ? (
+        <form
+          className="mm-hf-form"
+          onSubmit={(e) => { e.preventDefault(); if (draft.trim()) save(); }}
+          autoComplete="off"
+        >
+          <input
+            type="password"
+            className="fuk-input mm-hf-input"
+            placeholder={st.configured ? 'Paste a new token to replace it' : 'hf_…'}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            data-1p-ignore
+            data-lpignore="true"
+            disabled={saving}
+            aria-label="Hugging Face access token"
+          />
+          <button type="submit" className="fuk-btn fuk-btn-secondary fuk-btn-sm"
+                  disabled={saving || !draft.trim()}>
+            {saving ? <><Loader2 className="fuk-icon--sm mm-spin" /> checking</> : 'Save'}
+          </button>
+          {st.source === 'saved' && (
+            <button type="button" className="fuk-btn fuk-btn-secondary fuk-btn-sm"
+                    disabled={saving} onClick={remove}>
+              <Trash2 className="fuk-icon--sm" /> Remove
+            </button>
+          )}
+        </form>
+      ) : (
+        <div className="mm-tool-desc">
+          <Info className="fuk-icon--sm" /> The token can only be set on the machine running
+          FUK (or with <code>HF_TOKEN</code> / the RunPod <code>hf_token</code> secret).
+        </div>
+      )}
+
+      {msg && (
+        <div className={msg.kind === 'ok' ? 'mm-tool-detail' : 'mm-tool-missing'}>{msg.text}</div>
+      )}
+
+      {st.can_edit && (
+        <div className="mm-hf-access">
+          <div className="mm-hf-access-head">
+            <span className="mm-tool-desc">Gated models FUK uses</span>
+            <button className="mm-disclose" disabled={checking} onClick={() => loadAccess(true)}>
+              {checking ? 'checking…' : 'Re-check access'}
+            </button>
+          </div>
+          {repos && repos.map((r) => {
+            const [cls, label] = ACCESS_LABELS[r.access] || ACCESS_LABELS.unknown;
+            return (
+              <div className="mm-hf-repo" key={r.repo_id}>
+                <span className={`mm-state mm-state--${cls}`}>{label}</span>
+                <span className="mm-hf-repo-name">{r.label}</span>
+                <a className="mm-hf-link" href={r.url} target="_blank" rel="noreferrer">
+                  <code>{r.repo_id}</code> <Link className="fuk-icon--sm" />
+                </a>
+                {r.access === 'no_access' && (
+                  <span className="mm-tool-desc">
+                    {r.gated === 'manual'
+                      ? 'request access on the model page (approved by the authors)'
+                      : 'accept the licence on the model page'}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
 // Panel
 // ============================================================================
 
@@ -919,6 +1119,8 @@ export default function ModelManager() {
           <RefreshCw className="fuk-icon--sm" /> Refresh
         </button>
       </div>
+
+      <HfTokenCard onChanged={load} />
 
       {/* Tools */}
       <div className="fuk-card mm-card">

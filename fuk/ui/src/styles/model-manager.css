@@ -459,3 +459,58 @@
 
 .mm-maint-table td:nth-child(2) { white-space: nowrap; }
 .mm-maint-table code { word-break: break-all; }
+
+/* ============================================================================
+ * Hugging Face token card
+ * ========================================================================== */
+
+.mm-hf-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  font-size: var(--font-size-sm);
+  margin: 0.4rem 0 0.6rem;
+}
+.mm-hf-status code { font-size: var(--font-size-xs); }
+.mm-hf-bad { color: var(--color-error-400); }
+
+.mm-hf-form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mm-hf-input {
+  flex: 1;
+  min-width: 14rem;
+  font-family: ui-monospace, monospace;
+}
+
+.mm-hf-link {
+  color: var(--color-info-400);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  text-decoration: none;
+}
+.mm-hf-link:hover { text-decoration: underline; }
+
+.mm-hf-access {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.mm-hf-access-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mm-hf-repo {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+}
+.mm-hf-repo-name { font-weight: 600; }

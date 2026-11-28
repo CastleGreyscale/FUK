@@ -1929,7 +1929,7 @@
                 <h3>Cryptomatte Settings Card</h3>
                 <ul>
                     <li><strong>Mode</strong> — <em>Everything</em> segments the frame automatically with SAM 2. <em>Named concepts</em> uses SAM 3 with text prompts</li>
-                    <li><strong>Concepts</strong> (named concepts) — comma-separated prompts such as <code>person, car, chair</code>. Every instance of each concept gets its own matte, named after the prompt (<code>person_1</code>, <code>person_2</code>…), and those names carry into the EXR cryptomatte manifest. Objects entering later are picked up automatically. SAM 3 weights are gated on Hugging Face: accept the licence on the <code>facebook/sam3</code> model page and log in with <code>hf auth login</code> before first use</li>
+                    <li><strong>Concepts</strong> (named concepts) — comma-separated prompts such as <code>person, car, chair</code>. Every instance of each concept gets its own matte, named after the prompt (<code>person_1</code>, <code>person_2</code>…), and those names carry into the EXR cryptomatte manifest. Objects entering later are picked up automatically. SAM 3 weights are gated on Hugging Face: request access on the <code>facebook/sam3</code> model page, add your token under <a href="#model-manager">Models &rarr; Hugging Face access</a>, then download SAM 3 from the Tools list there</li>
                     <li><strong>SAM2 Model</strong> (everything) — Large, Base+, Small or Tiny</li>
                     <li><strong>Max Objects</strong> (everything) — objects detected on the first frame; up to 1.5× this many can be tracked over a clip as new objects appear</li>
                     <li><strong>Min Area</strong> (everything) — smallest object kept, in pixels</li>
@@ -2042,7 +2042,19 @@
                     <span class="wiki-video-ph">▶ Video breakdown — coming soon</span>
                 </div>
                 <p>Lives in <strong>Utilities → Models</strong>. It replaces <code>download_models.sh</code> as the normal way to acquire and enable models — the script stays for headless runs, and both agree on what "complete" means because the panel reuses its target list.</p>
-                <p>The panel has two halves that behave differently on purpose.</p>
+                <p>The panel has two halves that behave differently on purpose, with a Hugging Face access card above them.</p>
+
+                <h3>Hugging Face Access</h3>
+                <p>Some models are gated on Hugging Face — SAM 3, Krea 2, FLUX.2 and LTX-2.5 among the ones FUK uses — and only download with an access token from an account that has accepted their licence. Paste a token here once and every download uses it.</p>
+                <ul>
+                    <li><strong>Which token</strong> — create one at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">huggingface.co/settings/tokens</a>. A <em>Read</em> token works. A fine-grained token needs <em>Read access to contents of all public gated repos you can access</em>, or gated downloads are refused even though the token is valid</li>
+                    <li><strong>Check before save</strong> — the token is verified with Hugging Face first. A rejected token is never stored</li>
+                    <li><strong>Where it is kept</strong> — huggingface_hub's own token file (<code>~/.cache/huggingface/token</code>, or under <code>HF_HOME</code>), written owner-only (<code>0600</code> in a <code>0700</code> folder). It is the same file the <code>hf</code> CLI and transformers read, so a token added here also works for them, and vice versa. FUK keeps no other copy: not in its config, project files or the browser</li>
+                    <li><strong>Never shown again</strong> — after saving, the panel shows only the account name, the token type and the last four characters</li>
+                    <li><strong>Only from this machine</strong> — the token can be set or removed only from a browser on the computer running FUK. In <code>--lan</code> mode other devices can see that a token is set but cannot change it, and other websites open in the same browser are refused</li>
+                    <li><strong>Environment</strong> — an <code>HF_TOKEN</code> environment variable takes priority over the saved token, and the card says when one is in use. RunPod pods get theirs from the <code>hf_token</code> RunPod secret</li>
+                    <li><strong>Gated models FUK uses</strong> — the card lists each gated model with whether your token can download it. <em>No access</em> means the licence has not been accepted yet (SAM 3 is approved by its authors, so it can take a while), or a fine-grained token lacks the gated-repo permission</li>
+                </ul>
 
                 <h3>Tools</h3>
                 <p>Read-only status, green or red. Each row reports through the same availability check the feature itself uses, so the panel cannot drift from what the feature believes. These are installed by <code>setup.sh</code>, not from here — a red row tells you what is missing and the command that fixes it.</p>
@@ -2056,6 +2068,7 @@
                         <tr><td>TRELLIS</td><td>Single-image <a href="#threed-reconstruction">3D reconstruction</a></td></tr>
                         <tr><td>VGGT</td><td>Multi-view 3D reconstruction</td></tr>
                         <tr><td>SAM2</td><td>Mask and cryptomatte <a href="#preprocessors">preprocessors</a></td></tr>
+                        <tr><td>SAM 3</td><td>Cryptomatte named-concepts mode in the <a href="#layers-panel">Layers Panel</a>. Gated — needs a token and approved access; has a download button</td></tr>
                         <tr><td>Depth Anything 3</td><td>Depth control passes and the depth AOV</td></tr>
                     </tbody>
                 </table>

@@ -100,8 +100,9 @@ VIDEO_TRACK_DEFAULTS = {
 }
 
 # SAM 3 (concepts mode). Gated on Hugging Face: accept the SAM License on the
-# model page and log in (hf auth login) before first use. A local copy at
-# ~/ai/models/sam3 is used if present.
+# model page and add a token in Utilities → Models (stored by huggingface_hub,
+# so from_pretrained picks it up). A local copy at ~/ai/models/sam3 is used if
+# present.
 SAM3_MODEL_ID = "facebook/sam3"
 SAM3_LOCAL_PATH = Path.home() / "ai" / "models" / "sam3"
 
@@ -864,8 +865,9 @@ class CryptoPreprocessor(BasePreprocessor):
         except OSError as e:
             raise RuntimeError(
                 f"Could not load SAM 3 ({source}). The weights are gated: accept the "
-                f"SAM License at https://huggingface.co/{SAM3_MODEL_ID}, then run "
-                f"`hf auth login` (or set HF_TOKEN). Original error: {e}"
+                f"SAM License at https://huggingface.co/{SAM3_MODEL_ID}, add a token "
+                f"under Utilities → Models → Hugging Face access, then download SAM 3 "
+                f"from the Tools list there. Original error: {e}"
             ) from e
         self.sam3_model.eval()
 

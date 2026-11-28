@@ -21,6 +21,9 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
+        // Pass the real client address on, so the server can tell a LAN
+        // browser from this machine (the HF token endpoints depend on it).
+        xfwd: true,
       },
       '/outputs': {
         target: 'http://127.0.0.1:8000',
