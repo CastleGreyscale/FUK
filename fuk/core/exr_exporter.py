@@ -230,6 +230,22 @@ class EXRExporter:
             return None
         return meta if meta.get("space") == "z" else None
 
+    def _load_crypto_names(self, raw_npy_path: Optional[Path]) -> Optional[Dict[int, str]]:
+        """
+        ID -> object name from the sidecar beside crypto_raw.npy.
+
+        Concepts-mode mattes are named after their prompt (person_1, car_2),
+        which is what should land in the cryptomatte manifest. Passes without
+        a sidecar keep the object_NNN names.
+        """
+        if raw_npy_path is None:
+            return None
+        try:
+            meta = json.loads(raw_npy_path.with_suffix(".json").read_text())
+            return {int(k): str(v) for k, v in meta.get("labels", {}).items()}
+        except (OSError, ValueError, AttributeError):
+            return None
+
     def _depth_to_scene_z(self, arr: np.ndarray, depth_meta: Optional[dict]) -> np.ndarray:
         """
         Put a raw depth buffer into the units an EXR Z channel is read in.
@@ -751,6 +767,7 @@ class EXRExporter:
         layer_paths = {}
         raw_data = {}
         depth_meta = None
+        crypto_names = None
 
         for layer_name, layer_path in aov_layers.items():
             if layer_path is None:
@@ -771,6 +788,8 @@ class EXRExporter:
                     raw_data[layer_name] = raw_array
                     frame_counts[layer_name] = len(raw_array)
                     print(f"  ✅ {layer_name}: {len(raw_array)} frames from RAW .npy (lossless)")
+                    if layer_name == 'crypto':
+                        crypto_names = self._load_crypto_names(raw_npy_path)
                     if layer_name == 'depth':
                         depth_meta = self._load_depth_meta(raw_npy_path)
                         if depth_meta is None:
@@ -867,6 +886,7 @@ class EXRExporter:
                         quiet=True,
                         raw_arrays=frame_raw,  # Beauty + AOVs from raw data
                         depth_meta=depth_meta,
+                        crypto_names=crypto_names,
                     )
 
                     exported_frames.append(output_path)
@@ -983,6 +1003,7 @@ class EXRExporter:
         id_matte: np.ndarray,
         num_objects: int = 0,
         quiet: bool = False,
+        names: Optional[Dict[int, str]] = None,
     ) -> tuple:
         """
         Convert raw object-ID matte into spec-compliant Cryptomatte channels.
@@ -997,6 +1018,8 @@ class EXRExporter:
         Args:
             id_matte: uint16 [H, W] with 0=background, 1..N=objects
             num_objects: max object count (0 = auto-detect from data)
+            names: optional ID -> object name (crypto_raw.json labels);
+                   IDs without a name fall back to object_NNN
         
         Returns:
             (channels_dict, metadata_dict)
@@ -1015,7 +1038,7 @@ class EXRExporter:
         manifest = {}
         
         for obj_id in range(1, max_id + 1):
-            name = f"object_{obj_id:03d}"
+            name = (names or {}).get(obj_id) or f"object_{obj_id:03d}"
             hash_uint = self._mm3_hash(name)
             hash_float = self._uint32_to_float32(hash_uint)
             hex_hash = f"{hash_uint:08x}"
@@ -1126,6 +1149,7 @@ class EXRExporter:
         quiet: bool = False,
         raw_arrays: Optional[Dict[str, np.ndarray]] = None,
         depth_meta: Optional[dict] = None,
+        crypto_names: Optional[Dict[int, str]] = None,
     ) -> Dict[str, Any]:
         """
         Internal method to export a single frame (used by sequence export).
@@ -1309,6 +1333,7 @@ class EXRExporter:
             crypto_channels, crypto_metadata = self._build_cryptomatte_channels(
                 id_matte.astype(np.uint16),
                 quiet=quiet,
+                names=crypto_names,
             )
             # Cryptomatte MUST be 32-bit float (half corrupts hash bit-patterns)
             float_type = self.Imath.PixelType(self.Imath.PixelType.FLOAT)

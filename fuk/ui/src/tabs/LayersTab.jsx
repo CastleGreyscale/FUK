@@ -10,7 +10,7 @@
  */
 
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
-import {CheckCircle, Layers, AlertCircle, Film } from '../components/Icons';
+import { Layers, AlertCircle, Film } from '../components/Icons';
 import MediaUploader, { isVideoFile } from '../components/MediaUploader';
 import ZoomableImage from '../components/ZoomableImage';
 import GenerationModal from '../components/GenerationModal';
@@ -43,15 +43,36 @@ const DEFAULT_SETTINGS = {
   normalsSpace: 'tangent',
   normalsFlipY: false,
   normalsIntensity: 1.0,
-  normalsNumIter: 5,
   normalsFovDeg: 60.0,
   firstFrameOnly: false,
+
+  // Temporal stabilisation (video depth, and normals derived from it)
+  depthTemporalAlign: true,
+  depthTemporalSmooth: 5,
   
   // Cryptomatte settings
+  cryptoMode: 'auto',          // 'auto' (SAM2 everything) | 'concepts' (SAM 3 text prompts)
+  cryptoConcepts: '',
   cryptoModel: 'sam2_hiera_large',
   cryptoMaxObjects: 50,
   cryptoMinArea: 500,
+  cryptoRedetectInterval: 20,
+  cryptoGranularity: 'fine',   // 'fine' (parts: face / hair / jacket) | 'coarse' (whole objects)
 };
+
+// DA3 checkpoints. DA3-LARGE / DA3-GIANT weights are CC BY-NC 4.0 — fine to
+// try, not for paid work — so they're labelled. The rest are Apache 2.0.
+const DEPTH_MODEL_OPTIONS = [
+  { value: 'da3_mono_large', label: 'DA3 Mono Large (Best detail)' },
+  { value: 'da3_metric_large', label: 'DA3 Metric (Real-world scale)' },
+  { value: 'da3_base', label: 'DA3 Base (Multi-view, steadiest on camera moves)' },
+  { value: 'da3_large', label: 'DA3 Large (Multi-view) — non-commercial' },
+  { value: 'da3_giant', label: 'DA3 Giant (Multi-view) — non-commercial' },
+];
+
+// Passes the viewer can show, in selector order. Source is the input itself.
+const VIEW_ORDER = ['source', 'depth', 'normals', 'crypto'];
+const VIEW_LABELS = { source: 'Source', depth: 'Depth', normals: 'Normals', crypto: 'Cryptomatte' };
 
 export default function LayersTab({ config, activeTab, setActiveTab, project }) {
   // Settings (localStorage fallback)
@@ -59,7 +80,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
   
   const settings = useMemo(() => {
     // Valid depth models (only DA3 family now)
-    const validDepthModels = ['da3_mono_large', 'da3_metric_large', 'da3_large', 'da3_giant'];
+    const validDepthModels = DEPTH_MODEL_OPTIONS.map(o => o.value);
     
     let mergedSettings;
     if (project?.projectState?.tabs?.layers) {
@@ -78,6 +99,11 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
     if (!validDepthModels.includes(mergedSettings.normalsDepthModel)) {
       console.warn(`[Layers] Invalid normalsDepthModel '${mergedSettings.normalsDepthModel}', resetting to 'da3_mono_large'`);
       mergedSettings.normalsDepthModel = 'da3_mono_large';
+    }
+
+    // Depth-derived is the only normals method; migrate any retired value
+    if (mergedSettings.normalsMethod !== 'from_depth') {
+      mergedSettings.normalsMethod = 'from_depth';
     }
     
     return mergedSettings;
@@ -101,7 +127,8 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
     // Check if we need to persist migration
     const needsMigration = 
       localSettings.depthModel !== settings.depthModel ||
-      localSettings.normalsDepthModel !== settings.normalsDepthModel;
+      localSettings.normalsDepthModel !== settings.normalsDepthModel ||
+      localSettings.normalsMethod !== settings.normalsMethod;
     
     if (needsMigration) {
       console.log('[Layers] Persisting migrated depth model settings to localStorage');
@@ -164,7 +191,11 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
 
     // Restore generatedLayers object from meta
     if (lastState.lastLayersPreview && meta.generatedLayers && typeof meta.generatedLayers === 'object') {
-      setGeneratedLayers(meta.generatedLayers);
+      const restored = {};
+      for (const [name, layer] of Object.entries(meta.generatedLayers)) {
+        restored[name] = { ...layer, isVideo: isVideoFile(layer.preview_url || layer.url) };
+      }
+      setGeneratedLayers(restored);
     }
 
     // Restore source input if available
@@ -226,11 +257,16 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
           normals_space: settings.normalsSpace,
           normals_flip_y: settings.normalsFlipY,
           normals_intensity: settings.normalsIntensity,
-          normals_num_iter: settings.normalsNumIter,
           normals_fov_deg: settings.normalsFovDeg,
+          depth_temporal_align: settings.depthTemporalAlign,
+          depth_temporal_smooth: settings.depthTemporalSmooth,
+          crypto_mode: settings.cryptoMode,
+          crypto_concepts: settings.cryptoConcepts,
           crypto_model: settings.cryptoModel,
           crypto_max_objects: settings.cryptoMaxObjects,
           crypto_min_area: settings.cryptoMinArea,
+          crypto_redetect_interval: settings.cryptoRedetectInterval,
+          crypto_granularity: settings.cryptoGranularity,
           first_frame_only: settings.firstFrameOnly,
         };
       } else {
@@ -248,8 +284,9 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
           normals_space: settings.normalsSpace,
           normals_flip_y: settings.normalsFlipY,
           normals_intensity: settings.normalsIntensity,
-          normals_num_iter: settings.normalsNumIter,
           normals_fov_deg: settings.normalsFovDeg,
+          crypto_mode: settings.cryptoMode,
+          crypto_concepts: settings.cryptoConcepts,
           crypto_model: settings.cryptoModel,
           crypto_max_objects: settings.cryptoMaxObjects,
           crypto_min_area: settings.cryptoMinArea,
@@ -283,8 +320,9 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
         const layerObj = typeof info === 'string' ? { url: info } : { ...info };
         // Add display name (capitalize first letter)
         layerObj.name = name.charAt(0).toUpperCase() + name.slice(1);
-        // Video layers have frame_count; image layers don't
-        layerObj.isVideo = isVideo || !!layerObj.frame_count;
+        // Decide from the file itself: a first-frame preview of a video
+        // source comes back as PNGs, which must not go into a <video>.
+        layerObj.isVideo = isVideoFile(layerObj.preview_url || layerObj.url);
         // Build info string from backend metadata
         if (layerObj.frame_count) {
           layerObj.info = `${layerObj.frame_count} frames`;
@@ -311,7 +349,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
         for (const [name, info] of Object.entries(data.layers)) {
           const layerObj = typeof info === 'string' ? { url: info } : { ...info };
           layerObj.name = name.charAt(0).toUpperCase() + name.slice(1);
-          layerObj.isVideo = isVideo || !!layerObj.frame_count;
+          layerObj.isVideo = isVideoFile(layerObj.preview_url || layerObj.url);
           layersForSave[name] = layerObj;
         }
       }
@@ -332,6 +370,56 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
     }));
   }, [genResult]);
 
+  // ---- Single-pass viewer -------------------------------------------------
+  // One pass at full frame, picked from a selector. Switching between video
+  // passes keeps the playhead, so the same frame can be compared across them.
+  const views = useMemo(() => {
+    const v = {};
+    if (sourceInput) {
+      v.source = { url: sourceInput, isVideo, info: isVideo ? 'input video' : 'input image' };
+    }
+    for (const key of VIEW_ORDER) {
+      if (key !== 'source' && generatedLayers[key]) v[key] = generatedLayers[key];
+    }
+    return v;
+  }, [sourceInput, isVideo, generatedLayers]);
+
+  const availableViews = VIEW_ORDER.filter((key) => views[key]);
+  const generatedKey = Object.keys(generatedLayers).sort().join(',');
+  const [activeView, setActiveView] = useState(null);
+  const videoRef = useRef(null);
+  const playheadRef = useRef({ time: 0, playing: false });
+
+  // New results: show the first generated pass. Source only, or the current
+  // pass went away: fall back to whatever is available.
+  useEffect(() => {
+    playheadRef.current = { time: 0, playing: false };
+    const firstPass = availableViews.find((key) => key !== 'source');
+    setActiveView(firstPass || availableViews[0] || null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generatedKey]);
+
+  useEffect(() => {
+    if (activeView && views[activeView]) return;
+    setActiveView(availableViews[0] || null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableViews.join(',')]);
+
+  const selectView = (key) => {
+    const v = videoRef.current;
+    if (v) playheadRef.current = { time: v.currentTime, playing: !v.paused };
+    setActiveView(key);
+  };
+
+  const restorePlayhead = (e) => {
+    const el = e.currentTarget;
+    const { time, playing } = playheadRef.current;
+    if (time && Number.isFinite(el.duration)) el.currentTime = Math.min(time, el.duration);
+    if (playing) el.play().catch(() => {});
+  };
+
+  const current = activeView ? views[activeView] : null;
+
   const enabledLayersCount = Object.values(settings.layers).filter(v => v).length;
   const hasErrors = Object.keys(errors).length > 0;
   
@@ -345,47 +433,56 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
   
   return (
     <>
-      {/* Preview Area - Grid Layout for Layers */}
+      {/* Preview Area - one pass at a time, chosen from the selector */}
       <div className="fuk-preview-area">
-        <div className="fuk-preview-container fuk-preview-container--padded">
-          {Object.keys(generatedLayers).length > 0 ? (
-            <div className="fuk-preview-grid">
-              {Object.entries(generatedLayers).map(([layerName, layerData]) => (
-                <div key={layerName} className="fuk-layer-card">
-                  <div className="fuk-layer-card-header">
-                    <div>
-                      <span className="fuk-layer-card-title">
-                        {layerData.name || layerName}
-                        {layerData.isVideo && <Film className="fuk-icon--sm fuk-ml-2" />}
-                      </span>
-                      {layerData.info && (
-                        <span className="fuk-layer-card-info">{layerData.info}</span>
-                      )}
-                    </div>
-                    <CheckCircle className="fuk-icon--md fuk-icon--success" />
-                  </div>
-                  <div className="fuk-layer-card-body">
-                    {layerData.isVideo ? (
-                      <video
-                        src={buildImageUrl(layerData.preview_url || layerData.url)}
-                        controls
-                        muted
-                        preload="metadata"
-                        className="fuk-layer-card-media"
-                      />
-                    ) : (
-                      <ZoomableImage
-                        src={buildImageUrl(layerData.url)}
-                        alt={layerName}
-                        className="fuk-layer-card-media"
-                        loading="lazy"
-                      />
-                    )}
-                  </div>
+        <div className="fuk-preview-container">
+          {current ? (
+            <div className="fuk-layer-viewer">
+              <div className="fuk-layer-viewer-bar">
+                <div className="fuk-tabs" role="tablist" aria-label="Pass to view">
+                  {availableViews.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeView === key}
+                      className={`fuk-tab ${activeView === key ? 'active' : ''}`}
+                      onClick={() => selectView(key)}
+                    >
+                      <span>{VIEW_LABELS[key]}</span>
+                    </button>
+                  ))}
                 </div>
-              ))}
-              
-              {/* Show errors if any */}
+                <div className="fuk-layer-viewer-info">
+                  {current.isVideo && <Film className="fuk-icon--sm" />}
+                  {current.info}
+                  {processing && <span>· generating {formatTime(elapsedTime)}</span>}
+                </div>
+              </div>
+
+              <div className="fuk-layer-viewer-stage">
+                {current.isVideo ? (
+                  <video
+                    key={activeView}
+                    ref={videoRef}
+                    src={buildImageUrl(current.preview_url || current.url)}
+                    controls
+                    muted
+                    loop
+                    preload="metadata"
+                    onLoadedMetadata={restorePlayhead}
+                    className="fuk-layer-viewer-media"
+                  />
+                ) : (
+                  <ZoomableImage
+                    key={activeView}
+                    src={buildImageUrl(current.url)}
+                    alt={VIEW_LABELS[activeView]}
+                    className="fuk-layer-viewer-media"
+                  />
+                )}
+              </div>
+
               {hasErrors && (
                 <div className="fuk-alert fuk-alert--error fuk-alert--block">
                   <div className="fuk-alert-header">
@@ -412,7 +509,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
                 </p>
                 {processing && isVideo && (
                   <p className="fuk-placeholder-subtext">
-                    Processing video frame-by-frame
+                    Tracking and stabilising passes across frames
                   </p>
                 )}
               </div>
@@ -445,7 +542,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
               <div className="fuk-mt-3">
                 <div className="fuk-alert fuk-alert--info">
                   <Film className="fuk-alert-icon" />
-                  <span className="fuk-alert-text">Video: Processing frame-by-frame</span>
+                  <span className="fuk-alert-text">Video: passes are tracked and stabilised across frames</span>
                 </div>
                 <label className="fuk-checkbox-group fuk-mt-2">
                   <input
@@ -515,6 +612,46 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
             </p>
           </div>
 
+          {/* Temporal stabilisation (video only) */}
+          {isVideo && (settings.layers.depth || settings.layers.normals) && (
+            <div className="fuk-card">
+              <h3 className="fuk-card-title fuk-mb-3">Temporal Stability</h3>
+
+              <div className="fuk-form-group-compact">
+                <label className="fuk-checkbox-group">
+                  <input
+                    type="checkbox"
+                    className="fuk-checkbox"
+                    checked={settings.depthTemporalAlign}
+                    onChange={(e) => updateSettings({ depthTemporalAlign: e.target.checked })}
+                    disabled={processing}
+                  />
+                  <span className="fuk-checkbox-label">Align depth scale frame to frame</span>
+                </label>
+              </div>
+
+              <div className="fuk-form-group-compact">
+                <label className="fuk-label">Temporal Smoothing</label>
+                <select
+                  className="fuk-select"
+                  value={settings.depthTemporalSmooth}
+                  onChange={(e) => updateSettings({ depthTemporalSmooth: parseInt(e.target.value) })}
+                  disabled={processing}
+                >
+                  <option value={0}>Off</option>
+                  <option value={3}>Light (3 frames)</option>
+                  <option value={5}>Medium (5 frames)</option>
+                  <option value={9}>Strong (9 frames)</option>
+                </select>
+              </div>
+
+              <p className="fuk-help-text">
+                Applies to depth and to normals derived from it. Smoothing only
+                averages where the picture is still, so moving edges don't ghost.
+              </p>
+            </div>
+          )}
+
           {/* Depth Settings */}
           {settings.layers.depth && (
             <div className="fuk-card">
@@ -528,10 +665,9 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
                   onChange={(e) => updateSettings({ depthModel: e.target.value })}
                   disabled={processing}
                 >
-                    <option value="da3_mono_large">DA3 Mono Large (Best)</option>
-                    <option value="da3_metric_large">DA3 Metric (Real-world scale)</option>
-                    <option value="da3_large">DA3 Large (Multi-view)</option>
-                    <option value="da3_giant">DA3 Giant (Highest quality)</option>
+                  {DEPTH_MODEL_OPTIONS.map(o => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
                 </select>
               </div>
               
@@ -639,94 +775,57 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
               <h3 className="fuk-card-title fuk-mb-3">Normals Settings</h3>
               
               <div className="fuk-form-group-compact">
-                <label className="fuk-label">Estimation Method</label>
+                <label className="fuk-label">Depth Model</label>
                 <select
                   className="fuk-select"
-                  value={settings.normalsMethod}
-                  onChange={(e) => updateSettings({ normalsMethod: e.target.value })}
+                  value={settings.normalsDepthModel}
+                  onChange={(e) => updateSettings({ normalsDepthModel: e.target.value })}
                   disabled={processing}
                 >
-                  <option value="from_depth">From Depth (Fast)</option>
-                  <option value="dsine">DSINE (Better Quality)</option>
+                  {DEPTH_MODEL_OPTIONS.map(o => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
                 </select>
+                {isVideo && settings.layers.depth && settings.normalsDepthModel === settings.depthModel && (
+                  <p className="fuk-help-text">Reuses the depth layer's pass — no second inference</p>
+                )}
               </div>
-              
-              {settings.normalsMethod === 'from_depth' && (
-                <>
-                  <div className="fuk-form-group-compact">
-                    <label className="fuk-label">Depth Model</label>
-                    <select
-                      className="fuk-select"
-                      value={settings.normalsDepthModel}
-                      onChange={(e) => updateSettings({ normalsDepthModel: e.target.value })}
-                      disabled={processing}
-                    >
-                        <option value="da3_mono_large">DA3 Mono Large (Best)</option>
-                        <option value="da3_metric_large">DA3 Metric (Real-world scale)</option>
-                        <option value="da3_large">DA3 Large (Multi-view)</option>
-                        <option value="da3_giant">DA3 Giant (Highest quality)</option>
-                    </select>
-                  </div>
 
-                  <div className="fuk-form-group-compact">
-                    <label className="fuk-label">Intensity: {settings.normalsIntensity.toFixed(1)}</label>
-                    <input
-                      type="range"
-                      className="fuk-slider"
-                      min="0.1"
-                      max="3.0"
-                      step="0.1"
-                      value={settings.normalsIntensity}
-                      onChange={(e) => updateSettings({ normalsIntensity: parseFloat(e.target.value) })}
-                      disabled={processing}
-                    />
-                    <div className="fuk-range-labels">
-                      <span>Subtle</span>
-                      <span>Strong</span>
-                    </div>
-                  </div>
-                </>
-              )}
+              <div className="fuk-form-group-compact">
+                <label className="fuk-label">Intensity: {settings.normalsIntensity.toFixed(1)}</label>
+                <input
+                  type="range"
+                  className="fuk-slider"
+                  min="0.1"
+                  max="3.0"
+                  step="0.1"
+                  value={settings.normalsIntensity}
+                  onChange={(e) => updateSettings({ normalsIntensity: parseFloat(e.target.value) })}
+                  disabled={processing}
+                />
+                <div className="fuk-range-labels">
+                  <span>Subtle</span>
+                  <span>Strong</span>
+                </div>
+              </div>
 
-              {settings.normalsMethod === 'dsine' && (
-                <>
-                  <div className="fuk-form-group-compact">
-                    <label className="fuk-label">Refinement Steps: {settings.normalsNumIter}</label>
-                    <input
-                      type="range"
-                      className="fuk-slider"
-                      min="1"
-                      max="7"
-                      step="1"
-                      value={settings.normalsNumIter}
-                      onChange={(e) => updateSettings({ normalsNumIter: parseInt(e.target.value) })}
-                      disabled={processing}
-                    />
-                    <div className="fuk-range-labels">
-                      <span>Fast (1)</span>
-                      <span>Max (7)</span>
-                    </div>
-                  </div>
-
-                  <div className="fuk-form-group-compact">
-                    <label className="fuk-label">Camera FOV: {settings.normalsFovDeg.toFixed(0)}°</label>
-                    <input
-                      type="range"
-                      className="fuk-slider"
-                      min="30"
-                      max="120"
-                      step="5"
-                      value={settings.normalsFovDeg}
-                      onChange={(e) => updateSettings({ normalsFovDeg: parseFloat(e.target.value) })}
-                      disabled={processing}
-                    />
-                    <div className="fuk-range-labels">
-                      <span>Tele (30°)</span>
-                      <span>Wide (120°)</span>
-                    </div>
-                  </div>
-                </>
-              )}
+              <div className="fuk-form-group-compact">
+                <label className="fuk-label">Camera FOV: {settings.normalsFovDeg.toFixed(0)}°</label>
+                <input
+                  type="range"
+                  className="fuk-slider"
+                  min="30"
+                  max="120"
+                  step="5"
+                  value={settings.normalsFovDeg}
+                  onChange={(e) => updateSettings({ normalsFovDeg: parseFloat(e.target.value) })}
+                  disabled={processing}
+                />
+                <div className="fuk-range-labels">
+                  <span>Tele (30°)</span>
+                  <span>Wide (120°)</span>
+                </div>
+              </div>
               
               <div className="fuk-form-group-compact">
                 <label className="fuk-label">Normal Space</label>
@@ -765,57 +864,129 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
               <h3 className="fuk-card-title fuk-mb-3">Cryptomatte Settings</h3>
               
               <div className="fuk-form-group-compact">
-                <label className="fuk-label">SAM2 Model</label>
+                <label className="fuk-label">Mode</label>
                 <select
                   className="fuk-select"
-                  value={settings.cryptoModel}
-                  onChange={(e) => updateSettings({ cryptoModel: e.target.value })}
+                  value={settings.cryptoMode}
+                  onChange={(e) => updateSettings({ cryptoMode: e.target.value })}
                   disabled={processing}
                 >
-                  <option value="sam2_hiera_large">Large (Best Quality)</option>
-                  <option value="sam2_hiera_base_plus">Base+ (Good)</option>
-                  <option value="sam2_hiera_small">Small (Balanced)</option>
-                  <option value="sam2_hiera_tiny">Tiny (Fast)</option>
+                  <option value="auto">Everything (SAM 2, automatic)</option>
+                  <option value="concepts">Named concepts (SAM 3, text prompts)</option>
                 </select>
               </div>
+
+              {settings.cryptoMode === 'concepts' ? (
+                <>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label">Concepts</label>
+                    <input
+                      type="text"
+                      className="fuk-input"
+                      placeholder="person, car, chair"
+                      value={settings.cryptoConcepts}
+                      onChange={(e) => updateSettings({ cryptoConcepts: e.target.value })}
+                      disabled={processing}
+                    />
+                  </div>
+                  <p className="fuk-help-text">
+                    Every instance of each concept gets its own matte, named after
+                    the prompt (person_1, person_2…). Objects entering later are
+                    picked up automatically.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label">SAM2 Model</label>
+                    <select
+                      className="fuk-select"
+                      value={settings.cryptoModel}
+                      onChange={(e) => updateSettings({ cryptoModel: e.target.value })}
+                      disabled={processing}
+                    >
+                      <option value="sam2_hiera_large">Large (Best Quality)</option>
+                      <option value="sam2_hiera_base_plus">Base+ (Good)</option>
+                      <option value="sam2_hiera_small">Small (Balanced)</option>
+                      <option value="sam2_hiera_tiny">Tiny (Fast)</option>
+                    </select>
+                  </div>
               
-              <div className="fuk-form-group-compact">
-                <label className="fuk-label">Max Objects: {settings.cryptoMaxObjects}</label>
-                <input
-                  type="range"
-                  className="fuk-slider"
-                  min="10"
-                  max="100"
-                  step="5"
-                  value={settings.cryptoMaxObjects}
-                  onChange={(e) => updateSettings({ cryptoMaxObjects: parseInt(e.target.value) })}
-                  disabled={processing}
-                />
-                <div className="fuk-range-labels">
-                  <span>10</span>
-                  <span>100</span>
-                </div>
-              </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label">Max Objects: {settings.cryptoMaxObjects}</label>
+                    <input
+                      type="range"
+                      className="fuk-slider"
+                      min="10"
+                      max="100"
+                      step="5"
+                      value={settings.cryptoMaxObjects}
+                      onChange={(e) => updateSettings({ cryptoMaxObjects: parseInt(e.target.value) })}
+                      disabled={processing}
+                    />
+                    <div className="fuk-range-labels">
+                      <span>10</span>
+                      <span>100</span>
+                    </div>
+                  </div>
               
-              <div className="fuk-form-group-compact">
-                <label className="fuk-label">Min Area: {settings.cryptoMinArea}px</label>
-                <input
-                  type="range"
-                  className="fuk-slider"
-                  min="100"
-                  max="2000"
-                  step="100"
-                  value={settings.cryptoMinArea}
-                  onChange={(e) => updateSettings({ cryptoMinArea: parseInt(e.target.value) })}
-                  disabled={processing}
-                />
-                <div className="fuk-range-labels">
-                  <span>Small</span>
-                  <span>Large only</span>
-                </div>
-              </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label">Min Area: {settings.cryptoMinArea}px</label>
+                    <input
+                      type="range"
+                      className="fuk-slider"
+                      min="100"
+                      max="2000"
+                      step="100"
+                      value={settings.cryptoMinArea}
+                      onChange={(e) => updateSettings({ cryptoMinArea: parseInt(e.target.value) })}
+                      disabled={processing}
+                    />
+                    <div className="fuk-range-labels">
+                      <span>Small</span>
+                      <span>Large only</span>
+                    </div>
+                  </div>
               
-              <p className="fuk-help-text">Creates per-object mattes using Segment Anything 2</p>
+
+                  {isVideo && (
+                    <div className="fuk-form-group-compact">
+                      <label className="fuk-label">Detail</label>
+                      <select
+                        className="fuk-select"
+                        value={settings.cryptoGranularity}
+                        onChange={(e) => updateSettings({ cryptoGranularity: e.target.value })}
+                        disabled={processing}
+                      >
+                        <option value="fine">Parts (face, hair, clothing…)</option>
+                        <option value="coarse">Whole objects</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {isVideo && (
+                    <div className="fuk-form-group-compact">
+                      <label className="fuk-label">Re-detect every: {settings.cryptoRedetectInterval || 'off'}{settings.cryptoRedetectInterval ? ' frames' : ''}</label>
+                      <input
+                        type="range"
+                        className="fuk-slider"
+                        min="0"
+                        max="60"
+                        step="5"
+                        value={settings.cryptoRedetectInterval}
+                        onChange={(e) => updateSettings({ cryptoRedetectInterval: parseInt(e.target.value) })}
+                        disabled={processing}
+                      />
+                      <div className="fuk-range-labels">
+                        <span>Off</span>
+                        <span>60</span>
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="fuk-help-text">Per-object mattes from Segment Anything 2; re-detection picks up objects that enter or re-appear</p>
+                </>
+              )}
             </div>
           )}
         </div>

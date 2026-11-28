@@ -876,7 +876,7 @@ async def list_generations(
             continue
         
         # Skip non-generation directories
-        if not any(gen_dir.name.startswith(prefix) for prefix in ["img_gen_", "video_", "video_layers_", "preprocess_", "layers_", "interpolate_", "upscale_", "import_"]):
+        if not any(gen_dir.name.startswith(prefix) for prefix in ["img_gen_", "video_", "video_layers_", "preprocess_", "layers_", "interpolate_", "upscale_", "hdr_video_", "import_"]):
             continue
         
         # Get path relative to cache root for URL building
@@ -933,6 +933,31 @@ async def list_generations(
         elif (gen_dir / "preprocessed.png").exists():
             preview = f"api/project/cache/{rel_path}/preprocessed.png"
             gen_type = "preprocess"
+        # SDR -> HDR: the SDR tonemap is what plays (browsers can't show HLG);
+        # the EXR sequence and HLG master ride along for the export panel.
+        # Located from the folder, not metadata.json — pod runs recorded
+        # pod-side paths there.
+        elif gen_dir.name.startswith("hdr_video_"):
+            playable = next((gen_dir / n for n in ("hdr_preview.mp4", "hdr.mp4")
+                             if (gen_dir / n).exists()), None)
+            if playable is None:
+                continue        # reserved folder of a failed/cancelled run
+            preview = f"api/project/cache/{rel_path}/{playable.name}"
+            gen_type = "hdr"
+            metadata["subtype"] = "video"
+            exr_dir = next((d for d in sorted(gen_dir.glob("hdr_*_exr")) if d.is_dir()), None)
+            hlg = gen_dir / "hdr.mp4"
+            params = metadata.get("parameters", {})
+            metadata["hdr"] = {
+                "exr_dir": str(exr_dir) if exr_dir else None,
+                "exr_url": f"api/project/cache/{rel_path}/{exr_dir.name}" if exr_dir else None,
+                "exr_frames": len(list(exr_dir.glob("*.exr"))) if exr_dir else 0,
+                "exr_colorspace": params.get("exr_colorspace"),
+                "hlg_path": str(hlg) if hlg.exists() else None,
+                "hlg_url": f"api/project/cache/{rel_path}/hdr.mp4" if hlg.exists() else None,
+                "fps": params.get("fps"),
+            }
+            frame_count = params.get("frame_count")
         # Layers outputs (depth, normals, crypto) - both image and video
         elif gen_dir.name.startswith("layers_") or gen_dir.name.startswith("video_layers_"):
             is_video_layers = gen_dir.name.startswith("video_layers_")
@@ -1109,6 +1134,7 @@ async def list_generations(
         if preview and (gen_type == "video" or 
                        (gen_type == "preprocess" and metadata.get("subtype") == "video") or
                        (gen_type == "upscale" and metadata.get("subtype") == "video") or
+                       gen_type == "hdr" or
                        (gen_type == "layers" and metadata.get("subtype") == "video")):
             # Extract filename from preview URL (e.g., "api/project/cache/xxx/upscaled_4x.mp4" -> "upscaled_4x.mp4")
             preview_filename = preview.split("/")[-1] if "/" in preview else preview
@@ -1152,7 +1178,9 @@ async def list_generations(
                 "layer_count": metadata.get("layer_count", len(metadata["available_layers"])),
                 "is_video": metadata.get("is_video", False),
             }
-        
+        elif gen_type == "hdr":
+            gen_obj["metadata"] = {"is_video": True, **metadata["hdr"]}
+
         # Apply type-based limits (only for image and video, unlimited for preprocessors/layers)
         should_include = True
         

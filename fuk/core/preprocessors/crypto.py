@@ -2,12 +2,20 @@
 """
 Cryptomatte / Instance Segmentation Preprocessor
 
-Uses SAM2/SAM2.1 (Segment Anything Model 2) for instance segmentation,
-then converts to cryptomatte-style ID mattes for compositing.
+Instance segmentation converted to cryptomatte-style ID mattes for compositing.
 
 Handles both single images and video:
-  - process()       -> single image segmentation via AutomaticMaskGenerator
-  - process_video() -> temporally-consistent tracking via SAM2VideoPredictor
+  - process()       -> single image segmentation via SAM2 AutomaticMaskGenerator
+  - process_video() -> temporally consistent IDs, two modes:
+      auto      SAM2/2.1 "everything": detect, track with SAM2VideoPredictor,
+                re-detect every N frames to pick up new / re-found objects
+      concepts  SAM 3 (transformers) text prompts ("person, car"): detects and
+                tracks every instance of each concept on every frame, and
+                names the mattes after the prompt
+
+Both write the same outputs: crypto.mp4 (colour preview), crypto_raw.npy
+(uint16 IDs, 0 = background) and crypto_raw.json (ID -> name), which EXR
+export uses for the cryptomatte manifest.
 
 Good for:
 - Per-object selection in comp
@@ -26,6 +34,9 @@ import numpy as np
 import torch
 
 from .base import BasePreprocessor
+from core import device as accel
+import json
+
 from core.video_utils import (
     get_video_info, extract_frames, assemble_video,
     generate_color_palette, is_video_file,
@@ -52,13 +63,47 @@ SAM_CHECKPOINT_NAMES = {
     SAMModel.LARGE: ["sam2.1_hiera_large.pt", "sam2_hiera_large.pt"],
 }
 
-# Hydra config names (passed to SAM2 builder, not file paths)
+# Hydra config names (passed to SAM2 builder, not file paths). The config must
+# match the checkpoint generation: a 2.0 checkpoint under a 2.1 config loads
+# with mismatched modules.
 SAM_CONFIG_NAMES = {
     SAMModel.TINY:  "configs/sam2.1/sam2.1_hiera_t.yaml",
     SAMModel.SMALL: "configs/sam2.1/sam2.1_hiera_s.yaml",
     SAMModel.BASE:  "configs/sam2.1/sam2.1_hiera_b+.yaml",
     SAMModel.LARGE: "configs/sam2.1/sam2.1_hiera_l.yaml",
 }
+SAM2_0_CONFIG_NAMES = {
+    SAMModel.TINY:  "configs/sam2/sam2_hiera_t.yaml",
+    SAMModel.SMALL: "configs/sam2/sam2_hiera_s.yaml",
+    SAMModel.BASE:  "configs/sam2/sam2_hiera_b+.yaml",
+    SAMModel.LARGE: "configs/sam2/sam2_hiera_l.yaml",
+}
+
+# Video tracking defaults (auto mode)
+VIDEO_TRACK_DEFAULTS = {
+    "redetect_interval": 20,   # frames between re-detection passes (0 = frame 0 only)
+    "nest_containment": 0.85,  # coarse: drop a mask this much inside a larger kept one;
+                               # fine: drop a whole this much made of its kept parts
+    "granularity": "fine",     # 'fine' (parts, carved into a partition) | 'coarse' (wholes)
+    "claimed_fraction": 0.5,   # a re-detection this covered by tracks is not new
+    "reid_iou": 0.3,           # IoU with a lost track's last mask to reuse its ID
+    # Objects found by re-detection must be this much bigger than min_area, and
+    # at least new_object_min_frac of the frame. Without it, re-detection on a
+    # crowd shot added ~35 audience heads that flickered at their edges and
+    # doubled background<->object ID flips; things that genuinely enter a shot
+    # are rarely that small.
+    "new_object_area_factor": 4.0,
+    "new_object_min_frac": 0.0025,
+    "track_cap_factor": 1.5,   # total IDs allowed = max_objects * this
+    "id_hysteresis": 1.0,      # logit margin before a pixel changes owner (0 = plain argmax)
+    "backfill": True,          # track newly found objects backwards to the last keyframe
+}
+
+# SAM 3 (concepts mode). Gated on Hugging Face: accept the SAM License on the
+# model page and log in (hf auth login) before first use. A local copy at
+# ~/ai/models/sam3 is used if present.
+SAM3_MODEL_ID = "facebook/sam3"
+SAM3_LOCAL_PATH = Path.home() / "ai" / "models" / "sam3"
 
 # Standard mask generator settings (shared between image and video paths)
 MASK_GENERATOR_DEFAULTS = {
@@ -135,6 +180,8 @@ def find_sam_checkpoint(
         for ckpt_name in checkpoint_names:
             path = search_dir / ckpt_name
             if path.exists():
+                if "sam2.1" not in path.name:
+                    config_name = SAM2_0_CONFIG_NAMES.get(model_size, config_name)
                 return path, config_name
     
     print(f"✗ SAM2 checkpoint not found for {model_size.value}")
@@ -182,6 +229,8 @@ class CryptoPreprocessor(BasePreprocessor):
         
         # Video path models (lazy loaded only when needed)
         self.video_predictor = None
+        self.sam3_model = None
+        self.sam3_processor = None
         
         self._sam_version = None
         self._vendor_path = None
@@ -363,9 +412,9 @@ class CryptoPreprocessor(BasePreprocessor):
         }
     
     # ========================================================================
-    # Video Processing (temporal tracking via SAM2VideoPredictor)
+    # Video Processing
     # ========================================================================
-    
+
     def process_video(
         self,
         video_path: Path,
@@ -375,227 +424,562 @@ class CryptoPreprocessor(BasePreprocessor):
         **kwargs
     ) -> Dict[str, Any]:
         """
-        Process video with SAM2 video predictor for temporally-consistent crypto mattes.
-        
-        Workflow:
-        1. Extract video frames
-        2. Detect all objects on frame 0 using AutomaticMaskGenerator
-        3. Initialize SAM2VideoPredictor with the video
-        4. Add detected objects as prompts (bounding boxes) on frame 0
-        5. Propagate through entire video — IDs stay consistent
-        6. Render ID mattes with consistent colors per object
-        7. Assemble output
-        
+        Temporally consistent ID mattes for a clip.
+
         Args:
             video_path: Input video file
             output_path: Output video file or directory
             output_mode: 'mp4' or 'sequence'
             progress_callback: Optional (progress, message) callback
             **kwargs:
-                max_objects: Maximum number of objects to track (default 50)
-                min_area: Minimum mask area in pixels (default 500)
+                mode: 'auto' (SAM2 everything, default) or 'concepts' (SAM 3)
+                concepts: list or comma-separated string of text prompts (concepts mode)
+                max_objects: Maximum objects found on frame 0 (auto, default 50);
+                             total IDs over the clip are capped at 1.5x this
+                min_area: Minimum mask area in pixels (auto, default 500)
+                redetect_interval: Frames between re-detection passes (auto, default 20; 0 = off)
+                backfill: Track newly found objects back to the previous keyframe (auto, default True)
+                granularity: 'fine' (parts, as a partition) or 'coarse' (wholes only) (auto)
         """
-        self._ensure_initialized()
-        self._build_video_predictor()
-        
         video_path = Path(video_path)
         output_path = Path(output_path)
-        
-        max_objects = kwargs.get('max_objects', 50)
-        min_area = kwargs.get('min_area', 500)
-        
-        print(f"\n[Crypto] ===== VIDEO CRYPTO MATTE PROCESSING =====")
-        print(f"[Crypto] Model: SAM2 {self.model_size.value}")
-        print(f"[Crypto] Input: {video_path}")
-        print(f"[Crypto] Output: {output_path}")
-        print(f"[Crypto] Max objects: {max_objects}")
-        
+        mode = kwargs.get("mode", "auto") or "auto"
+
         video_info = get_video_info(video_path)
         fps = video_info["fps"]
-        width = video_info["width"]
-        height = video_info["height"]
-        
+        width, height = video_info["width"], video_info["height"]
+
+        print(f"\n[Crypto] ===== VIDEO CRYPTO MATTE ({mode}) =====")
+        print(f"[Crypto] Input: {video_path}")
         print(f"[Crypto] Video: {video_info['frame_count']} frames @ {fps:.2f}fps, {width}x{height}")
-        
+
+        def report(p, msg):
+            if progress_callback:
+                progress_callback(p, msg)
+
+        if output_mode == "sequence":
+            output_path.mkdir(parents=True, exist_ok=True)
+            raw_path = output_path / "crypto_raw.npy"
+        else:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            raw_path = output_path.parent / f"{output_path.stem}_raw.npy"
+
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             input_frames_dir = temp_path / "input_frames"
             output_frames_dir = temp_path / "output_frames"
             input_frames_dir.mkdir()
             output_frames_dir.mkdir()
-            
-            # Step 1: Extract frames
-            if progress_callback:
-                progress_callback(0.0, "Extracting frames...")
-            
+
+            report(0.0, "Extracting frames...")
             frame_paths = extract_frames(video_path, input_frames_dir)
-            
             if not frame_paths:
                 raise ValueError("No frames extracted from video")
-            
-            # Step 2: Detect objects on first frame
-            if progress_callback:
-                progress_callback(0.1, "Detecting objects on frame 0...")
-            
-            print(f"[Crypto] Detecting objects on frame 0...")
-            first_frame = cv2.imread(str(frame_paths[0]))
-            first_frame_rgb = cv2.cvtColor(first_frame, cv2.COLOR_BGR2RGB)
-            
-            masks = self.mask_generator.generate(first_frame_rgb)
-            masks = [m for m in masks if m['area'] >= min_area]
-            masks = sorted(masks, key=lambda x: x['area'], reverse=True)[:max_objects]
-            
-            num_objects = len(masks)
-            print(f"[Crypto] Detected {num_objects} objects on frame 0")
-            
-            if num_objects == 0:
-                print(f"[Crypto] WARNING: No objects detected!")
-                return self._create_empty_output(
-                    frame_paths, output_frames_dir, output_path, fps, output_mode, (height, width)
-                )
-            
-            # Step 3: Prepare JPEG frames for SAM2 video predictor
-            if progress_callback:
-                progress_callback(0.15, "Preparing video tracking...")
-            
-            jpeg_frames_dir = temp_path / "jpeg_frames"
-            jpeg_frames_dir.mkdir()
-            
-            for i, frame_path in enumerate(frame_paths):
-                frame = cv2.imread(str(frame_path))
-                jpeg_path = jpeg_frames_dir / f"{i:05d}.jpg"
-                cv2.imwrite(str(jpeg_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            
-            # Step 4: Track objects through video
-            if progress_callback:
-                progress_callback(0.2, f"Tracking {num_objects} objects through video...")
-            
-            print(f"[Crypto] Initializing video tracking state...")
-            
-            with torch.inference_mode(), torch.autocast(self.device, dtype=torch.bfloat16):
-                inference_state = self.video_predictor.init_state(
-                    video_path=str(jpeg_frames_dir)
-                )
-                
-                # Add object prompts from detected masks on frame 0
-                print(f"[Crypto] Adding {num_objects} object prompts...")
-                for obj_id, mask_data in enumerate(masks):
-                    bbox = mask_data['bbox']  # [x, y, w, h]
-                    box = np.array([
-                        bbox[0], bbox[1],
-                        bbox[0] + bbox[2], bbox[1] + bbox[3]
-                    ])
-                    
-                    self.video_predictor.add_new_points_or_box(
-                        inference_state=inference_state,
-                        frame_idx=0,
-                        obj_id=obj_id,
-                        box=box,
+            n_frames = len(frame_paths)
+
+            # IDs stream straight to their final .npy: at 1080p a few hundred
+            # frames of uint16 is GBs, and the temp dir may be tmpfs.
+            ids = np.lib.format.open_memmap(
+                str(raw_path), mode="w+", dtype=np.uint16, shape=(n_frames, height, width)
+            )
+            try:
+                if mode == "concepts":
+                    labels = self._track_concepts(
+                        frame_paths, ids, kwargs.get("concepts"),
+                        progress=lambda p, m: report(0.05 + 0.75 * p, m),
                     )
-                
-                # Propagate through entire video
-                print(f"[Crypto] Propagating masks through video...")
-                video_segments = {}
-                
-                for frame_idx, out_obj_ids, out_mask_logits in self.video_predictor.propagate_in_video(inference_state):
-                    video_segments[frame_idx] = {
-                        obj_id: (out_mask_logits[i] > 0.0).cpu().numpy().squeeze()
-                        for i, obj_id in enumerate(out_obj_ids)
-                    }
-                    
-                    if (frame_idx + 1) % 20 == 0:
-                        print(f"[Crypto]   Propagated to frame {frame_idx + 1}/{len(frame_paths)}")
-                        if progress_callback:
-                            progress_callback(
-                                0.2 + 0.5 * ((frame_idx + 1) / len(frame_paths)),
-                                f"Tracking frame {frame_idx + 1}/{len(frame_paths)}"
-                            )
-                
-                print(f"[Crypto] Propagation complete - {len(video_segments)} frames processed")
-            
-            # Step 5: Render ID mattes
-            if progress_callback:
-                progress_callback(0.7, "Rendering ID mattes...")
-            
-            print(f"[Crypto] Generating ID matte frames...")
-            colors = generate_color_palette(num_objects)
-            
-            # Raw ID array for lossless EXR export (uint16 supports up to 65535 objects)
-            raw_id_mattes = np.zeros((len(frame_paths), height, width), dtype=np.uint16)
-            
-            for frame_idx, frame_path in enumerate(frame_paths):
-                if frame_idx in video_segments:
-                    id_matte = self._create_id_matte_from_segments(
-                        video_segments[frame_idx], colors, (height, width)
-                    )
-                    
-                    # Build raw ID data (1-indexed, 0=background)
-                    for obj_id, mask in video_segments[frame_idx].items():
-                        if mask.shape[:2] != (height, width):
-                            mask = cv2.resize(
-                                mask.astype(np.uint8), (width, height),
-                                interpolation=cv2.INTER_NEAREST
-                            ).astype(bool)
-                        raw_id_mattes[frame_idx][mask] = obj_id + 1
                 else:
-                    id_matte = np.zeros((height, width, 3), dtype=np.uint8)
-                
-                output_frame_path = output_frames_dir / frame_path.name
-                cv2.imwrite(str(output_frame_path), cv2.cvtColor(id_matte, cv2.COLOR_RGB2BGR))
-                
-                if (frame_idx + 1) % 20 == 0:
-                    print(f"[Crypto]   Rendered {frame_idx + 1}/{len(frame_paths)} frames")
-            
-            # Step 6: Assemble output
-            if progress_callback:
-                progress_callback(0.9, "Assembling output...")
-            
+                    labels = self._track_auto(
+                        frame_paths, ids, temp_path,
+                        max_objects=kwargs.get("max_objects", 50),
+                        min_area=kwargs.get("min_area", 500),
+                        redetect_interval=kwargs.get(
+                            "redetect_interval", VIDEO_TRACK_DEFAULTS["redetect_interval"]),
+                        backfill=kwargs.get("backfill", VIDEO_TRACK_DEFAULTS["backfill"]),
+                        granularity=kwargs.get("granularity") or VIDEO_TRACK_DEFAULTS["granularity"],
+                        progress=lambda p, m: report(0.05 + 0.75 * p, m),
+                    )
+
+                # Colour preview. A palette LUT indexed by ID keeps an object's
+                # colour fixed for the whole clip.
+                report(0.8, "Rendering ID mattes...")
+                max_id = int(max(labels.keys(), default=0))
+                lut = np.zeros((max_id + 1, 3), dtype=np.uint8)
+                if max_id:
+                    lut[1:] = np.array(generate_color_palette(max_id), dtype=np.uint8)
+                lut_bgr = lut[:, ::-1].copy()
+                for f, fp in enumerate(frame_paths):
+                    cv2.imwrite(str(output_frames_dir / fp.name), lut_bgr[np.asarray(ids[f])])
+                ids.flush()
+            except Exception:
+                del ids
+                raw_path.unlink(missing_ok=True)
+                raise
+            del ids
+
+            self._write_crypto_sidecar(raw_path, labels, mode)
+            print(f"[Crypto] Saved raw crypto data: {raw_path} ({len(labels)} IDs)")
+
+            report(0.9, "Assembling output...")
+            result = {
+                "fps": fps,
+                "frame_count": n_frames,
+                "num_objects": len(labels),
+                "sam_version": "sam3" if mode == "concepts" else self._sam_version,
+                "mode": mode,
+                "labels": {str(k): v for k, v in labels.items()},
+                "raw_data_path": str(raw_path),
+            }
             if output_mode == "sequence":
-                output_path.mkdir(parents=True, exist_ok=True)
-                for frame_path in sorted(output_frames_dir.glob("frame_*.png")):
-                    shutil.copy(frame_path, output_path / frame_path.name)
-                
-                raw_crypto_path = output_path / "crypto_raw.npy"
-                np.save(str(raw_crypto_path), raw_id_mattes)
-                print(f"[Crypto] Saved raw crypto data: {raw_crypto_path} (shape: {raw_id_mattes.shape})")
-                
+                for fp in sorted(output_frames_dir.glob("frame_*.png")):
+                    shutil.copy(fp, output_path / fp.name)
                 frames_list = [f.name for f in sorted(output_path.glob("*.png"))]
-                
-                if progress_callback:
-                    progress_callback(1.0, "Complete")
-                
-                return {
+                result.update({
                     "output_path": str(output_path),
                     "is_sequence": True,
-                    "frame_count": len(frame_paths),
-                    "fps": fps,
-                    "num_objects": num_objects,
-                    "sam_version": self._sam_version,
                     "first_frame": frames_list[0] if frames_list else None,
                     "frames": frames_list,
-                    "raw_data_path": str(raw_crypto_path),
-                }
+                })
             else:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
                 assemble_video(output_frames_dir, output_path, fps)
-                
-                raw_crypto_path = output_path.parent / f"{output_path.stem}_raw.npy"
-                np.save(str(raw_crypto_path), raw_id_mattes)
-                print(f"[Crypto] Saved raw crypto data: {raw_crypto_path} (shape: {raw_id_mattes.shape})")
-                
-                if progress_callback:
-                    progress_callback(1.0, "Complete")
-                
-                return {
-                    "output_path": str(output_path),
-                    "is_sequence": False,
-                    "frame_count": len(frame_paths),
-                    "fps": fps,
-                    "num_objects": num_objects,
-                    "sam_version": self._sam_version,
-                    "raw_data_path": str(raw_crypto_path),
-                }
-    
+                result.update({"output_path": str(output_path), "is_sequence": False})
+
+        report(1.0, "Complete")
+        return result
+
+    # ------------------------------------------------------------------
+    # Auto mode (SAM2 everything + tracking)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _dedupe_nested(masks: List[Dict], containment: float) -> List[Dict]:
+        """
+        Keep one granularity level: drop masks that sit inside a larger kept one.
+
+        The automatic generator returns wholes and their parts (a person and
+        that person's shirt). Tracked separately, a part and its parent fight
+        over the same pixels and the winner changes frame to frame — a large
+        share of the ID flicker. Masks arrive largest first, so a mask is
+        dropped when `containment` of it is already covered by kept masks.
+        """
+        kept: List[Dict] = []
+        covered = None
+        for m in masks:
+            seg = m["segmentation"]
+            if covered is not None:
+                area = max(int(m["area"]), 1)
+                if np.count_nonzero(seg & covered) / area >= containment:
+                    continue
+                covered |= seg
+            else:
+                covered = seg.copy()
+            kept.append(m)
+        return kept
+
+    @staticmethod
+    def _partition_masks(masks: List[Dict], containment: float, min_area: int) -> List[Dict]:
+        """
+        Finest-granularity, non-overlapping masks: parts win, wholes are carved.
+
+        Masks are taken smallest first. A larger mask that is already
+        `containment` covered by kept smaller ones is a whole made of its parts
+        and is dropped; otherwise it is kept with the claimed pixels removed,
+        so it covers only what its parts don't (a wall minus the graffiti on
+        it). The result is a partition, so tracked objects start with no
+        overlap to fight over — the same stability as keeping only wholes,
+        without throwing away the face / hair / jacket split.
+        """
+        kept: List[Dict] = []
+        covered = None
+        for m in sorted(masks, key=lambda x: x["area"]):
+            seg = m["segmentation"]
+            if covered is None:
+                covered = np.zeros_like(seg, dtype=bool)
+            area = max(int(np.count_nonzero(seg)), 1)
+            claimed = np.count_nonzero(seg & covered)
+            if claimed / area >= containment:
+                continue
+            if claimed:
+                seg = seg & ~covered
+                remaining = int(np.count_nonzero(seg))
+                if remaining < min_area:
+                    continue
+                m = {**m, "segmentation": seg, "area": remaining}
+            covered |= seg
+            kept.append(m)
+        return sorted(kept, key=lambda x: x["area"], reverse=True)
+
+    def _detect(self, frame_rgb: np.ndarray, min_area: int, limit: int, granularity: str = "fine") -> List[Dict]:
+        masks = self.mask_generator.generate(frame_rgb)
+        masks = [m for m in masks if m["area"] >= min_area]
+        if granularity == "fine":
+            masks = self._partition_masks(masks, VIDEO_TRACK_DEFAULTS["nest_containment"], min_area)
+        else:
+            masks = sorted(masks, key=lambda x: x["area"], reverse=True)
+            masks = self._dedupe_nested(masks, VIDEO_TRACK_DEFAULTS["nest_containment"])
+        return masks[:limit]
+
+    @staticmethod
+    def _logits_to_ids(
+        logits: "torch.Tensor",
+        obj_ids: List[int],
+        prev: Optional[np.ndarray] = None,
+        margin: float = 0.0,
+    ) -> np.ndarray:
+        """
+        Per-pixel owner from object logits -> uint16 ID map (0 = background).
+
+        One owner per pixel, decided by confidence, instead of painting masks
+        in index order where whichever object came last silently won overlaps.
+
+        With `prev` (last frame's map) and a margin, ownership is sticky: a
+        pixel keeps last frame's object while that object's logit stays above
+        -margin and no rival beats it by more than margin, and switching
+        between background and an object also needs |logit| > margin. Plain
+        argmax re-decided every shared edge from noisy logits each frame, so
+        boundaries between adjacent parts jittered on perfectly still pixels.
+        Where something actually moves the logits swing far past the margin
+        and the switch happens immediately.
+        """
+        lg = (logits[:, 0] if logits.dim() == 4 else logits).float()
+        best, idx = lg.max(dim=0)
+        lut = torch.tensor([o + 1 for o in obj_ids], dtype=torch.int64, device=idx.device)
+        win = lut[idx]
+        out = torch.where(best > 0, win, torch.zeros_like(win))
+        if prev is not None and margin > 0:
+            prev_t = torch.from_numpy(prev.astype(np.int64)).to(idx.device)
+            size = int(max(int(lut.max()), int(prev_t.max()))) + 1
+            id2idx = torch.full((size,), -1, dtype=torch.int64, device=idx.device)
+            id2idx[lut] = torch.arange(len(obj_ids), device=idx.device)
+            pidx = id2idx[prev_t]
+            has_prev_obj = pidx >= 0
+            plog = torch.gather(lg, 0, pidx.clamp(min=0).unsqueeze(0)).squeeze(0)
+            keep_obj = has_prev_obj & (plog > -margin) & ((best - plog) < margin)
+            keep_bg = (prev_t == 0) & (best <= margin)
+            out = torch.where(keep_obj, prev_t, out)
+            out = torch.where(keep_bg, torch.zeros_like(out), out)
+        return out.cpu().numpy().astype(np.uint16)
+
+    def _track_auto(
+        self,
+        frame_paths: List[Path],
+        ids: np.ndarray,
+        temp_path: Path,
+        max_objects: int,
+        min_area: int,
+        redetect_interval: int,
+        backfill: bool,
+        progress: Callable[[float, str], None],
+        granularity: str = "fine",
+    ) -> Dict[int, str]:
+        self._ensure_initialized()
+        self._build_video_predictor()
+        pred = self.video_predictor
+        n = len(frame_paths)
+        cfg = VIDEO_TRACK_DEFAULTS
+        track_cap = max(max_objects, int(max_objects * cfg["track_cap_factor"]))
+
+        progress(0.0, "Detecting objects on frame 0...")
+        masks0 = self._detect(self._load_rgb(frame_paths[0]), min_area, max_objects, granularity)
+        print(f"[Crypto] Frame 0: {len(masks0)} objects ({granularity} granularity)")
+        if not masks0 and redetect_interval <= 0:
+            return {}
+
+        # SAM2's video loader wants a folder of <index>.jpg
+        jpeg_dir = temp_path / "jpeg_frames"
+        jpeg_dir.mkdir()
+        for i, fp in enumerate(frame_paths):
+            cv2.imwrite(str(jpeg_dir / f"{i:05d}.jpg"), cv2.imread(str(fp)),
+                        [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+        # Per-object memory is kept for every frame; past a few thousand
+        # object-frames it no longer fits next to the model on 24GB.
+        offload_state = n * track_cap > 4000
+        labels: Dict[int, str] = {}
+        last_seen: Dict[int, int] = {}   # obj_id -> last frame it had pixels
+        backfill_jobs: List[Tuple[int, Dict[int, np.ndarray]]] = []
+
+        device_type = "cuda" if str(self.device).startswith("cuda") else str(self.device)
+        with torch.inference_mode(), torch.autocast(device_type, dtype=torch.bfloat16):
+            state = pred.init_state(
+                video_path=str(jpeg_dir),
+                offload_video_to_cpu=True,
+                offload_state_to_cpu=offload_state,
+            )
+            next_id = 0
+            for m in masks0:
+                # The mask itself, not its bbox: a box around a part (a shirt)
+                # is ambiguous and SAM2 often snaps to the whole person.
+                pred.add_new_mask(state, frame_idx=0, obj_id=next_id, mask=m["segmentation"])
+                labels[next_id + 1] = f"object_{next_id + 1:03d}"
+                next_id += 1
+
+            keyframes = list(range(redetect_interval, n, redetect_interval)) if redetect_interval > 0 else []
+            seg_start = 0
+            if not masks0:
+                # Nothing on frame 0: start at the first keyframe that finds something
+                seg_start = None
+
+            for end in keyframes + [n - 1]:
+                if seg_start is not None and next_id > 0:
+                    for fidx, obj_ids, logits in pred.propagate_in_video(
+                        state, start_frame_idx=seg_start, max_frame_num_to_track=end - seg_start
+                    ):
+                        prev = np.asarray(ids[fidx - 1]) if fidx > 0 else None
+                        frame_ids = self._logits_to_ids(logits, obj_ids, prev, cfg["id_hysteresis"])
+                        ids[fidx] = frame_ids
+                        for v in np.unique(frame_ids):
+                            if v:
+                                last_seen[int(v) - 1] = fidx
+                        progress((fidx + 1) / n * 0.95, f"Tracking frame {fidx + 1}/{n} ({next_id} objects)")
+
+                if end >= n - 1 or next_id >= track_cap:
+                    if end < n - 1 and seg_start is not None:
+                        # Cap reached: track the rest without re-detecting
+                        for fidx, obj_ids, logits in pred.propagate_in_video(
+                            state, start_frame_idx=end, max_frame_num_to_track=n - 1 - end
+                        ):
+                            prev = np.asarray(ids[fidx - 1]) if fidx > 0 else None
+                            ids[fidx] = self._logits_to_ids(logits, obj_ids, prev, cfg["id_hysteresis"])
+                            progress((fidx + 1) / n * 0.95, f"Tracking frame {fidx + 1}/{n}")
+                    break
+
+                # Re-detect on the keyframe just tracked
+                k = end
+                new_min_area = max(
+                    min_area * cfg["new_object_area_factor"],
+                    cfg["new_object_min_frac"] * ids.shape[1] * ids.shape[2],
+                )
+                cands = self._detect(self._load_rgb(frame_paths[k]), min_area, max_objects, granularity)
+                cur = np.array(ids[k])
+                added: Dict[int, np.ndarray] = {}
+                reused = 0
+                for c in cands:
+                    seg = c["segmentation"]
+                    area = max(int(np.count_nonzero(seg)), 1)
+                    if np.count_nonzero(cur[seg]) / area >= cfg["claimed_fraction"]:
+                        continue
+                    oid = self._match_lost_track(seg, k, cur, last_seen, ids, cfg["reid_iou"])
+                    if oid is None:
+                        if next_id >= track_cap or area < new_min_area:
+                            continue
+                        oid = next_id
+                        next_id += 1
+                        labels[oid + 1] = f"object_{oid + 1:03d}"
+                        added[oid] = seg
+                    else:
+                        reused += 1
+                    pred.add_new_mask(state, frame_idx=k, obj_id=oid, mask=seg)
+                    cur[seg & (cur == 0)] = oid + 1   # so overlapping candidates don't double-add
+                if added or reused:
+                    print(f"[Crypto] Keyframe {k}: +{len(added)} new, {reused} re-found")
+                if added and backfill:
+                    backfill_jobs.append((k, added))
+                if seg_start is None and next_id > 0:
+                    seg_start = k
+                elif seg_start is not None:
+                    # Re-run from k so the new prompts condition frame k
+                    seg_start = k
+
+            pred.reset_state(state)
+
+            # Objects first found at keyframe k entered somewhere in the
+            # preceding interval. Track them backwards, alone, into pixels no
+            # existing object owns — existing tracks keep priority.
+            if backfill_jobs:
+                progress(0.95, f"Backfilling {sum(len(a) for _, a in backfill_jobs)} new objects...")
+                for k, added in backfill_jobs:
+                    pred.reset_state(state)
+                    for oid, seg in added.items():
+                        pred.add_new_mask(state, frame_idx=k, obj_id=oid, mask=seg)
+                    for fidx, obj_ids, logits in pred.propagate_in_video(
+                        state, start_frame_idx=k, max_frame_num_to_track=redetect_interval - 1, reverse=True
+                    ):
+                        if fidx == k:
+                            continue
+                        new_ids = self._logits_to_ids(logits, obj_ids)
+                        frame = np.array(ids[fidx])
+                        fill = (frame == 0) & (new_ids > 0)
+                        if fill.any():
+                            frame[fill] = new_ids[fill]
+                            ids[fidx] = frame
+                pred.reset_state(state)
+            del state
+
+        if accel.is_accelerated():
+            accel.empty_cache()
+        print(f"[Crypto] Tracked {next_id} objects")
+        return labels
+
+    @staticmethod
+    def _match_lost_track(
+        seg: np.ndarray,
+        k: int,
+        cur: np.ndarray,
+        last_seen: Dict[int, int],
+        ids: np.ndarray,
+        min_iou: float,
+    ) -> Optional[int]:
+        """
+        A track that has vanished (occlusion, left frame) and a fresh detection
+        overlapping where it was last seen are probably the same object, so it
+        gets its old ID back rather than a new one.
+        """
+        present = set(int(v) - 1 for v in np.unique(cur) if v)
+        best, best_iou = None, min_iou
+        for oid, f in last_seen.items():
+            if oid in present or f >= k:
+                continue
+            prev = np.asarray(ids[f]) == (oid + 1)
+            inter = np.count_nonzero(prev & seg)
+            if not inter:
+                continue
+            iou = inter / np.count_nonzero(prev | seg)
+            if iou > best_iou:
+                best, best_iou = oid, iou
+        return best
+
+    @staticmethod
+    def _load_rgb(path: Path) -> np.ndarray:
+        return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+
+    # ------------------------------------------------------------------
+    # Concepts mode (SAM 3)
+    # ------------------------------------------------------------------
+
+    def _load_sam3(self):
+        if self.sam3_model is not None:
+            return
+        try:
+            from transformers import Sam3VideoModel, Sam3VideoProcessor
+        except ImportError as e:
+            raise ImportError(
+                "Concepts mode needs a transformers build with SAM 3 (Sam3VideoModel)."
+            ) from e
+        source = str(SAM3_LOCAL_PATH) if SAM3_LOCAL_PATH.exists() else SAM3_MODEL_ID
+        print(f"[Crypto] Loading SAM 3 from {source}...")
+        try:
+            self.sam3_model = Sam3VideoModel.from_pretrained(source, torch_dtype=torch.bfloat16).to(self.device)
+            self.sam3_processor = Sam3VideoProcessor.from_pretrained(source)
+        except OSError as e:
+            raise RuntimeError(
+                f"Could not load SAM 3 ({source}). The weights are gated: accept the "
+                f"SAM License at https://huggingface.co/{SAM3_MODEL_ID}, then run "
+                f"`hf auth login` (or set HF_TOKEN). Original error: {e}"
+            ) from e
+        self.sam3_model.eval()
+
+    def _track_concepts(
+        self,
+        frame_paths: List[Path],
+        ids: np.ndarray,
+        concepts,
+        progress: Callable[[float, str], None],
+    ) -> Dict[int, str]:
+        """
+        SAM 3 detects every instance of each text concept on every frame and
+        tracks them, so objects entering later or re-appearing after occlusion
+        are handled by the model. IDs are SAM 3's object IDs + 1; each is named
+        after its prompt and its order of appearance (person_1, person_2...).
+        """
+        if isinstance(concepts, str):
+            concepts = [c.strip() for c in concepts.split(",")]
+        concepts = [c for c in (concepts or []) if c]
+        if not concepts:
+            raise ValueError("Concepts mode needs at least one text prompt (e.g. 'person, car')")
+
+        from PIL import Image
+        self._load_sam3()
+        n = len(frame_paths)
+        progress(0.0, f"SAM 3: tracking {', '.join(concepts)}...")
+
+        frames = [Image.open(fp).convert("RGB") for fp in frame_paths]
+        session = self.sam3_processor.init_video_session(
+            video=frames,
+            inference_device=self.device,
+            processing_device="cpu",
+            video_storage_device="cpu",
+            dtype=torch.bfloat16,
+        )
+        del frames
+        self.sam3_processor.add_text_prompt(session, concepts)
+
+        labels: Dict[int, str] = {}
+        per_prompt_count: Dict[str, int] = {}
+        done = 0
+        with torch.inference_mode():
+            for out in self.sam3_model.propagate_in_video_iterator(session, max_frame_num_to_track=n):
+                pp = self.sam3_processor.postprocess_outputs(session, out)
+                f = out.frame_idx
+                obj_ids = pp["object_ids"].tolist()
+                for prompt, oids in pp["prompt_to_obj_ids"].items():
+                    for oid in oids:
+                        if oid + 1 not in labels:
+                            per_prompt_count[prompt] = per_prompt_count.get(prompt, 0) + 1
+                            safe = "_".join(prompt.split())
+                            labels[oid + 1] = f"{safe}_{per_prompt_count[prompt]}"
+                frame = torch.zeros(ids.shape[1:], dtype=torch.int32, device=pp["masks"].device)
+                if obj_ids:
+                    # Overlaps are only resolved within a prompt; across prompts
+                    # the higher-scoring object wins (painted last).
+                    order = torch.argsort(pp["scores"]).tolist()
+                    for i in order:
+                        frame[pp["masks"][i]] = obj_ids[i] + 1
+                ids[f] = frame.cpu().numpy().astype(np.uint16)
+                done += 1
+                progress(done / n, f"SAM 3 frame {done}/{n} ({len(labels)} objects)")
+        del session
+        if accel.is_accelerated():
+            accel.empty_cache()
+        return labels
+
+    def process_concepts_image(
+        self,
+        image_path: Path,
+        output_path: Path,
+        concepts,
+    ) -> Dict[str, Any]:
+        """
+        SAM 3 concepts on a single image (first-frame preview, image Layers).
+
+        Writes the colour preview to output_path and <stem>_raw.npy/.json
+        beside it, the same contract as the video path.
+        """
+        image_path = Path(image_path)
+        output_path = Path(output_path)
+        img = self.load_image_bgr(image_path)
+        h, w = img.shape[:2]
+        with tempfile.TemporaryDirectory() as td:
+            frame = Path(td) / "frame_000001.png"
+            cv2.imwrite(str(frame), img)
+            ids = np.zeros((1, h, w), dtype=np.uint16)
+            labels = self._track_concepts([frame], ids, concepts, progress=lambda p, m: None)
+        max_id = int(max(labels.keys(), default=0))
+        lut = np.zeros((max_id + 1, 3), dtype=np.uint8)
+        if max_id:
+            lut[1:] = np.array(generate_color_palette(max_id), dtype=np.uint8)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(output_path), lut[:, ::-1][ids[0]])
+        raw_path = output_path.parent / f"{output_path.stem}_raw.npy"
+        np.save(str(raw_path), ids[0])
+        self._write_crypto_sidecar(raw_path, labels, "concepts")
+        return {
+            "output_path": str(output_path),
+            "method": "crypto",
+            "num_objects": len(labels),
+            "sam_version": "sam3",
+            "labels": {str(k): v for k, v in labels.items()},
+        }
+
+    @staticmethod
+    def _write_crypto_sidecar(raw_path: Path, labels: Dict[int, str], mode: str) -> None:
+        """ID -> name map beside crypto_raw.npy, read by EXR export for the manifest."""
+        meta = {"mode": mode, "labels": {str(k): v for k, v in sorted(labels.items())}}
+        try:
+            raw_path.with_suffix(".json").write_text(json.dumps(meta, indent=2))
+        except OSError as e:
+            print(f"[Crypto] Could not write crypto sidecar: {e}")
+
     # ========================================================================
     # Raw Data Access
     # ========================================================================
@@ -659,69 +1043,6 @@ class CryptoPreprocessor(BasePreprocessor):
         
         return id_matte
     
-    @staticmethod
-    def _create_id_matte_from_segments(
-        segments: Dict[int, np.ndarray],
-        colors: List[Tuple[int, int, int]],
-        shape: Tuple[int, int],
-    ) -> np.ndarray:
-        """Create ID matte from VideoPredictor tracked segments"""
-        h, w = shape
-        id_matte = np.zeros((h, w, 3), dtype=np.uint8)
-        
-        for obj_id, mask in segments.items():
-            if obj_id < len(colors):
-                if mask.shape[:2] != (h, w):
-                    mask = cv2.resize(
-                        mask.astype(np.uint8), (w, h),
-                        interpolation=cv2.INTER_NEAREST
-                    ).astype(bool)
-                id_matte[mask] = colors[obj_id]
-        
-        return id_matte
-    
-    def _create_empty_output(
-        self,
-        frame_paths: List[Path],
-        output_frames_dir: Path,
-        output_path: Path,
-        fps: float,
-        output_mode: str,
-        shape: Tuple[int, int],
-    ) -> Dict[str, Any]:
-        """Create empty output when no objects detected"""
-        h, w = shape
-        empty_frame = np.zeros((h, w, 3), dtype=np.uint8)
-        
-        for frame_path in frame_paths:
-            cv2.imwrite(str(output_frames_dir / frame_path.name), empty_frame)
-        
-        if output_mode == "sequence":
-            output_path.mkdir(parents=True, exist_ok=True)
-            for frame_path in sorted(output_frames_dir.glob("frame_*.png")):
-                shutil.copy(frame_path, output_path / frame_path.name)
-            
-            frames = sorted(output_path.glob("*.png"))
-            return {
-                "output_path": str(output_path),
-                "is_sequence": True,
-                "frame_count": len(frame_paths),
-                "fps": fps,
-                "num_objects": 0,
-                "first_frame": frames[0].name if frames else None,
-            }
-        else:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            assemble_video(output_frames_dir, output_path, fps)
-            
-            return {
-                "output_path": str(output_path),
-                "is_sequence": False,
-                "frame_count": len(frame_paths),
-                "fps": fps,
-                "num_objects": 0,
-            }
-    
     # ========================================================================
     # VRAM Management
     # ========================================================================
@@ -735,5 +1056,10 @@ class CryptoPreprocessor(BasePreprocessor):
         if self.video_predictor is not None:
             del self.video_predictor
             self.video_predictor = None
+
+        if self.sam3_model is not None:
+            del self.sam3_model
+            self.sam3_model = None
+            self.sam3_processor = None
         
         super().unload()

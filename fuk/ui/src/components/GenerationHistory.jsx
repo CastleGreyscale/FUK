@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
-import { Film, Camera, Clock, Trash2, RefreshCw, ChevronDown, ChevronRight, Enhance, Zap, ArrowUp, Layers, Download, PinIcon, ImportIcon, SequenceIcon, ThumbsUp, ThumbsDown, Maximize2, Columns, X } from './Icons';
+import { Film, Camera, Clock, Trash2, RefreshCw, ChevronDown, ChevronRight, Enhance, Zap, ArrowUp, Sun, Layers, Download, PinIcon, ImportIcon, SequenceIcon, ThumbsUp, ThumbsDown, Maximize2, Columns, X } from './Icons';
 import { buildImageUrl, sizedImageUrl, API_URL } from '../utils/constants';
 import { useVideoPlayback } from '../hooks/useVideoPlayback';
 import ZoomableImage from './ZoomableImage';
@@ -103,6 +103,7 @@ function HoverPreview({ generation, position, videoRef }) {
   const isVideo = generation.type === 'video' || generation.type === 'interpolate' ||
                   (generation.type === 'preprocess' && generation.subtype === 'video') ||
                   (generation.type === 'upscale' && generation.subtype === 'video') ||
+                  generation.type === 'hdr' ||
                   (generation.type === 'layers' && generation.subtype === 'video');
   const isSequence = generation.isSequence;
   const previewUrl = buildImageUrl(generation.preview);
@@ -172,6 +173,7 @@ function DraggableThumbnail({ generation, onDelete, onTogglePin, isPinned, onHov
                   generation.type === 'interpolate' || 
                   (generation.type === 'preprocess' && generation.subtype === 'video') ||
                   (generation.type === 'upscale' && generation.subtype === 'video') ||
+                  generation.type === 'hdr' ||
                   (generation.type === 'layers' && generation.subtype === 'video');
   const isSequence = generation.isSequence;
   const previewUrl = buildImageUrl(generation.preview);
@@ -204,6 +206,7 @@ function DraggableThumbnail({ generation, onDelete, onTogglePin, isPinned, onHov
       case 'layers': return Layers;
       case 'preprocess': return Enhance;
       case 'upscale': return ArrowUp;
+      case 'hdr': return Sun;
       case 'interpolate': return Zap;
       case 'export': return Download;
       case 'import': return ImportIcon;
@@ -451,6 +454,7 @@ function isGenVideo(g) {
   return g.type === 'video' || g.type === 'interpolate' ||
     (g.type === 'preprocess' && g.subtype === 'video') ||
     (g.type === 'upscale'    && g.subtype === 'video') ||
+    g.type === 'hdr' ||
     (g.type === 'layers'     && g.subtype === 'video');
 }
 
@@ -463,6 +467,7 @@ function processingIcon(g) {
     case 'layers':    return Layers;
     case 'preprocess': return Enhance;
     case 'upscale':   return ArrowUp;
+    case 'hdr':       return Sun;
     case 'interpolate': return Zap;
     case 'export':    return Download;
     case 'import':    return ImportIcon;
@@ -1748,6 +1753,7 @@ export default function GenerationHistory({ project, collapsed, onToggle, galler
             {counts.preprocess > 0 && <span className="count-badge preprocess"><Enhance /> {counts.preprocess}</span>}
             {counts.upscale > 0 && <span className="count-badge upscale"><ArrowUp /> {counts.upscale}</span>}
             {counts.interpolate > 0 && <span className="count-badge interpolate"><Zap /> {counts.interpolate}</span>}
+            {counts.hdr > 0 && <span className="count-badge hdr"><Sun /> {counts.hdr}</span>}
             {counts.export > 0 && <span className="count-badge export"><Download /> {counts.export}</span>}
             {counts.import > 0 && <span className="count-badge import"><ImportIcon /> {counts.import}</span>}
           </span>

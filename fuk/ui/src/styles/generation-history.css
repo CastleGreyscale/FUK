@@ -99,6 +99,7 @@
 .count-badge.layers { color: #f59e0b; }
 .count-badge.upscale { color: var(--color-success-800); }
 .count-badge.interpolate { color: #ec4899; }
+.count-badge.hdr { color: #eab308; }
 .count-badge.export { color: #22c55e; }
 
 .gen-history-header-actions {
@@ -348,6 +349,10 @@
 
 .gen-history-item .gen-history-thumb .gen-history-type-badge.processing.interpolate svg { 
   color: var(--color-interpolate-badge); 
+}
+
+.gen-history-item .gen-history-thumb .gen-history-type-badge.processing.hdr svg {
+  color: #eab308;
 }
 
 .gen-history-item .gen-history-thumb .gen-history-type-badge.processing.export svg { 
@@ -1203,6 +1208,7 @@
 .gallery-badge.type-video  { color: #f59e0b; }
 .gallery-badge.type-upscale { color: var(--color-upscale-badge, #10b981); }
 .gallery-badge.type-interpolate { color: #ec4899; }
+.gallery-badge.type-hdr { color: #eab308; }
 .gallery-badge.type-preprocess  { color: var(--color-accent); }
 .gallery-badge.type-layers { color: #f59e0b; }
 .gallery-badge.type-export { color: #22c55e; }

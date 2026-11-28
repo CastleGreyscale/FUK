@@ -2,9 +2,14 @@
 """
 Surface Normal Map Preprocessor
 
-Methods:
-1. Depth-derived - Fast, computed from depth gradient (no extra model)
-2. DSINE - Dedicated normal estimation model (better quality)
+Normals are derived from Depth-Anything-3 depth by unprojecting it through an
+assumed pinhole camera.
+
+Single images go through process(). Video goes through
+process_video_from_depth(), which works from the depth layer's temporally
+aligned clip buffer rather than re-estimating depth frame by frame — per-frame
+estimation gave every frame its own Z scale, and the focal-length factor in
+the normal formula turned that into flicker.
 
 Good for:
 - Relighting in comp
@@ -13,31 +18,40 @@ Good for:
 - ControlNet normal conditioning
 """
 
+import json
+import math
+import shutil
+import tempfile
 from pathlib import Path
-from typing import Dict, Any, Optional, Literal
+from typing import Dict, Any, Optional, Literal, Callable, Tuple
 from enum import Enum
+from collections import deque
+
 import cv2
 import numpy as np
-from PIL import Image
-import torch
 
 from .base import BasePreprocessor
 from .depth import DepthPreprocessor, DepthModel
+from core.video_utils import get_video_info, assemble_video
 
 
 class NormalsMethod(str, Enum):
     """Available normal estimation methods"""
-    FROM_DEPTH = "from_depth"    # Derive from depth map (fast, no extra model)
-    DSINE = "dsine"              # Dedicated normal estimator (better quality)
+    FROM_DEPTH = "from_depth"    # Derive from depth map
+
+
+# Older projects and requests may name a retired method; they get the
+# depth-derived path. Keep this in sync with the method maps in the endpoints.
+def resolve_normals_method(name: Optional[str]) -> NormalsMethod:
+    if name in (None, "", "from_depth", "depth_gradient"):
+        return NormalsMethod.FROM_DEPTH
+    print(f"[Normals] Method '{name}' is no longer available; using from_depth")
+    return NormalsMethod.FROM_DEPTH
 
 
 class NormalsPreprocessor(BasePreprocessor):
-    """
-    Surface normal map estimation
-    
-    Can derive normals from depth (fast) or use dedicated DSINE model (quality).
-    """
-    
+    """Surface normal map estimation from Depth-Anything-3 depth."""
+
     def __init__(
         self,
         method: NormalsMethod = NormalsMethod.FROM_DEPTH,
@@ -45,87 +59,21 @@ class NormalsPreprocessor(BasePreprocessor):
         config_path: Optional[Path] = None
     ):
         super().__init__(config_path)
-        self.method = method
+        self.method = NormalsMethod.FROM_DEPTH
         self.depth_model = depth_model
-        self.model = None
-        self._depth_processor = None
-        print(f"Normals preprocessor initialized: {method.value} on {self.device}")
-    
+        self._depth_processor: Optional[DepthPreprocessor] = None
+        print(f"Normals preprocessor initialized: from_depth ({depth_model.value}) on {self.device}")
+
     def _initialize(self):
-        """Load model based on method"""
-        if self.method == NormalsMethod.FROM_DEPTH:
-            # Use depth processor for depth-derived normals
-            self._depth_processor = DepthPreprocessor(
-                model_type=self.depth_model,
-                config_path=self.config_path
-            )
-        elif self.method == NormalsMethod.DSINE:
-            self._load_dsine()
-    
-    def _load_dsine(self):
-        """
-        Load DSINE normal estimator (v02, dsine.pt checkpoint).
-        Manually manages sys.path so DSINE's local 'utils/' is found before
-        any installed PyPI 'utils' package (pip install utils installs the
-        wrong thing — uninstall it if present).
-        """
-        try:
-            vendor_path = self._get_vendor_path("DSINE")
+        self._depth_processor = DepthPreprocessor(
+            model_type=self.depth_model,
+            config_path=self.config_path
+        )
 
-            if not vendor_path.exists():
-                raise ImportError(
-                    f"DSINE not found at {vendor_path}\n"
-                    f"Install: git clone https://github.com/baegwangbin/DSINE {vendor_path}"
-                )
+    # ========================================================================
+    # Single image
+    # ========================================================================
 
-            checkpoint_path = vendor_path / "checkpoints" / "dsine.pt"
-            if not checkpoint_path.exists():
-                raise FileNotFoundError(
-                    f"DSINE checkpoint not found: {checkpoint_path}\n"
-                    f"Download: https://huggingface.co/camenduru/DSINE/resolve/main/dsine.pt"
-                )
-
-            print("Loading DSINE normal estimator...")
-
-            import sys
-            vendor_str = str(vendor_path)
-
-            # Ensure DSINE's local dirs come first — beats any installed PyPI 'utils'
-            if vendor_str in sys.path:
-                sys.path.remove(vendor_str)
-            sys.path.insert(0, vendor_str)
-
-            # Evict any cached PyPI 'utils' and any stale DSINE model imports so
-            # everything re-resolves fresh from vendor_str at the front of sys.path.
-            stale = [
-                k for k in list(sys.modules)
-                if k == 'utils' or k.startswith('utils.')
-                or k == 'models' or k.startswith('models.')
-            ]
-            for k in stale:
-                del sys.modules[k]
-
-            from models.dsine import DSINE as DSINEFactory
-
-            ckpt = torch.load(str(checkpoint_path), map_location='cpu', weights_only=False)
-            model = DSINEFactory()
-            model.load_state_dict(ckpt['model'], strict=True)
-            model.eval()
-            model = model.to(self.device)
-            model.pixel_coords = model.pixel_coords.to(self.device)
-            self.model = model
-
-            print(f"✓ DSINE loaded from {checkpoint_path.name}")
-
-        except Exception as e:
-            print(f"⚠ Could not load DSINE: {e}")
-            print("  Falling back to depth-derived normals...")
-            self.method = NormalsMethod.FROM_DEPTH
-            self._depth_processor = DepthPreprocessor(
-                model_type=self.depth_model,
-                config_path=self.config_path
-            )
-    
     def process(
         self,
         image_path: Path,
@@ -135,11 +83,7 @@ class NormalsPreprocessor(BasePreprocessor):
         flip_x: bool = False,
         intensity: float = 1.0,
         exact_output: bool = False,
-        # Shared: both methods need an assumed camera
         fov_deg: float = 60.0,
-        # DSINE-specific quality settings
-        num_iter: int = 5,
-        # Depth-derived settings
         near_ratio: float = 0.10,
         edge_aware: bool = True,
         denoise: float = 0.05,
@@ -147,66 +91,34 @@ class NormalsPreprocessor(BasePreprocessor):
         **kwargs
     ) -> Dict[str, Any]:
         """
-        Estimate surface normals
+        Estimate surface normals for one image.
 
         Args:
             image_path: Input image
             output_path: Where to save result
-            space: Normal space ('tangent', 'world', 'object')
+            space: Normal space ('tangent', 'world', 'object') — recorded only
             flip_y: Flip Y component (for different engine conventions)
             flip_x: Flip X component
-            intensity: Relief strength for depth-derived normals. 1.0 is
-                       physically correct; higher exaggerates.
+            intensity: Relief strength. 1.0 is physically correct; higher exaggerates.
             exact_output: If True, write to exact output_path (for video frames)
-            fov_deg: Assumed camera field-of-view in degrees (default 60). Used
-                     by both methods — it sets the focal length that converts
-                     pixel gradients to surface slope for depth-derived normals,
-                     and DSINE's intrinsics, where a wrong FOV causes blob
-                     artifacts at depth discontinuities.
-            num_iter: DSINE GRU refinement iterations (default 5, trained value).
-                      The checkpoint was trained with exactly 5 steps — going
-                      beyond 7 causes GRU divergence and severe artifacts.
-            near_ratio: Depth-derived only. Near distance / scene depth span;
-                        smaller = deeper scene = stronger relief.
-            edge_aware: Depth-derived only. Suppress silhouette bevels.
-            denoise: Depth-derived only. Bilateral range sigma as a fraction of
-                     the depth span (default 0.05), removing the depth ringing
-                     that speckles subject outlines. 0 disables.
+            fov_deg: Assumed camera field-of-view in degrees (default 60); sets
+                     the focal length that converts pixel gradients to slope.
+            near_ratio: Near distance / scene depth span; smaller = deeper
+                        scene = stronger relief.
+            edge_aware: Suppress silhouette bevels.
+            denoise: Bilateral range sigma as a fraction of the depth span
+                     (default 0.05). 0 disables.
+            edge_gamma: Relative depth jump treated as an occlusion boundary.
 
         Returns:
-            Dict with output_path and metadata
+            Dict with output_path, metadata, and raw_normals (float32 [-1, 1])
         """
-        self._ensure_initialized()
-
-        # Load image (handles EXR via ANYDEPTH + gamma correction)
-        image = self.load_image_bgr(image_path)
-
-        # Generate normals based on method
-        if self.method == NormalsMethod.FROM_DEPTH:
-            normals = self._normals_from_depth(
-                image_path,
-                intensity=intensity,
-                fov_deg=fov_deg,
-                near_ratio=near_ratio,
-                edge_aware=edge_aware,
-                denoise=denoise,
-                edge_gamma=edge_gamma,
-            )
-        else:
-            normals = self._normals_from_dsine(image, num_iter=num_iter, fov_deg=fov_deg)
-
-        # Apply flips if needed
-        if flip_x:
-            normals[:, :, 0] = -normals[:, :, 0]
-        if flip_y:
-            normals[:, :, 1] = -normals[:, :, 1]
-
-        # Convert from [-1, 1] to [0, 255] for standard normal map encoding
-        # Normal map convention: R=X, G=Y, B=Z
-        normals_uint8 = ((normals + 1) * 0.5 * 255).astype(np.uint8)
-
-        # OpenCV uses BGR, so swap R and B
-        normals_bgr = cv2.cvtColor(normals_uint8, cv2.COLOR_RGB2BGR)
+        normals = self.get_raw_normals(
+            image_path,
+            intensity=intensity, fov_deg=fov_deg, near_ratio=near_ratio,
+            edge_aware=edge_aware, denoise=denoise, edge_gamma=edge_gamma,
+        )
+        normals = self._apply_flips(normals, flip_x, flip_y)
 
         params = {
             'method': 'normals',
@@ -215,7 +127,6 @@ class NormalsPreprocessor(BasePreprocessor):
             'flip_y': flip_y,
             'flip_x': flip_x,
             'intensity': intensity,
-            'num_iter': num_iter,
             'fov_deg': fov_deg,
             'near_ratio': near_ratio,
             'edge_aware': edge_aware,
@@ -223,7 +134,7 @@ class NormalsPreprocessor(BasePreprocessor):
             'edge_gamma': edge_gamma,
         }
         final_output = self._make_unique_path(output_path, params, exact_output=exact_output)
-        cv2.imwrite(str(final_output), normals_bgr)
+        cv2.imwrite(str(final_output), self.encode_bgr(normals))
 
         return {
             "output_path": str(final_output),
@@ -232,7 +143,314 @@ class NormalsPreprocessor(BasePreprocessor):
             "parameters": params,
             "raw_normals": normals,  # float32 [-1, 1] for lossless EXR export
         }
-    
+
+    def get_raw_normals(
+        self,
+        image_path: Path,
+        intensity: float = 1.0,
+        fov_deg: float = 60.0,
+        near_ratio: float = 0.10,
+        edge_aware: bool = True,
+        denoise: float = 0.05,
+        edge_gamma: float = 0.05,
+        **_ignored,
+    ) -> np.ndarray:
+        """Raw normals at image resolution, float32 [-1, 1] (no flips applied)."""
+        self._ensure_initialized()
+        image = self.load_image_bgr(image_path)
+        depth, is_metric = self._depth_processor.get_depth_z(image_path, native=True)
+        normals = self.normals_from_z(
+            self._depth_at_working_res(depth, image.shape[:2]), is_metric,
+            intensity=intensity, fov_deg=fov_deg, near_ratio=near_ratio,
+            edge_aware=edge_aware, denoise=denoise, edge_gamma=edge_gamma,
+        )
+        return self._upsample_normals(normals, image.shape[:2])
+
+    # ========================================================================
+    # Video
+    # ========================================================================
+
+    def process_video_from_depth(
+        self,
+        video_path: Path,
+        output_path: Path,
+        depth_raw_path: Optional[Path] = None,
+        depth_kwargs: Optional[Dict[str, Any]] = None,
+        output_mode: str = "mp4",
+        flip_y: bool = False,
+        flip_x: bool = False,
+        intensity: float = 1.0,
+        fov_deg: float = 60.0,
+        near_ratio: float = 0.10,
+        edge_aware: bool = True,
+        denoise: float = 0.05,
+        edge_gamma: float = 0.05,
+        temporal_smooth: Optional[int] = None,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+        **_ignored,
+    ) -> Dict[str, Any]:
+        """
+        Normals for a whole clip, derived from one temporally aligned depth pass.
+
+        Args:
+            video_path: Source clip (sets output size and fps)
+            output_path: Normals MP4 (or a directory, for output_mode
+                         'sequence'). The float buffer goes beside the MP4 as
+                         <stem>_raw.npy (normals.mp4 -> normals_raw.npy), or
+                         inside the sequence dir as normals_raw.npy — the
+                         names EXR export looks for.
+            output_mode: 'mp4' or 'sequence' 
+            depth_raw_path: A depth_raw.npy from DepthPreprocessor.process_video
+                            on this clip (true Z + .json sidecar). Reusing the
+                            depth layer's buffer skips a second inference pass;
+                            only pass one made with self.depth_model. None =
+                            run depth here with depth_kwargs.
+            depth_kwargs: Passed to DepthPreprocessor.process_video when depth
+                          is computed here (temporal_align, temporal_smooth...).
+            temporal_smooth: Motion-aware temporal filter window applied to the
+                          finished normals (None = depth_kwargs' temporal_smooth,
+                          0/1 = off). Filtering normals directly works far
+                          better than relying on smoothed depth: most normal
+                          flicker is the depth model's fine per-frame noise,
+                          which the gradient amplifies after any depth filter.
+            Other args: as process().
+        """
+        video_path = Path(video_path)
+        output_path = Path(output_path)
+        if output_mode == "sequence":
+            output_path.mkdir(parents=True, exist_ok=True)
+            raw_path = output_path / "normals_raw.npy"
+            work_dir = output_path
+        else:
+            output_path = output_path.with_suffix(".mp4")
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            raw_path = output_path.parent / f"{output_path.stem}_raw.npy"
+            work_dir = output_path.parent
+
+        info = get_video_info(video_path)
+        fps = info["fps"]
+        out_w, out_h = info["width"], info["height"]
+        if temporal_smooth is None:
+            temporal_smooth = int((depth_kwargs or {}).get("temporal_smooth", 0) or 0)
+
+        def report(p, msg):
+            if progress_callback:
+                progress_callback(p, msg)
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            own_depth_dir = None
+            if depth_raw_path is None or not Path(depth_raw_path).exists():
+                # Depth lives beside the output, not in td — a clip's float
+                # buffer can be GBs and td may be tmpfs.
+                own_depth_dir = Path(tempfile.mkdtemp(prefix=".normals_depth_", dir=work_dir))
+                self._ensure_initialized()
+                report(0.0, "Estimating depth for normals...")
+                r = self._depth_processor.process_video(
+                    video_path=video_path,
+                    output_path=own_depth_dir / "depth.mp4",
+                    output_mode="mp4",
+                    progress_callback=(lambda p, m: report(p * 0.6, m)) if progress_callback else None,
+                    **(depth_kwargs or {}),
+                )
+                depth_raw_path = Path(r["raw_data_path"])
+                # Normals only need the depth buffer; free VRAM before the
+                # (CPU-bound) normal pass.
+                self._depth_processor.unload()
+                self._depth_processor = None
+                self._initialized = False
+
+            try:
+                depth_raw_path = Path(depth_raw_path)
+                is_metric = False
+                try:
+                    meta = json.loads(depth_raw_path.with_suffix(".json").read_text())
+                    is_metric = bool(meta.get("is_metric", False))
+                except (OSError, ValueError):
+                    pass
+
+                z_all = np.load(str(depth_raw_path), mmap_mode="r")
+                n_frames = z_all.shape[0]
+                print(f"[Normals] Deriving normals for {n_frames} frames from {depth_raw_path.name} "
+                      f"(depth {z_all.shape[2]}x{z_all.shape[1]} -> output {out_w}x{out_h})")
+
+                raw = np.lib.format.open_memmap(
+                    str(raw_path), mode="w+", dtype=np.float32, shape=(n_frames, out_h, out_w, 3)
+                )
+                frames_dir = td / "frames"
+                frames_dir.mkdir()
+                smoothing = temporal_smooth > 1 and n_frames > 1
+                for i in range(n_frames):
+                    n = self.normals_from_z(
+                        self._depth_at_working_res(np.asarray(z_all[i], dtype=np.float32), (out_h, out_w)),
+                        is_metric,
+                        intensity=intensity, fov_deg=fov_deg, near_ratio=near_ratio,
+                        edge_aware=edge_aware, denoise=denoise, edge_gamma=edge_gamma,
+                    )
+                    n = self._upsample_normals(n, (out_h, out_w))
+                    n = self._apply_flips(n, flip_x, flip_y)
+                    raw[i] = n
+                    if not smoothing:
+                        cv2.imwrite(str(frames_dir / f"frame_{i + 1:06d}.png"), self.encode_bgr(n))
+                    if (i + 1) % 10 == 0 or i + 1 == n_frames:
+                        span = 0.2 if smoothing else 0.35
+                        report(0.6 + span * (i + 1) / n_frames, f"Normals frame {i + 1}/{n_frames}")
+                del z_all
+
+                if smoothing:
+                    report(0.8, "Temporal smoothing normals...")
+                    self._temporal_filter_normals(
+                        raw, video_path, temporal_smooth,
+                        on_frame=lambda i, n: cv2.imwrite(
+                            str(frames_dir / f"frame_{i + 1:06d}.png"), self.encode_bgr(n)),
+                    )
+                raw.flush()
+                del raw
+
+                if output_mode == "sequence":
+                    for fp in sorted(frames_dir.glob("frame_*.png")):
+                        shutil.move(str(fp), str(output_path / fp.name))
+                else:
+                    assemble_video(frames_dir, output_path, fps)
+            except Exception:
+                raw_path.unlink(missing_ok=True)
+                raise
+            finally:
+                if own_depth_dir is not None:
+                    shutil.rmtree(own_depth_dir, ignore_errors=True)
+
+        report(1.0, "Complete")
+        result = {
+            "output_path": str(output_path),
+            "is_sequence": output_mode == "sequence",
+            "frame_count": n_frames,
+            "fps": fps,
+            "raw_data_path": str(raw_path),
+        }
+        if output_mode == "sequence":
+            frames = sorted(f.name for f in output_path.glob("frame_*.png"))
+            result.update({"frames": frames, "first_frame": frames[0] if frames else None})
+        return result
+
+    # ========================================================================
+    # Normal math
+    # ========================================================================
+
+    @staticmethod
+    def encode_bgr(normals: np.ndarray) -> np.ndarray:
+        """[-1, 1] float normals -> 8-bit BGR normal map (R=X, G=Y, B=Z)."""
+        rgb = np.clip((normals + 1.0) * 127.5 + 0.5, 0, 255).astype(np.uint8)
+        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+    @staticmethod
+    def _apply_flips(normals: np.ndarray, flip_x: bool, flip_y: bool) -> np.ndarray:
+        if flip_x:
+            normals[:, :, 0] = -normals[:, :, 0]
+        if flip_y:
+            normals[:, :, 1] = -normals[:, :, 1]
+        return normals
+
+    @staticmethod
+    def _depth_at_working_res(depth: np.ndarray, out_hw: Tuple[int, int]) -> np.ndarray:
+        """
+        Depth at the resolution normals should be differentiated at: the
+        model's native output, but never finer than the output.
+
+        When the model ran below output size (a 2048px plate, DA3 at ~1280),
+        differentiating native depth and upsampling the normals avoids the
+        Lanczos ringing an upsampled depth would feed the f-scaled gradient.
+        When it ran *above* output size (DA3 upscales small clips to its
+        process_res), area-downsampling the depth first averages its noise
+        away; differentiating at native res and shrinking afterwards measured
+        noisier (1.82 vs 1.57 deg spatial on a 960px clip).
+        """
+        h, w = out_hw
+        if depth.shape[0] > h and depth.shape[1] > w:
+            return cv2.resize(depth, (w, h), interpolation=cv2.INTER_AREA)
+        return depth
+
+    @staticmethod
+    def _temporal_filter_normals(
+        raw: np.ndarray,
+        video_path: Path,
+        window: int,
+        sigma: float = 6.0,
+        weight_blur: float = 4.0,
+        on_frame: Optional[Callable[[int, np.ndarray], None]] = None,
+    ) -> None:
+        """
+        Motion-aware temporal smoothing of a normals buffer, in place.
+
+        Same scheme as the depth filter: each pixel is a weighted spherical
+        mean over the window, neighbours weighted by exp(-(dgrey/sigma)^2)
+        where dgrey is the blurred source-frame difference — still pixels
+        average, moving ones keep their own normal (no ghosting). On a static
+        theatre shot this took frame-to-frame normal change on still pixels
+        from 4.9 to 2.3 deg (window 5) and lowered spatial noise too.
+
+        Reads the source clip in step with the buffer; a rolling deque holds
+        the original normals + grey for the frames inside the window.
+        """
+        n, h, w, _ = raw.shape
+        half = window // 2
+        cap = cv2.VideoCapture(str(video_path))
+        last_grey = None
+
+        def next_grey():
+            nonlocal last_grey
+            ok, frame = cap.read()
+            if ok:
+                g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                if g.shape != (h, w):
+                    g = cv2.resize(g, (w, h), interpolation=cv2.INTER_AREA)
+                last_grey = cv2.GaussianBlur(g.astype(np.float32), (0, 0), 1.5)
+            return last_grey
+
+        inv_s2 = 1.0 / (sigma * sigma)
+        buf: deque = deque()   # (index, normals, grey)
+        try:
+            for i in range(n):
+                lo, hi = max(0, i - half), min(n - 1, i + half)
+                while not buf or buf[-1][0] < hi:
+                    j = buf[-1][0] + 1 if buf else 0
+                    buf.append((j, np.array(raw[j], dtype=np.float32), next_grey()))
+                while buf and buf[0][0] < lo:
+                    buf.popleft()
+
+                centre = next(item for item in buf if item[0] == i)
+                acc = centre[1].copy()
+                if len(buf) > 1 and centre[2] is not None:
+                    # Renormalising at the end makes the total weight irrelevant
+                    for j, n_j, g_j in buf:
+                        if j == i or g_j is None:
+                            continue
+                        diff = cv2.GaussianBlur(np.abs(g_j - centre[2]), (0, 0), weight_blur)
+                        wt = np.exp(-np.square(diff) * inv_s2)
+                        acc += wt[..., None] * n_j
+                    acc /= np.sqrt((acc ** 2).sum(axis=2, keepdims=True)) + 1e-8
+                raw[i] = acc
+                if on_frame is not None:
+                    on_frame(i, acc)
+        finally:
+            cap.release()
+
+    @staticmethod
+    def _upsample_normals(normals: np.ndarray, size_hw: Tuple[int, int]) -> np.ndarray:
+        """
+        Resize normals to output size: bilinear per channel, then renormalise.
+
+        Bilinear rather than Lanczos — Lanczos overshoots, and on unit vectors
+        overshoot means directions that point nowhere near either neighbour.
+        Renormalising afterwards is the spherical mean of the neighbours.
+        """
+        h, w = size_hw
+        if normals.shape[:2] == (h, w):
+            return normals
+        interp = cv2.INTER_LINEAR if h >= normals.shape[0] else cv2.INTER_AREA
+        out = cv2.resize(normals, (w, h), interpolation=interp)
+        out /= np.sqrt((out ** 2).sum(axis=2, keepdims=True)) + 1e-8
+        return out.astype(np.float32, copy=False)
+
     @staticmethod
     def _denoise_depth(z: np.ndarray, sigma: float, radius: int = 2) -> np.ndarray:
         """
@@ -279,15 +497,13 @@ class NormalsPreprocessor(BasePreprocessor):
 
         At an object silhouette one side of the pixel spans the depth jump while
         the other stays on the surface, so picking the smaller keeps the normal
-        on the surface instead of smearing a rim along the boundary. This is the
-        cheap stand-in for DSINE's gamma test, which rejects neighbour pixels
-        whose depth differs from the centre by more than 5%.
+        on the surface instead of smearing a rim along the boundary.
 
         The differences span `radius` pixels rather than one. A one-pixel stencil
         is the noisiest available, and the focal-length factor in the normal
         formula amplifies that noise into visible streaking on flat surfaces;
-        radius=2 gives the same 5px support as DSINE's default k=5 while
-        staying one-sided, so it smooths without rounding off silhouettes.
+        radius=2 gives 5px support while staying one-sided, so it smooths
+        without rounding off silhouettes.
         """
         r = max(1, int(radius))
 
@@ -308,9 +524,10 @@ class NormalsPreprocessor(BasePreprocessor):
 
         return axis(z, 1), axis(z, 0)
 
-    def _normals_from_depth(
-        self,
-        image_path: Path,
+    @staticmethod
+    def normals_from_z(
+        depth: np.ndarray,
+        is_metric: bool,
         intensity: float = 1.0,
         fov_deg: float = 60.0,
         near_ratio: float = 0.10,
@@ -342,16 +559,22 @@ class NormalsPreprocessor(BasePreprocessor):
         Output frame is X right, Y down, Z toward camera (DirectX-style green);
         pass flip_y for OpenGL-style.
 
+        Works at whatever resolution `depth` arrives in — callers pass DA3's
+        native output and upsample the finished normals (_upsample_normals),
+        rather than differentiating a Lanczos-upsampled depth whose ringing
+        and interpolation steps the f factor would amplify into speckle.
+
         Args:
-            image_path: Input image path
+            depth: Z, near = small. Relative models: [0, 1] with 0 = nearest
+                   surface in frame (get_depth_z / the video depth buffer).
+            is_metric: depth is metres, usable as Z directly
             intensity: Strength multiplier on X/Y, applied after normalisation.
                        1.0 is physically correct; higher exaggerates relief.
             fov_deg: Assumed camera field-of-view in degrees, sets focal length
-            near_ratio: Near-plane distance divided by scene depth span. Only
-                        used by scale-and-shift ambiguous models (MiDaS, DAv2),
-                        which fix geometry up to this one ratio — smaller =
-                        deeper scene = stronger relief. Ignored by the DA3
-                        family, whose depth is shift-free and needs no guess.
+            near_ratio: Near-plane distance divided by scene depth span, added
+                        to relative depth so the nearest surface isn't at Z=0.
+                        Used by every non-metric model, DA3 mono included —
+                        smaller = deeper scene = stronger relief.
             edge_aware: Use min-magnitude one-sided differences instead of Sobel,
                         which stops silhouettes smearing into false bevels.
             radius: Gradient stencil radius in pixels (edge_aware only). Larger
@@ -365,19 +588,17 @@ class NormalsPreprocessor(BasePreprocessor):
         Returns:
             Normal map as float32 array in [-1, 1] range, shape (H, W, 3)
         """
-        import math
-
-        depth, is_metric = self._depth_processor.get_depth_z(image_path)
+        depth = np.asarray(depth, dtype=np.float32)
         h, w = depth.shape[:2]
 
         if denoise > 0:
-            depth = self._denoise_depth(depth, sigma=denoise, radius=radius)
+            depth = NormalsPreprocessor._denoise_depth(depth, sigma=denoise, radius=radius)
 
         f = (max(h, w) / 2.0) / math.tan(math.radians(fov_deg / 2.0))
         cx, cy = w / 2.0 - 0.5, h / 2.0 - 0.5
 
         if edge_aware:
-            z_u, z_v = self._one_sided_gradients(depth, radius=radius)
+            z_u, z_v = NormalsPreprocessor._one_sided_gradients(depth, radius=radius)
         else:
             # Sobel is an 8x-scaled central difference; divide it back out so
             # these are true per-pixel derivatives and f means what it should.
@@ -422,7 +643,7 @@ class NormalsPreprocessor(BasePreprocessor):
                 np.ones((2 * edge_band + 1, 2 * edge_band + 1), np.uint8),
             ) > 0
             if band.any():
-                z_u_far, z_v_far = self._one_sided_gradients(
+                z_u_far, z_v_far = NormalsPreprocessor._one_sided_gradients(
                     depth, radius=radius + 2 * edge_band
                 )
                 z_u = np.where(band, z_u_far, z_u)
@@ -461,141 +682,9 @@ class NormalsPreprocessor(BasePreprocessor):
 
         return normals
 
-    @staticmethod
-    def _dsine_padding(H: int, W: int):
-        """Compute (l, r, t, b) padding to make H and W multiples of 32."""
-        def _side(n):
-            if n % 32 == 0:
-                return 0, 0
-            new = 32 * ((n // 32) + 1)
-            a = (new - n) // 2
-            return a, (new - n) - a
-        l, r = _side(W)
-        t, b = _side(H)
-        return l, r, t, b
-
-    def _dsine_intrins(self, H: int, W: int, fov_deg: float = 60.0):
-        """Pinhole intrinsic matrix from FOV, principal point at image centre."""
-        import math
-        f = (max(H, W) / 2.0) / math.tan(math.radians(fov_deg / 2.0))
-        intrins = torch.tensor(
-            [[f, 0, W / 2.0 - 0.5],
-             [0, f, H / 2.0 - 0.5],
-             [0, 0, 1.0]],
-            dtype=torch.float32, device=self.device,
-        ).unsqueeze(0)  # (1, 3, 3)
-        return intrins
-
-    def _normals_from_dsine(
-        self,
-        image: np.ndarray,
-        num_iter: int = 10,
-        fov_deg: float = 60.0,
-    ) -> np.ndarray:
-        """
-        Compute normals using the DSINE v02 model.
-
-        Args:
-            image: BGR uint8 numpy array
-            num_iter: GRU refinement iterations (higher = sharper fine detail)
-            fov_deg: Assumed camera FOV in degrees
-
-        Returns:
-            float32 normal map in [-1, 1], shape (H, W, 3)
-        """
-        import torch.nn.functional as F
-        from torchvision.transforms.functional import normalize as tvf_normalize
-
-        h, w = image.shape[:2]
-
-        # Clamp to safe range — checkpoint trained at 5, diverges past ~7
-        self.model.num_iter_train = max(1, min(num_iter, 7))
-
-        # BGR -> RGB float32 tensor [0, 1]
-        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        img = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(self.device)
-
-        # Pad to multiples of 32
-        l, r, t, b = self._dsine_padding(h, w)
-        img = F.pad(img, (l, r, t, b), mode="constant", value=0.0)
-
-        # ImageNet normalisation
-        img = tvf_normalize(img, mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-
-        # Pinhole intrinsics; shift principal point to account for padding
-        intrins = self._dsine_intrins(h, w, fov_deg=fov_deg)
-        intrins[:, 0, 2] += l
-        intrins[:, 1, 2] += t
-
-        with torch.no_grad():
-            pred = self.model(img, intrins=intrins)[-1]  # (1, 3, H_pad, W_pad)
-            pred = pred[:, :, t:t + h, l:l + w]                      # unpad
-
-        normals = pred[0].permute(1, 2, 0).cpu().numpy()  # (H, W, 3)
-
-        # DSINE emits the AWAY-from-camera normal in camera coords (X right,
-        # Y down, Z into scene). Its own training targets are built that way:
-        # utils/d2n/plane_svd.py ends with
-        #     flip = sign(sum(normal * points)); normal = normal * flip
-        # which forces normal . P > 0, and RayReLU likewise holds the component
-        # along the view ray positive.
-        #
-        # A normal map wants the toward-camera normal with Z out of the screen,
-        # so T = -A and D = (T_x, T_y, -T_z) = (-A_x, -A_y, A_z). Without this
-        # the DSINE output is rotated 180 degrees in the image plane against
-        # both the depth-derived path and every other normal map in a comp:
-        # measured over 5 frames of real footage, applying it drops the
-        # disagreement between the two methods from 115 deg to 45 deg.
-        normals[:, :, 0] = -normals[:, :, 0]
-        normals[:, :, 1] = -normals[:, :, 1]
-        return normals.astype(np.float32)
-    
-    def get_raw_normals(
-        self,
-        image_path: Path,
-        intensity: float = 1.0,
-        num_iter: int = 5,
-        fov_deg: float = 60.0,
-        near_ratio: float = 0.10,
-        edge_aware: bool = True,
-        denoise: float = 0.05,
-        edge_gamma: float = 0.05,
-    ) -> np.ndarray:
-        """
-        Get raw normal vectors (for EXR export, etc.)
-
-        Returns float32 normal array in [-1, 1] range
-        """
-        self._ensure_initialized()
-
-        image = self.load_image_bgr(image_path)
-
-        if self.method == NormalsMethod.FROM_DEPTH:
-            return self._normals_from_depth(
-                image_path,
-                intensity=intensity,
-                fov_deg=fov_deg,
-                near_ratio=near_ratio,
-                edge_aware=edge_aware,
-                denoise=denoise,
-                edge_gamma=edge_gamma,
-            )
-        else:
-            return self._normals_from_dsine(image, num_iter=num_iter, fov_deg=fov_deg)
-    
     def unload(self):
-        """
-        Unload normals models from VRAM
-        
-        Handles both DSINE model and depth processor.
-        """
-        if self.model is not None:
-            del self.model
-            self.model = None
-        
+        """Unload the depth model from VRAM."""
         if self._depth_processor is not None:
             self._depth_processor.unload()
             self._depth_processor = None
-        
-        # Call base cleanup
         super().unload()

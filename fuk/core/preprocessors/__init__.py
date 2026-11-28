@@ -6,8 +6,8 @@ AOV / Control Image Generation:
 - Canny edge detection
 - OpenPose pose estimation
 - Depth estimation (MiDaS, Depth Anything V2/V3, ZoeDepth)
-- Normal map estimation (depth-derived or DSINE)
-- Cryptomatte / Instance segmentation (SAM2)
+- Normal map estimation (derived from Depth-Anything-3 depth)
+- Cryptomatte / Instance segmentation (SAM2 auto, SAM 3 text concepts)
 
 Video Batch Processing:
 - VideoDepthBatchProcessor - Temporally consistent depth maps

@@ -51,6 +51,7 @@ class DepthModel(str, Enum):
     DEPTH_ANYTHING_V3 = "depth_anything_v3"  # Alias for DA3_MONO_LARGE
     DA3_MONO_LARGE = "da3_mono_large"
     DA3_METRIC_LARGE = "da3_metric_large"
+    DA3_BASE = "da3_base"
     DA3_LARGE = "da3_large"
     DA3_GIANT = "da3_giant"
     ZOEDEPTH = "zoedepth"
@@ -93,6 +94,7 @@ DA3_MODEL_IDS = {
     DepthModel.DEPTH_ANYTHING_V3: "depth-anything/DA3MONO-LARGE",
     DepthModel.DA3_MONO_LARGE: "depth-anything/DA3MONO-LARGE",
     DepthModel.DA3_METRIC_LARGE: "depth-anything/DA3METRIC-LARGE",
+    DepthModel.DA3_BASE: "depth-anything/DA3-BASE",
     DepthModel.DA3_LARGE: "depth-anything/DA3-LARGE-1.1",
     DepthModel.DA3_GIANT: "depth-anything/DA3-GIANT-1.1",
 }
@@ -104,6 +106,15 @@ DA3_MODEL_IDS = {
 # only), so each view is computed independently of the others and chunk size
 # has no mathematical effect there.
 DA3_MULTIVIEW_MODELS = {
+    DepthModel.DA3_BASE,
+    DepthModel.DA3_LARGE,
+    DepthModel.DA3_GIANT,
+}
+
+# Weights licensed CC BY-NC 4.0 (per the DA3 model cards): fine to try, not
+# for paid work. DA3MONO-LARGE, DA3METRIC-LARGE, DA3-BASE and DA3-SMALL are
+# Apache 2.0. Surfaced in the UI so nobody picks one by accident for a client.
+NONCOMMERCIAL_DEPTH_MODELS = {
     DepthModel.DA3_LARGE,
     DepthModel.DA3_GIANT,
 }
@@ -141,6 +152,20 @@ _VRAM_BYTES_PER_PIXEL = 420
 _VRAM_BUDGET_FRACTION = 0.55
 _MIN_CHUNK = 1
 _MAX_CHUNK = 64
+
+# Temporal stabilisation (video). Grey levels are 8-bit, measured on a
+# blurred frame so sensor/codec grain doesn't count as motion.
+_GREY_BLUR_SIGMA = 1.5
+_STATIC_GREY_THRESH = 2.0      # |dgrey| below this = pixel didn't change
+_MIN_STATIC_FRACTION = 0.05    # below this, align on all pixels (camera move)
+_TEMPORAL_FILTER_SIGMA = 6.0   # grey-difference falloff for the temporal filter
+# The temporal filter's weights are computed per pixel, and a raw per-pixel
+# grey difference is noisy: neighbouring pixels would blend frames in slightly
+# different proportions, which writes a fine ~1e-3 texture into the depth.
+# Invisible in a depth map, but normals multiply depth gradients by f~1100 —
+# measured on a static theatre shot, unblurred weights raised normal spatial
+# noise from 1.00 to 1.57 deg. Blurring the difference first fixes it.
+_TEMPORAL_WEIGHT_BLUR = 4.0    # px
 
 
 class DepthPreprocessor(BasePreprocessor):
@@ -629,16 +654,45 @@ class DepthPreprocessor(BasePreprocessor):
         return depths
 
     @staticmethod
-    def _fit_affine(current: np.ndarray, reference: np.ndarray) -> Tuple[float, float]:
+    def _fit_affine(
+        current: np.ndarray,
+        reference: np.ndarray,
+        mask: Optional[np.ndarray] = None,
+        trim: float = 0.0,
+        method: str = "ols",
+    ) -> Tuple[float, float]:
         """
         Least-squares scale/shift mapping `current` onto `reference`.
 
         Used on the overlapping frames between chunks so multi-view and metric
-        models don't drift in scale across chunk boundaries. Returns (a, b) for
-        a * current + b; falls back to identity if the fit is degenerate.
+        models don't drift in scale across chunk boundaries, and frame to frame
+        by the temporal alignment pass. Returns (a, b) for a * current + b;
+        falls back to identity if the fit is degenerate.
+
+        Args:
+            mask: optional bool array (same shape) restricting which pixels
+                  vote — the alignment pass passes "RGB didn't change here",
+                  so a moving subject can't drag the background's scale.
+            trim: fraction of worst residuals dropped before a second fit.
+                  Occlusion edges and depth-model ringing are a few percent of
+                  pixels but can carry most of the squared error.
+            method: "ols" regresses reference on current — right when
+                  `current` is the clean side, as with re-inferred chunk
+                  overlaps. "tls" (orthogonal regression) treats both sides as
+                  equally noisy. Frame-to-frame alignment needs it: OLS slope is
+                  biased toward zero when x is noisy (regression dilution), so
+                  every frame came out slightly shrunk and chaining 124 frames
+                  collapsed the depth range by a third. TLS holds the range
+                  (span ratio 0.98-1.01 over a clip) with the same per-pixel fit.
         """
-        x = current.reshape(-1).astype(np.float64)
-        y = reference.reshape(-1).astype(np.float64)
+        x = current.reshape(-1)
+        y = reference.reshape(-1)
+        if mask is not None:
+            m = mask.reshape(-1)
+            x = x[m]
+            y = y[m]
+        x = x.astype(np.float64)
+        y = y.astype(np.float64)
 
         # Subsample - a few hundred thousand pixels is plenty for two unknowns
         max_samples = 200_000
@@ -653,17 +707,35 @@ class DepthPreprocessor(BasePreprocessor):
         x = x[finite]
         y = y[finite]
 
-        var = float(np.var(x))
-        if not np.isfinite(var) or var < 1e-12:
-            return 1.0, 0.0
+        def solve(x, y):
+            var = float(np.var(x))
+            if not np.isfinite(var) or var < 1e-12:
+                return None
+            sxy = float(np.cov(x, y, bias=True)[0, 1])
+            if method == "tls":
+                syy = float(np.var(y))
+                if abs(sxy) < 1e-12:
+                    return None
+                a = (syy - var + np.sqrt((syy - var) ** 2 + 4 * sxy * sxy)) / (2 * sxy)
+            else:
+                a = sxy / var
+            if not np.isfinite(a) or abs(a) < 1e-8:
+                return None
+            b = float(np.mean(y) - a * np.mean(x))
+            if not np.isfinite(b):
+                return None
+            return a, b
 
-        a = float(np.cov(x, y, bias=True)[0, 1] / var)
-        if not np.isfinite(a) or abs(a) < 1e-8:
+        ab = solve(x, y)
+        if ab is None:
             return 1.0, 0.0
-        b = float(np.mean(y) - a * np.mean(x))
-        if not np.isfinite(b):
-            return 1.0, 0.0
-        return a, b
+        if trim > 0 and x.size > 64:
+            resid = np.abs(ab[0] * x + ab[1] - y)   # ranking only; scale-free
+            keep = resid <= np.quantile(resid, 1.0 - trim)
+            ab2 = solve(x[keep], y[keep])
+            if ab2 is not None:
+                ab = ab2
+        return ab
 
     def _stream_depth_to_memmap(
         self,
@@ -771,40 +843,133 @@ class DepthPreprocessor(BasePreprocessor):
         return mm, global_min, global_max
 
     @staticmethod
-    def _temporal_smooth_memmap(mm: np.memmap, window: int) -> None:
+    def _build_grey_cache(
+        frame_paths: List[Path], shape_hw: Tuple[int, int], cache_path: Path
+    ) -> np.memmap:
         """
-        In-place temporal median filter over an on-disk depth array.
+        Blurred greyscale copies of the source frames at depth resolution.
 
-        Keeps a rolling buffer of the *original* values for the frames still
-        inside the filter window, so writing frame i doesn't corrupt the input
-        for frames i+1 .. i+half. RAM cost is `window` frames.
+        The alignment and temporal filter both ask "did the picture change at
+        this pixel between these two frames?", which needs the RGB on the depth
+        grid. float16 on disk: ~1 MB per frame at DA3's ~1000px working size.
+        """
+        h, w = shape_hw
+        cache = np.lib.format.open_memmap(
+            str(cache_path), mode="w+", dtype=np.float16, shape=(len(frame_paths), h, w)
+        )
+        for i, fp in enumerate(frame_paths):
+            g = cv2.imread(str(fp), cv2.IMREAD_GRAYSCALE)
+            g = cv2.resize(g, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32)
+            cache[i] = cv2.GaussianBlur(g, (0, 0), _GREY_BLUR_SIGMA)
+        return cache
+
+    def _align_temporal_memmap(
+        self, mm: np.memmap, greys: np.memmap
+    ) -> Tuple[float, float, List[Tuple[float, float]]]:
+        """
+        Chain-align every frame's depth scale/shift onto the frame before it.
+
+        The mono and metric presets estimate each frame independently, and a
+        relative model's scale is set by whatever is in frame — so the same
+        wall comes out at a slightly different depth every frame. A clip-global
+        min/max can't fix that (it applies one map to all frames); this fits a
+        per-frame affine instead, voting only with pixels whose RGB didn't
+        change, so a subject walking through can't drag the background.
+
+        When almost nothing is static (a fast camera move) every pixel votes,
+        trimmed. That flattens any genuine global depth change between frames,
+        but a per-frame relative model never carried that information in the
+        first place; the multi-view presets do, and they're the right choice
+        for moving-camera shots.
+
+        Returns (new_min, new_max, per-frame (a, b)).
+        """
+        n = mm.shape[0]
+        prev = np.array(mm[0], dtype=np.float32)
+        g_min = float(np.nanmin(prev))
+        g_max = float(np.nanmax(prev))
+        params = [(1.0, 0.0)]
+        for t in range(1, n):
+            cur = np.array(mm[t], dtype=np.float32)
+            static = np.abs(greys[t].astype(np.float32) - greys[t - 1].astype(np.float32)) < _STATIC_GREY_THRESH
+            mask = static if static.mean() >= _MIN_STATIC_FRACTION else None
+            a, b = self._fit_affine(cur, prev, mask=mask, trim=0.2, method="tls")
+            if a != 1.0 or b != 0.0:
+                cur *= a
+                cur += b
+                mm[t] = cur
+            params.append((a, b))
+            g_min = min(g_min, float(np.nanmin(cur)))
+            g_max = max(g_max, float(np.nanmax(cur)))
+            prev = cur
+        return g_min, g_max, params
+
+    @staticmethod
+    def _temporal_filter_memmap(
+        mm: np.memmap, greys: np.memmap, window: int, sigma: float = _TEMPORAL_FILTER_SIGMA
+    ) -> None:
+        """
+        Motion-aware temporal smoothing, in place.
+
+        Each output pixel is a weighted mean of the same pixel over the window,
+        with each neighbour weighted by how similar its (blurred) RGB is to the
+        centre frame: exp(-(dgrey / sigma)^2), dgrey itself blurred spatially
+        (_TEMPORAL_WEIGHT_BLUR) so the weights are smooth across the image.
+        Where the picture is still the neighbours count fully and estimator
+        noise averages out; where
+        something moved they get ~zero weight, so moving edges keep their own
+        depth instead of ghosting — the failure mode of the old plain median.
+
+        Keeps a rolling buffer of the original frames so writing frame i
+        doesn't feed into frames i+1 .. i+half. RAM cost is `window` frames.
         """
         if window <= 1:
             return
-
-        n_frames = mm.shape[0]
+        n = mm.shape[0]
         half = window // 2
-        buf: deque = deque()  # (frame_index, original array)
+        buf: deque = deque()  # (index, depth, grey)
+        inv_s2 = 1.0 / (sigma * sigma)
 
-        for i in range(n_frames):
-            hi = min(n_frames - 1, i + half)
+        for i in range(n):
             lo = max(0, i - half)
-
-            # Extend the buffer forward to cover the window
+            hi = min(n - 1, i + half)
             while not buf or buf[-1][0] < hi:
                 j = buf[-1][0] + 1 if buf else lo
-                buf.append((j, np.array(mm[j], dtype=np.float32)))
-
-            # Drop frames that have fallen out behind the window
+                buf.append((j, np.array(mm[j], dtype=np.float32), greys[j].astype(np.float32)))
             while buf and buf[0][0] < lo:
                 buf.popleft()
-
             if len(buf) == 1:
                 continue
 
-            stack = np.stack([arr for _, arr in buf])
-            mm[i] = np.median(stack, axis=0)
-            del stack
+            centre = next(item for item in buf if item[0] == i)
+            g_i = centre[2]
+            acc = centre[1].copy()
+            wsum = np.ones_like(acc)
+            for j, d_j, g_j in buf:
+                if j == i:
+                    continue
+                diff = cv2.GaussianBlur(np.abs(g_j - g_i), (0, 0), _TEMPORAL_WEIGHT_BLUR)
+                w = np.exp(-np.square(diff) * inv_s2)
+                acc += w * d_j
+                wsum += w
+            mm[i] = acc / wsum
+
+    @staticmethod
+    def _robust_range(mm: np.memmap, lo_pct: float = 0.5, hi_pct: float = 99.5) -> Tuple[float, float]:
+        """
+        Clip-global robust depth range from a strided sample of every frame.
+
+        Same percentiles get_depth_z uses per image, so a single-frame result
+        and the matching video frame land on the same Z scale — and one blown
+        sky pixel can't crush the subject's depth for the whole clip.
+        """
+        n, h, w = mm.shape
+        step = max(1, int(np.sqrt(h * w * n / 2_000_000)))
+        sample = np.concatenate([
+            np.asarray(mm[t, ::step, ::step], dtype=np.float32).reshape(-1) for t in range(n)
+        ])
+        sample = sample[np.isfinite(sample)]
+        return float(np.percentile(sample, lo_pct)), float(np.percentile(sample, hi_pct))
 
     # ========================================================================
     # Video Batch Processing (overrides BasePreprocessor.process_video)
@@ -835,10 +1000,14 @@ class DepthPreprocessor(BasePreprocessor):
         depth range on ~0.4% of pixels, concentrated on depth edges, i.e.
         below one 8-bit level.
 
-        Multi-view presets (da3_large, da3_giant) and the metric preset do
-        depend on batch composition, so they re-infer `chunk_overlap` frames
-        per chunk and affine-align each chunk to the previous one to keep
-        depth scale continuous across boundaries.
+        Multi-view presets (da3_base, da3_large, da3_giant) and the metric
+        preset do depend on batch composition, so they re-infer
+        `chunk_overlap` frames per chunk and affine-align each chunk to the
+        previous one to keep depth scale continuous across boundaries.
+
+        Independently of chunking, every frame is then chain-aligned onto the
+        previous one (temporal_align) and optionally motion-aware smoothed
+        (temporal_smooth) — see _align_temporal_memmap / _temporal_filter_memmap.
 
         Non-DA3 models fall back to frame-by-frame processing via the base class.
 
@@ -855,7 +1024,8 @@ class DepthPreprocessor(BasePreprocessor):
                 process_res: DA3 processing resolution
                 process_res_method: DA3 resize method
                 guided_filter: Apply guided edge refinement per-frame (default False)
-                temporal_smooth: Temporal median filter window (0=off, default 0)
+                temporal_align: Per-frame scale/shift alignment on static pixels (default True)
+                temporal_smooth: Motion-aware temporal filter window (0/1=off, default 0)
                 chunk_size: Frames per inference call (0/None = auto from free VRAM)
                 chunk_overlap: Frames re-inferred per chunk for scale alignment
         """
@@ -882,6 +1052,7 @@ class DepthPreprocessor(BasePreprocessor):
         process_res = kwargs.get('process_res', self.da3_process_res)
         process_res_method = kwargs.get('process_res_method', self.da3_process_res_method)
         temporal_smooth = kwargs.get('temporal_smooth', 0)
+        temporal_align = kwargs.get('temporal_align', True)
         guided_filter = kwargs.get('guided_filter', False)
         chunk_size = kwargs.get('chunk_size') or self.da3_chunk_size
         overlap = kwargs.get('chunk_overlap')
@@ -918,7 +1089,8 @@ class DepthPreprocessor(BasePreprocessor):
         print(f"[Depth] Chunk size: {chunk_size} frames{auto_note}")
         print(f"[Depth] Chunk overlap: {overlap} frames"
               f"{' (scale alignment)' if overlap else ' (not needed - local attention)'}")
-        print(f"[Depth] Temporal smoothing: {temporal_smooth if temporal_smooth > 0 else 'off'}")
+        print(f"[Depth] Temporal align: {'on' if temporal_align else 'off'}")
+        print(f"[Depth] Temporal smoothing: {temporal_smooth if temporal_smooth > 1 else 'off'} (motion-aware)")
         print(f"[Depth] Guided filter: {'on' if guided_filter else 'off'}")
 
         print(f"[Depth] Frames: {video_info['frame_count']} @ {fps:.2f}fps, {original_size[0]}x{original_size[1]}")
@@ -968,18 +1140,37 @@ class DepthPreprocessor(BasePreprocessor):
                 )
                 print(f"[Depth] Inference complete - shape: {mm.shape}")
 
-                # Step 3: Temporal smoothing (in place, on disk)
-                #
-                # Applied before normalization rather than after. A median
-                # commutes with the increasing affine map used for
-                # normalization, so the result is identical to the old
-                # normalize-then-smooth order, but this way the global range is
-                # already known and each frame is touched exactly once.
-                if temporal_smooth > 1:
-                    print(f"[Depth] Applying temporal smoothing (window={temporal_smooth})...")
+                # Step 3: Temporal stabilisation (in place, on disk).
+                # Both passes need to know where the picture changed, so cache
+                # blurred greys on the depth grid once. Kept beside the raw
+                # buffer rather than in the temp dir, which may be tmpfs.
+                greys = None
+                grey_path = raw_depth_path.with_name(f".{raw_depth_path.stem}_grey.npy")
+                if (temporal_align or temporal_smooth > 1) and mm.shape[0] > 1:
                     if progress_callback:
-                        progress_callback(0.55, "Temporal smoothing...")
-                    self._temporal_smooth_memmap(mm, window=temporal_smooth)
+                        progress_callback(0.55, "Temporal stabilisation...")
+                    greys = self._build_grey_cache(frame_paths, mm.shape[1:], grey_path)
+
+                if greys is not None and temporal_align:
+                    print(f"[Depth] Aligning per-frame scale/shift...")
+                    global_min, global_max, ab = self._align_temporal_memmap(mm, greys)
+                    scales = np.array([a for a, _ in ab])
+                    print(f"[Depth]   Frame-to-frame scale corrections: "
+                          f"median |1-a| = {np.median(np.abs(1 - scales[1:])) * 100:.2f}%, "
+                          f"max = {np.max(np.abs(1 - scales[1:])) * 100:.2f}%")
+
+                if greys is not None and temporal_smooth > 1:
+                    print(f"[Depth] Motion-aware temporal filter (window={temporal_smooth})...")
+                    self._temporal_filter_memmap(mm, greys, window=temporal_smooth)
+
+                if greys is not None:
+                    del greys
+                    grey_path.unlink(missing_ok=True)
+
+                # Z for EXR (and normals) uses a robust clip-global range: the
+                # same 0.5/99.5 percentiles get_depth_z uses per image. Display
+                # normalisation keeps min/max so the greyscale never clips.
+                z_lo, z_hi = self._robust_range(mm)
 
                 if normalize:
                     print(f"[Depth] Global depth range: [{global_min:.4f}, {global_max:.4f}]")
@@ -1004,7 +1195,7 @@ class DepthPreprocessor(BasePreprocessor):
                     # baked in. The greyscale frames below keep the display
                     # convention (near = white) that people and ControlNet read.
                     z_map, depth_is_metric = self._native_to_z(
-                        native, lo=global_min, hi=global_max
+                        native, lo=z_lo, hi=z_hi
                     )
 
                     depth_map = native
@@ -1055,6 +1246,7 @@ class DepthPreprocessor(BasePreprocessor):
                     mm = None
                 raw_depth_path.unlink(missing_ok=True)
                 raw_depth_path.with_suffix(".json").unlink(missing_ok=True)
+                raw_depth_path.with_name(f".{raw_depth_path.stem}_grey.npy").unlink(missing_ok=True)
                 raise
             finally:
                 if mm is not None:
@@ -1107,8 +1299,17 @@ class DepthPreprocessor(BasePreprocessor):
         image_path: str = None,
         process_res: int = None,
         process_res_method: str = None,
+        native: bool = False,
     ) -> np.ndarray:
-        """Run inference based on loaded model type"""
+        """
+        Run inference based on loaded model type.
+
+        native=True returns DA3's output at its working resolution instead of
+        Lanczos-upsampling it to the input size. Anything that differentiates
+        depth (normals) wants this: Lanczos rings at every depth edge and the
+        upsample leaves interpolation steps, and the normal formula multiplies
+        both by the focal length. Other models always come back at input size.
+        """
         if process_res is None:
             process_res = self.da3_process_res
         if process_res_method is None:
@@ -1154,7 +1355,7 @@ class DepthPreprocessor(BasePreprocessor):
             self._release_prediction(prediction)
             del prediction
 
-            if depth.shape[:2] != image_rgb.shape[:2]:
+            if not native and depth.shape[:2] != image_rgb.shape[:2]:
                 depth = cv2.resize(depth, (image_rgb.shape[1], image_rgb.shape[0]), interpolation=cv2.INTER_LANCZOS4)
             return depth
         
@@ -1254,7 +1455,7 @@ class DepthPreprocessor(BasePreprocessor):
         except OSError as e:
             print(f"[Depth] ⚠ Could not write depth Z sidecar: {e}")
 
-    def get_depth_z(self, image_path: Path) -> Tuple[np.ndarray, bool]:
+    def get_depth_z(self, image_path: Path, native: bool = False) -> Tuple[np.ndarray, bool]:
         """
         Depth oriented as true Z — near = small, far = large.
 
@@ -1277,13 +1478,16 @@ class DepthPreprocessor(BasePreprocessor):
                               caller must add a near-plane offset before using
                               it as Z, because 0 means "nearest thing in frame",
                               not "at the camera"
+
+        native=True skips the upsample to image size (DA3 only) — see
+        _infer_depth.
         """
         self._ensure_initialized()
 
         image = self.load_image_bgr(image_path)
         image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
-        raw = self._infer_depth(image_rgb, str(image_path)).astype(np.float32)
+        raw = self._infer_depth(image_rgb, str(image_path), native=native).astype(np.float32)
         return self._native_to_z(raw)
 
     # ========================================================================

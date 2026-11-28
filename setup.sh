@@ -129,7 +129,6 @@ echo "[4/7] Cloning vendor dependencies..."
 DIFFSYNTH_SHA=acf2ad29c65f436633f57beec1caaa1296760331   # 2.1.9, 2026-10-09
 DEPTH_ANYTHING_3_SHA=2c21ea849ceec7b469a3e62ea0c0e270afc3281a
 SAM2_SHA=2b90b9f5ceec907a1c18123530e92e794ad901a4
-DSINE_SHA=ef0c2afa32b4dd19cb8ca4567c652802cd92591c
 VGGT_SHA=a288dd0f14786c93483e45524328726ab7b1b4ce
 TRELLIS_SHA=442aa1e1afb9014e80681d3bf604e8d728a86ee7
 SEEDVR2_SHA=4490bd1f482e026674543386bb2a4d176da245b9
@@ -206,9 +205,6 @@ if ! ls fuk/vendor/segment-anything-2/checkpoints/*.pt >/dev/null 2>&1; then
 else
     echo "  ✓ SAM2 checkpoints already present"
 fi
-
-# DSINE (normals)
-clone_pinned DSINE https://github.com/baegwangbin/DSINE.git "$DSINE_SHA" || true
 
 # VGGT (multi-view 3D reconstruction)
 # Source-only: threed/vggt_backend.py puts this directory on sys.path rather

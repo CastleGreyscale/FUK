@@ -6,7 +6,7 @@ primary way to acquire and enable models. The script stays for headless runs.
 
 Two kinds of thing appear in the panel and they behave differently on purpose:
 
-  Tools    Ollama, SeedVR2, LTX SDR→HDR, TRELLIS, VGGT, SAM2, Depth-Anything-3, DSINE.
+  Tools    Ollama, SeedVR2, LTX SDR→HDR, TRELLIS, VGGT, SAM2, Depth-Anything-3.
            Status, green or red, exactly as they already report elsewhere in
            the app. They are installed by setup.sh, not from here, so the panel
            surfaces their existing availability checks and the hint each one
@@ -817,11 +817,6 @@ def _tool_status(generation_backend, log) -> List[dict]:
         "Depth maps for control passes and the depth AOV.",
         _vendor_check("Depth-Anything-3"),
         docs_url="https://github.com/ByteDance-Seed/Depth-Anything-3")
-
-    add("dsine", "DSINE — surface normals",
-        "Surface-normal estimation. Note: non-commercial weights.",
-        _vendor_check("DSINE"),
-        docs_url="https://github.com/baegwangbin/DSINE")
 
     return tools
 

@@ -469,8 +469,9 @@ export default function PreprocessTab({ config, activeTab, setActiveTab, project
               >
                   <option value="da3_mono_large">DA3 Mono Large (Best)</option>
                   <option value="da3_metric_large">DA3 Metric (Real-world scale)</option>
-                  <option value="da3_large">DA3 Large (Multi-view)</option>
-                  <option value="da3_giant">DA3 Giant (Highest quality)</option>
+                  <option value="da3_base">DA3 Base (Multi-view, steadiest on camera moves)</option>
+                  <option value="da3_large">DA3 Large (Multi-view) — non-commercial</option>
+                  <option value="da3_giant">DA3 Giant (Multi-view) — non-commercial</option>
               </select>
           </div>
           

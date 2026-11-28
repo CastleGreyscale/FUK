@@ -75,13 +75,20 @@ class VideoPreprocessRequest(BaseModel):
     normals_flip_y: bool = False
     normals_flip_x: bool = False
     normals_intensity: float = 1.0
-    normals_num_iter: int = 5
     normals_fov_deg: float = 60.0
+
+    # Temporal stabilisation (depth, and normals derived from it)
+    depth_temporal_align: bool = True
+    depth_temporal_smooth: int = 5
 
     # Crypto parameters
     crypto_model: str = "sam2_hiera_large"
     crypto_max_objects: int = 50
     crypto_min_area: int = 500
+    crypto_mode: str = "auto"            # 'auto' (SAM2) or 'concepts' (SAM 3)
+    crypto_concepts: str = ""            # comma-separated prompts for concepts mode
+    crypto_redetect_interval: int = 20   # auto mode: frames between re-detection
+    crypto_granularity: str = "fine"     # auto mode: 'fine' (parts) or 'coarse' (whole objects)
 
 
 class VideoUpscaleRequest(BaseModel):
@@ -147,13 +154,20 @@ class VideoLayersRequest(BaseModel):
     normals_space: str = "tangent"
     normals_flip_y: bool = False
     normals_intensity: float = 1.0
-    normals_num_iter: int = 5
     normals_fov_deg: float = 60.0
+
+    # Temporal stabilisation (depth, and normals derived from it)
+    depth_temporal_align: bool = True
+    depth_temporal_smooth: int = 5
 
     # Crypto settings
     crypto_model: str = "sam2_hiera_large"
     crypto_max_objects: int = 50
     crypto_min_area: int = 500
+    crypto_mode: str = "auto"            # 'auto' (SAM2) or 'concepts' (SAM 3)
+    crypto_concepts: str = ""            # comma-separated prompts for concepts mode
+    crypto_redetect_interval: int = 20   # auto mode: frames between re-detection
+    crypto_granularity: str = "fine"     # auto mode: 'fine' (parts) or 'coarse' (whole objects)
 
     # Preview mode — process only the first frame and return images instead of video
     first_frame_only: bool = False
@@ -208,6 +222,7 @@ def setup_video_routes(
         "depth_anything_v3": DepthModel.DEPTH_ANYTHING_V3,
         "da3_mono_large": DepthModel.DA3_MONO_LARGE,
         "da3_metric_large": DepthModel.DA3_METRIC_LARGE,
+        "da3_base": DepthModel.DA3_BASE,
         "da3_large": DepthModel.DA3_LARGE,
         "da3_giant": DepthModel.DA3_GIANT,
         "zoedepth": DepthModel.ZOEDEPTH,
@@ -220,9 +235,10 @@ def setup_video_routes(
         "sam2_hiera_large": SAMModel.LARGE,
     }
     
+    # Anything else (a retired method saved in an older project) falls back to
+    # from_depth via the .get() default at each call site.
     NORMALS_METHOD_MAP = {
         "from_depth": NormalsMethod.FROM_DEPTH,
-        "dsine": NormalsMethod.DSINE,
     }
     
     # ==================================================================
@@ -511,7 +527,8 @@ def setup_video_routes(
                     output_mode="mp4" if output_mode == OutputMode.MP4 else "sequence",
                     invert=request.depth_invert,
                     normalize=request.depth_normalize,
-                    temporal_smooth=5,
+                    temporal_align=request.depth_temporal_align,
+                    temporal_smooth=request.depth_temporal_smooth,
                 )
                 
                 elapsed = time.time() - start_time
@@ -529,28 +546,37 @@ def setup_video_routes(
                 
                 batch_processed = True
                 
-            # ---- NORMALS (frame-by-frame) ----
+            # ---- NORMALS (from one temporally aligned depth pass) ----
             elif request.method == "normals":
-                normals_method = NORMALS_METHOD_MAP.get(request.normals_method, NormalsMethod.FROM_DEPTH)
+                from core.preprocessors.normals import NormalsPreprocessor
                 depth_model = DEPTH_MODEL_MAP.get(request.normals_depth_model, DepthModel.DA3_MONO_LARGE)
-                
-                def frame_processor(inp, out):
-                    return preprocessor_manager.normals(
-                        image_path=inp,
-                        output_path=out,
-                        method=normals_method,
-                        depth_model=depth_model,
-                        space=request.normals_space,
-                        flip_y=request.normals_flip_y,
-                        flip_x=request.normals_flip_x,
-                        intensity=request.normals_intensity,
-                        num_iter=request.normals_num_iter,
-                        fov_deg=request.normals_fov_deg,
-                        exact_output=True,
-                    )
-                processor_kwargs = {"normals_method": request.normals_method}
-                batch_processed = False
-                    
+                log.info("VideoPreprocess", f"Normals from depth ({depth_model.value})")
+
+                normals_processor = NormalsPreprocessor(depth_model=depth_model)
+                start_time = time.time()
+                result = normals_processor.process_video_from_depth(
+                    video_path=input_path,
+                    output_path=output_path,
+                    output_mode="mp4" if output_mode == OutputMode.MP4 else "sequence",
+                    depth_kwargs={
+                        "temporal_align": request.depth_temporal_align,
+                        "temporal_smooth": request.depth_temporal_smooth,
+                    },
+                    flip_y=request.normals_flip_y,
+                    flip_x=request.normals_flip_x,
+                    intensity=request.normals_intensity,
+                    fov_deg=request.normals_fov_deg,
+                )
+                normals_processor.unload()
+                elapsed = time.time() - start_time
+                log.timing("VideoPreprocess", start_time, f"Complete - {result.get('frame_count', 0)} frames")
+
+                if output_mode == OutputMode.MP4:
+                    _generate_thumbnail(output_path)
+                url_data = _build_response(output_path, result, output_mode, gen_dir)
+                processor_kwargs = {"normals_method": "from_depth", "depth_model": depth_model.value}
+                batch_processed = True
+
             # ---- OPENPOSE (frame-by-frame) ----
             elif request.method == "openpose":
                 def frame_processor(inp, out):
@@ -587,6 +613,10 @@ def setup_video_routes(
                     output_mode="mp4" if output_mode == OutputMode.MP4 else "sequence",
                     max_objects=request.crypto_max_objects,
                     min_area=request.crypto_min_area,
+                    mode=request.crypto_mode,
+                    concepts=request.crypto_concepts,
+                    redetect_interval=request.crypto_redetect_interval,
+                    granularity=request.crypto_granularity,
                 )
                 
                 elapsed = time.time() - start_time
@@ -610,7 +640,7 @@ def setup_video_routes(
             else:
                 raise HTTPException(status_code=400, detail=f"Unknown method: {request.method}")
             
-            # ---- Frame-by-frame path (canny, normals, openpose) ----
+            # ---- Frame-by-frame path (canny, openpose) ----
             if not batch_processed:
                 start_time = time.time()
                 
@@ -1080,7 +1110,6 @@ def setup_video_routes(
                             space=request.normals_space,
                             flip_y=request.normals_flip_y,
                             intensity=request.normals_intensity,
-                            num_iter=request.normals_num_iter,
                             fov_deg=request.normals_fov_deg,
                         )
                         results["layers"]["normals"] = {
@@ -1095,15 +1124,24 @@ def setup_video_routes(
                 if request.layers.get("crypto"):
                     try:
                         sam_model = SAM_MODEL_MAP.get(request.crypto_model, SAMModel.LARGE)
-                        log.info("VideoLayers", "Preview: cryptomatte")
-                        r = preprocessor_manager.crypto(
-                            image_path=frame0_path,
-                            output_path=gen_dir / "crypto.png",
-                            model=sam_model,
-                            max_objects=request.crypto_max_objects,
-                            min_area=request.crypto_min_area,
-                            output_mode="id_matte",
-                        )
+                        log.info("VideoLayers", f"Preview: cryptomatte ({request.crypto_mode})")
+                        if request.crypto_mode == "concepts":
+                            cp = CryptoPreprocessor(model_size=sam_model)
+                            try:
+                                r = cp.process_concepts_image(
+                                    frame0_path, gen_dir / "crypto.png", request.crypto_concepts
+                                )
+                            finally:
+                                cp.unload()
+                        else:
+                            r = preprocessor_manager.crypto(
+                                image_path=frame0_path,
+                                output_path=gen_dir / "crypto.png",
+                                model=sam_model,
+                                max_objects=request.crypto_max_objects,
+                                min_area=request.crypto_min_area,
+                                output_mode="id_matte",
+                            )
                         results["layers"]["crypto"] = {
                             "url": get_project_relative_url(Path(r["output_path"])),
                             "path": r["output_path"],
@@ -1139,7 +1177,8 @@ def setup_video_routes(
                     normalize=request.depth_normalize,
                     range_min=request.depth_range_min,
                     range_max=request.depth_range_max,
-                    temporal_smooth=5,
+                    temporal_align=request.depth_temporal_align,
+                    temporal_smooth=request.depth_temporal_smooth,
                 )
                 
                 depth_processor.unload()
@@ -1152,55 +1191,42 @@ def setup_video_routes(
                 log.info("VideoLayers", f"Depth complete: {depth_result.get('frame_count', 0)} frames")
             
             # ----------------------------------------------------------
-            # Normals layer - MP4 preview + raw .npy for lossless EXR
-            # Accumulates float32 normals from each frame callback
+            # Normals layer - MP4 preview + raw .npy for lossless EXR.
+            # Derived from one temporally aligned depth pass; when the depth
+            # layer just ran with the same model, its buffer is reused and
+            # no second inference happens.
             # ----------------------------------------------------------
             if request.layers.get("normals"):
-                normals_method = NORMALS_METHOD_MAP.get(request.normals_method, NormalsMethod.FROM_DEPTH)
+                from core.preprocessors.normals import NormalsPreprocessor
                 depth_model = DEPTH_MODEL_MAP.get(request.normals_depth_model, DepthModel.DA3_MONO_LARGE)
-                log.info("VideoLayers", f"Processing normals layer (method={normals_method.value})...")
-                
+                shared_depth = None
+                if "depth" in all_layer_results and request.normals_depth_model == request.depth_model:
+                    candidate = gen_dir / "depth_raw.npy"
+                    if candidate.exists():
+                        shared_depth = candidate
+                log.info("VideoLayers", f"Processing normals layer (from depth, {depth_model.value}"
+                                        f"{', reusing depth layer' if shared_depth else ''})...")
+
                 normals_output = gen_dir / "normals.mp4"
-                raw_normals_frames = []
-                
-                def normals_frame_processor(inp, out):
-                    result = preprocessor_manager.normals(
-                        image_path=inp,
-                        output_path=out,
-                        method=normals_method,
-                        depth_model=depth_model,
-                        space=request.normals_space,
-                        flip_y=request.normals_flip_y,
-                        intensity=request.normals_intensity,
-                        num_iter=request.normals_num_iter,
-                        fov_deg=request.normals_fov_deg,
-                        exact_output=True,
-                    )
-                    # Capture raw float32 normals [-1, 1] for lossless export
-                    if "raw_normals" in result:
-                        raw_normals_frames.append(result["raw_normals"])
-                    return result
-                
-                normals_result = video_processor.process_video(
-                    input_video=input_path,
+                normals_processor = NormalsPreprocessor(depth_model=depth_model)
+                normals_result = normals_processor.process_video_from_depth(
+                    video_path=input_path,
                     output_path=normals_output,
-                    frame_processor=normals_frame_processor,
-                    output_mode=OutputMode.MP4,
+                    depth_raw_path=shared_depth,
+                    depth_kwargs={
+                        "temporal_align": request.depth_temporal_align,
+                        "temporal_smooth": request.depth_temporal_smooth,
+                    },
+                    flip_y=request.normals_flip_y,
+                    intensity=request.normals_intensity,
+                    fov_deg=request.normals_fov_deg,
                 )
-                
-                # Save raw normals alongside MP4
-                if raw_normals_frames:
-                    import numpy as np
-                    raw_normals_array = np.stack(raw_normals_frames, axis=0)  # [N, H, W, 3]
-                    raw_normals_path = gen_dir / "normals_raw.npy"
-                    np.save(str(raw_normals_path), raw_normals_array.astype(np.float32))
-                    log.info("VideoLayers", f"Saved raw normals: {raw_normals_path} (shape: {raw_normals_array.shape})")
-                    del raw_normals_frames, raw_normals_array
-                
+                normals_processor.unload()
+
                 all_layer_results["normals"] = {
-                    "output_path": str(normals_output),
+                    "output_path": normals_result["output_path"],
                     "frame_count": normals_result.get("frame_count", 0),
-                    "errors": len(normals_result.get("errors", [])),
+                    "errors": 0,
                 }
                 log.info("VideoLayers", f"Normals complete: {normals_result.get('frame_count', 0)} frames")
             
@@ -1209,7 +1235,8 @@ def setup_video_routes(
             # ----------------------------------------------------------
             if request.layers.get("crypto"):
                 sam_model = SAM_MODEL_MAP.get(request.crypto_model, SAMModel.LARGE)
-                log.info("VideoLayers", f"Processing crypto layer ({sam_model.value}, video tracking)...")
+                log.info("VideoLayers", f"Processing crypto layer ({request.crypto_mode}, "
+                                        f"{'SAM 3' if request.crypto_mode == 'concepts' else sam_model.value})...")
                 
                 crypto_output = gen_dir / "crypto.mp4"
                 crypto_processor = CryptoPreprocessor(model_size=sam_model)
@@ -1220,6 +1247,10 @@ def setup_video_routes(
                     output_mode="mp4",
                     max_objects=request.crypto_max_objects,
                     min_area=request.crypto_min_area,
+                    mode=request.crypto_mode,
+                    concepts=request.crypto_concepts,
+                    redetect_interval=request.crypto_redetect_interval,
+                    granularity=request.crypto_granularity,
                 )
                 
                 crypto_processor.unload()

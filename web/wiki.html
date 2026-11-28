@@ -180,7 +180,7 @@
                 </ul>
 
                 <div class="wiki-note">
-                    <p>FUK is in active development. Core generation is stable. AOV outputs are functional but being refined. See the <a href="./index.html#roadmap">roadmap section</a> on the main page for current focus areas.</p>
+                    <p>FUK is in active development. Core generation and the AOV passes are stable. See the <a href="./index.html#roadmap">roadmap section</a> on the main page for current focus areas.</p>
                 </div>
             </div>
 
@@ -679,7 +679,7 @@
                 <table class="wiki-table">
                     <thead><tr><th>Parameter</th><th>Description</th></tr></thead>
                     <tbody>
-                        <tr><td>Model</td><td>DA3 model variant — larger models produce more accurate depth at higher cost: <code>da3_mono_large</code>, <code>da3_metric_large</code>, <code>da3_giant</code></td></tr>
+                        <tr><td>Model</td><td>DA3 model variant: <code>da3_mono_large</code> (best detail), <code>da3_metric_large</code> (real-world scale), <code>da3_base</code> (multi-view, steadiest on camera moves), and the non-commercial <code>da3_large</code> / <code>da3_giant</code> multi-view models</td></tr>
                         <tr><td>Invert</td><td>Flips near/far encoding</td></tr>
                         <tr><td>Normalize</td><td>Stretches depth values to fill the full 0–1 range</td></tr>
                         <tr><td>Range Min / Max</td><td>Clamps the depth range — useful for isolating a specific depth band</td></tr>
@@ -981,11 +981,7 @@
                 </div>
                 <p>FUK generates Arbitrary Output Variables (AOVs) alongside the beauty render via the <a href="#layers-panel">Layers Panel</a>. These technical passes enable compositing, grading, and integration with professional DCC tools downstream.</p>
 
-                <div class="wiki-warning">
-                    <p><strong>Work in progress.</strong> AOV outputs are being refined and quality is improving across builds, but set expectations accordingly: the passes here are <em>estimated</em> from a finished image by inference models, not rendered from scene geometry. They will not match the mathematically exact passes a 3D renderer writes out.</p>
-                    <p>The constraint is as much licensing as it is quality. FUK only ships models that are open source <em>and</em> carry a licence permitting commercial use, and in the depth / normals / segmentation space that rules out several of the strongest available models. What is left is usable for comp work but is not on par with the equivalent tools in Nuke, Houdini, or a production renderer. Where a pass is critical, treat FUK's output as a starting point to be cleaned up rather than a finished deliverable.</p>
-                    <p>Feedback on specific issues is appreciated — contributions welcome.</p>
-                </div>
+                <p>Passes are estimated from the finished image by inference models rather than rendered from scene geometry, the same approach as other ML-based pass tools. On video, depth and normals are temporally stabilised and Cryptomatte IDs are tracked across frames, so the passes hold steady from frame to frame. Every model in the default configuration carries a licence that permits commercial use — see <a href="#licensing">Licensing</a>.</p>
 
                 <h3>Available Passes</h3>
                 <table class="wiki-table">
@@ -995,9 +991,9 @@
                     <tbody>
                         <tr><td>Beauty</td><td>Main generation output — full color render</td><td>RGB</td><td>Stable</td></tr>
                         <tr><td>Alpha</td><td>Subject mask / transparency channel</td><td>A</td><td>Stable</td></tr>
-                        <tr><td>Depth</td><td>Scene depth encoded as normalized 32-bit float — closer subjects brighter</td><td>Z</td><td>In refinement</td></tr>
-                        <tr><td>Normals</td><td>Surface normal directions in world or tangent space — RGB encodes XYZ orientation</td><td>RGB</td><td>In refinement</td></tr>
-                        <tr><td>Cryptomatte</td><td>Object and material segmentation masks compatible with the Cryptomatte standard, generated via SAM2</td><td>RGBA × layers</td><td>In refinement</td></tr>
+                        <tr><td>Depth</td><td>Scene depth encoded as normalized 32-bit float — closer subjects brighter</td><td>Z</td><td>Stable</td></tr>
+                        <tr><td>Normals</td><td>Camera-space surface normals derived from the depth pass — RGB encodes XYZ orientation</td><td>RGB</td><td>Stable</td></tr>
+                        <tr><td>Cryptomatte</td><td>Object segmentation masks compatible with the Cryptomatte standard — automatic via SAM 2, or named concepts ("person", "car") via SAM 3</td><td>RGBA × layers</td><td>Stable</td></tr>
                     </tbody>
                 </table>
 
@@ -1899,10 +1895,6 @@
                 <h2>Layers Panel</h2>
                 <p>The Layers tab generates AOV passes — depth maps, surface normals, and Cryptomatte segmentation — from an existing image or video. This is a post-generation step: you bring your finished beauty output here and extract the technical passes needed for compositing.</p>
 
-                <div class="wiki-warning">
-                    <p><strong>Work in progress.</strong> These passes are inferred from a finished image, not rendered from geometry, and the models available under a commercially usable open-source licence do not match the pass quality of a production renderer. See <a href="#aovs">AOVs &amp; Passes</a> for detail on the limitations.</p>
-                </div>
-
                 <h3>Input</h3>
                 <p>A <a href="#media-input">Media Input</a> at the top of the panel accepts a single image, video, or frame sequence. Drop a result from the Generation History to load it automatically.</p>
 
@@ -1911,33 +1903,43 @@
 
                 <h3>Depth Settings Card</h3>
                 <ul>
-                    <li><strong>Model</strong> — Depth Anything v3 variant: <code>da3_mono_large</code>, <code>da3_metric_large</code>, <code>da3_large</code>, <code>da3_giant</code>; larger models are more accurate but slower</li>
-                    <li><strong>Invert</strong> — flips near/far encoding</li>
-                    <li><strong>Normalize</strong> — stretches depth values to fill the 0–1 range</li>
+                    <li><strong>Model</strong> — Depth Anything 3 variant: <code>da3_mono_large</code> (best detail, the default), <code>da3_metric_large</code> (real-world scale), <code>da3_base</code> (multi-view, steadiest on camera moves). <code>da3_large</code> and <code>da3_giant</code> are labelled non-commercial — their weights are CC BY-NC 4.0</li>
                     <li><strong>Range Min / Max</strong> — clamps the output depth range; useful for isolating a specific depth band</li>
+                    <li><strong>Normalize</strong> — stretches depth values to fill the 0–1 range</li>
+                    <li><strong>Invert</strong> — flips near/far encoding</li>
+                </ul>
+
+                <h3>Temporal Stability Card</h3>
+                <p>Sits directly under Active Layers, shown for video when depth or normals are enabled. Applies to both passes.</p>
+                <ul>
+                    <li><strong>Align depth scale frame to frame</strong> — single-frame depth models choose a slightly different scale for every frame, which reads as the whole depth map pumping. This lines each frame up with the one before it, measured only on pixels where the picture didn't change, so a subject moving through frame can't drag the background. On by default</li>
+                    <li><strong>Temporal Smoothing</strong> — Off, Light (3 frames), Medium (5, default) or Strong (9). Averages each pixel across neighbouring frames only where the picture is still; where something moves, that pixel keeps its own value, so moving edges don't ghost or trail</li>
                 </ul>
 
                 <h3>Normals Settings Card</h3>
+                <p>Normals are derived from Depth Anything 3 depth by unprojecting it through a pinhole camera. On video they reuse the depth pass when both use the same model, so no second inference runs.</p>
                 <ul>
-                    <li><strong>Method</strong> — <code>from_depth</code> derives normals from the depth pass; <code>scratch</code> estimates normals directly from the image</li>
-                    <li><strong>Depth Model</strong> — which DA3 variant to use for the depth step (only relevant when method is <code>from_depth</code>)</li>
-                    <li><strong>Space</strong> — <code>tangent</code> (surface-relative) or <code>world</code> (camera-relative) normal encoding</li>
-                    <li><strong>Flip Y</strong> — flips the Y axis of the normal map; required by some compositing applications</li>
-                    <li><strong>Intensity</strong> — normal map contrast/strength (0.0–2.0)</li>
-                    <li><strong>Num Iterations</strong> — refinement passes for the normal estimation (1–20); more iterations improve accuracy at the cost of speed</li>
-                    <li><strong>FOV Degrees</strong> — assumed camera field of view used in the depth-to-normal conversion (1–180)</li>
-                    <li><strong>First Frame Only</strong> — when processing video, compute normals only for the first frame; useful for quick checks before a full run</li>
+                    <li><strong>Depth Model</strong> — which DA3 variant supplies the depth</li>
+                    <li><strong>Intensity</strong> — relief strength; 1.0 is physically correct, higher exaggerates</li>
+                    <li><strong>Camera FOV</strong> — assumed field of view (30–120°); sets the focal length used to turn depth slopes into surface angles. Match it to the shot for the most accurate relief</li>
+                    <li><strong>Space</strong> — normal space label written with the pass</li>
+                    <li><strong>Flip Y</strong> — flips the Y axis for OpenGL ↔ DirectX conventions</li>
                 </ul>
 
                 <h3>Cryptomatte Settings Card</h3>
                 <ul>
-                    <li><strong>Model</strong> — SAM2 variant used for object segmentation (<code>sam2_hiera_large</code>)</li>
-                    <li><strong>Max Objects</strong> — maximum number of distinct objects to segment and track</li>
-                    <li><strong>Min Area</strong> — minimum object size in pixels; objects smaller than this threshold are ignored</li>
+                    <li><strong>Mode</strong> — <em>Everything</em> segments the frame automatically with SAM 2. <em>Named concepts</em> uses SAM 3 with text prompts</li>
+                    <li><strong>Concepts</strong> (named concepts) — comma-separated prompts such as <code>person, car, chair</code>. Every instance of each concept gets its own matte, named after the prompt (<code>person_1</code>, <code>person_2</code>…), and those names carry into the EXR cryptomatte manifest. Objects entering later are picked up automatically. SAM 3 weights are gated on Hugging Face: accept the licence on the <code>facebook/sam3</code> model page and log in with <code>hf auth login</code> before first use</li>
+                    <li><strong>SAM2 Model</strong> (everything) — Large, Base+, Small or Tiny</li>
+                    <li><strong>Max Objects</strong> (everything) — objects detected on the first frame; up to 1.5× this many can be tracked over a clip as new objects appear</li>
+                    <li><strong>Min Area</strong> (everything) — smallest object kept, in pixels</li>
+                    <li><strong>Detail</strong> (everything, video) — <em>Parts</em> keeps face, hair, clothing and similar as separate mattes; <em>Whole objects</em> keeps one matte per object and is the steadiest choice</li>
+                    <li><strong>Re-detect every</strong> (everything, video) — how often the frame is searched again for objects that entered or re-appeared (default 20 frames, 0 = first frame only). A re-found object gets its old ID back</li>
                 </ul>
+                <p><strong>First Frame Only</strong> runs every enabled pass on frame 0 of a video as a quick check before committing to the full clip.</p>
 
                 <h3>Result Display</h3>
-                <p>Generated passes are shown as individual previews below the settings. Each pass can be inspected at full resolution before being passed to the <a href="#export-panel">Export Panel</a>.</p>
+                <p>The preview shows one pass at a time at full frame. A selector above it switches between <strong>Source</strong>, <strong>Depth</strong>, <strong>Normals</strong> and <strong>Cryptomatte</strong> — Source is available as soon as an input is loaded, and each pass appears once it has been generated. On video, switching passes keeps the playhead, so you can flick between passes on the same frame. Stills can be zoomed by hovering. When everything looks right, take the passes to the <a href="#export-panel">Export Panel</a>.</p>
             </div>
 
             <!-- Export Panel -->
@@ -2055,7 +2057,6 @@
                         <tr><td>VGGT</td><td>Multi-view 3D reconstruction</td></tr>
                         <tr><td>SAM2</td><td>Mask and cryptomatte <a href="#preprocessors">preprocessors</a></td></tr>
                         <tr><td>Depth Anything 3</td><td>Depth control passes and the depth AOV</td></tr>
-                        <tr><td>DSINE</td><td>Surface normals. Non-commercial weights</td></tr>
                     </tbody>
                 </table>
 
@@ -2636,8 +2637,9 @@
                     <tbody>
                         <tr><td><code>da3_mono_large</code></td><td>Monocular single-image depth — best general-purpose option</td></tr>
                         <tr><td><code>da3_metric_large</code></td><td>Metric depth in real-world meters — useful when absolute scale matters for compositing</td></tr>
-                        <tr><td><code>da3_large</code></td><td>Multi-view capable variant</td></tr>
-                        <tr><td><code>da3_giant</code></td><td>Largest and most accurate — slowest; useful for hero frames or difficult scenes</td></tr>
+                        <tr><td><code>da3_base</code></td><td>Multi-view variant (Apache 2.0) — steadiest on moving-camera video</td></tr>
+                        <tr><td><code>da3_large</code></td><td>Multi-view variant — non-commercial (CC BY-NC 4.0 weights)</td></tr>
+                        <tr><td><code>da3_giant</code></td><td>Largest multi-view variant — slowest; non-commercial (CC BY-NC 4.0 weights)</td></tr>
                     </tbody>
                 </table>
                 <p>The <code>inference_defaults.process_res</code> key (default: 1280) sets the resolution at which depth estimation runs. Increasing it improves accuracy but raises VRAM usage and processing time.</p>
@@ -2908,7 +2910,7 @@
             <!-- Licensing -->
             <div class="wiki-section" id="licensing">
                 <h2>Licensing &amp; Commercial Use</h2>
-                <p>FUK itself is MIT licensed. It is an orchestration layer — it ships no model weights of its own, and nearly everything that does the actual work is a third-party component with its own licence. <strong>Those licences are not all the same, and three of them prohibit commercial use.</strong></p>
+                <p>FUK itself is MIT licensed. It is an orchestration layer — it ships no model weights of its own, and nearly everything that does the actual work is a third-party component with its own licence. <strong>Those licences are not all the same, and a few of them restrict commercial use.</strong></p>
                 <p>The full audit lives in <code>THIRD_PARTY_LICENSES.md</code> in the repository root. This page is the summary.</p>
 
                 <h3>Restricted Components</h3>
@@ -2917,18 +2919,17 @@
                         <tr><th>Component</th><th>Used For</th><th>Licence</th><th>Paid Work</th></tr>
                     </thead>
                     <tbody>
-                        <tr><td>DSINE</td><td>Surface normals preprocessor</td><td>Imperial College London academic licence</td><td>No</td></tr>
                         <tr><td>VGGT-1B (weights)</td><td>3D reconstruction utility</td><td>CC-BY-NC-4.0</td><td>No</td></tr>
+                        <tr><td>DA3-LARGE / DA3-GIANT (weights)</td><td>Optional multi-view depth models (<code>da3_large</code>, <code>da3_giant</code>)</td><td>CC-BY-NC-4.0</td><td>No — labelled "non-commercial" in the UI</td></tr>
                         <tr><td>FLUX.2-dev</td><td>Image editing — alternative to Qwen-Image-Edit</td><td>FLUX [dev] Non-Commercial v2.0</td><td>Grey — see below</td></tr>
                     </tbody>
                 </table>
 
                 <h3>What "Non-Commercial" Means Here</h3>
                 <div class="wiki-warning">
-                    <p>For DSINE and VGGT the restriction attaches to <strong>what you use the tool for</strong>, not to whether you redistribute FUK. Never packaging or selling FUK does not exempt you. If you are paid for work whose pipeline included either, that is commercial use under the plain reading of these licences.</p>
+                    <p>For VGGT and the DA3-LARGE / GIANT weights the restriction attaches to <strong>what you use the tool for</strong>, not to whether you redistribute FUK. Never packaging or selling FUK does not exempt you. If you are paid for work whose pipeline included either, that is commercial use under the plain reading of these licences.</p>
                 </div>
-                <p>DSINE is the most explicit — its clause 2(b)(4) prohibits <em>"use of the Software to provide any service to an external organisation for which payment is received."</em> That is precisely the freelance and studio-work case.</p>
-                <p>Commercial paths exist: DSINE via <code>researchcontracts.engineering@imperial.ac.uk</code>, and VGGT via Meta.</p>
+                <p>Commercial paths: VGGT via Meta. For depth, the default <code>da3_mono_large</code>, plus <code>da3_metric_large</code> and <code>da3_base</code>, are Apache 2.0 and cover the same ground.</p>
 
                 <h3>FLUX Is a Special Case</h3>
                 <p>FLUX's licence is not a flat prohibition, and it is easy to read either way. Two clauses pull in opposite directions.</p>
@@ -2949,7 +2950,7 @@
                 <p>For a freelancer or small studio this is currently the most permissive frontier-class image model, and a better default than FLUX.2-dev for anything client-facing.</p>
 
                 <h3>A Clean-for-Hire Configuration</h3>
-                <p>All three restricted components are optional paths, not core infrastructure. The following configuration covers the entire pipeline with no non-commercial component in it:</p>
+                <p>All of the restricted components are optional paths, not core infrastructure. The following configuration covers the entire pipeline with no non-commercial component in it:</p>
                 <table class="wiki-table">
                     <thead>
                         <tr><th>Stage</th><th>Use</th><th>Instead Of</th></tr>
@@ -2958,9 +2959,9 @@
                         <tr><td>Image generation</td><td>Qwen-Image (Apache 2.0), or Krea 2 (free under $1M revenue)</td><td>—</td></tr>
                         <tr><td>Image editing</td><td>Qwen-Image-Edit 2511 (Apache 2.0)</td><td>FLUX.2-dev</td></tr>
                         <tr><td>Video generation</td><td>Wan 2.2 (Apache 2.0)</td><td>—</td></tr>
-                        <tr><td>Depth</td><td>Depth-Anything-3 (Apache 2.0)</td><td>—</td></tr>
-                        <tr><td>Normals</td><td>DA3-derived normals (Apache 2.0)</td><td>DSINE</td></tr>
-                        <tr><td>Cryptomattes</td><td>SAM 2.1 (Apache 2.0)</td><td>—</td></tr>
+                        <tr><td>Depth</td><td>Depth-Anything-3 mono / metric / base (Apache 2.0)</td><td>DA3-LARGE / GIANT</td></tr>
+                        <tr><td>Normals</td><td>DA3-derived normals (Apache 2.0)</td><td>—</td></tr>
+                        <tr><td>Cryptomattes</td><td>SAM 2.1 (Apache 2.0), or SAM 3 for named concepts (SAM License — commercial use permitted)</td><td>—</td></tr>
                         <tr><td>3D reconstruction</td><td>TRELLIS (MIT)</td><td>VGGT</td></tr>
                         <tr><td>Upscaling</td><td>Real-ESRGAN (BSD-3), SeedVR2 (Apache 2.0)</td><td>—</td></tr>
                         <tr><td>Interpolation</td><td>FILM (Apache 2.0)</td><td>—</td></tr>

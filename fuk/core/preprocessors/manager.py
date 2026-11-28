@@ -254,9 +254,10 @@ class PreprocessorManager:
                 "da2_vit_large": DepthModel.DEPTH_ANYTHING_V2,
                 "da3_mono_large": DepthModel.DA3_MONO_LARGE,
                 "da3_metric_large": DepthModel.DA3_METRIC_LARGE,
+                "da3_base": DepthModel.DA3_BASE,
                 "da3_large": DepthModel.DA3_LARGE,
                 "da3_giant": DepthModel.DA3_GIANT,
-                "midas": DepthModel.MIDAS,
+                "midas": DepthModel.MIDAS_LARGE,
             }
             model = model_map.get(model_name, DepthModel.DA3_MONO_LARGE)
         
@@ -323,7 +324,7 @@ class PreprocessorManager:
         Args:
             image_path: Input image
             output_path: Output path
-            method: 'from_depth' (fast) or 'dsine' (quality)
+            method: 'from_depth' (the only method)
             depth_model: Which depth model to use (for from_depth method)
             space: Normal space ('tangent', 'world', 'object')
             flip_y: Flip Y component
@@ -346,7 +347,6 @@ class PreprocessorManager:
             method_map = {
                 "depth_gradient": NormalsMethod.FROM_DEPTH,
                 "from_depth": NormalsMethod.FROM_DEPTH,
-                "dsine": NormalsMethod.DSINE,
             }
             method = method_map.get(method_name, NormalsMethod.FROM_DEPTH)
         

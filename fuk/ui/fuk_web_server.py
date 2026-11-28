@@ -804,30 +804,6 @@ class GenerationStatus(BaseModel):
     error: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
 
-class PreprocessRequest(BaseModel):
-    image_path: str
-    method: str  # 'canny', 'openpose', 'depth'
-    
-    # Canny parameters
-    low_threshold: int = 100
-    high_threshold: int = 200
-    canny_invert: bool = False
-    blur_kernel: int = 3
-    
-    # OpenPose parameters
-    detect_body: bool = True
-    detect_hand: bool = False
-    detect_face: bool = False
-    
-    # Depth parameters
-    depth_model: str = "da3_mono_large"
-    depth_invert: bool = False
-    depth_normalize: bool = True
-    depth_range_min: float = 0.0
-    depth_range_max: float = 1.0
-    depth_process_res: Optional[int] = None    # None = use DA3 config default
-    depth_process_res_method: Optional[str] = None
-
 # ============================================================================
 # Progress Tracking
 # ============================================================================
@@ -2363,380 +2339,6 @@ async def generate_blend_template(request: BlendTemplateRequest):
 
 
 # ============================================================================
-# PreProcessors
-# ============================================================================
-
-class PreprocessRequest(BaseModel):
-    image_path: str
-    method: str  # 'canny', 'openpose', 'depth', 'normals', 'crypto'
-    
-    # Canny parameters
-    low_threshold: int = 100
-    high_threshold: int = 200
-    canny_invert: bool = False
-    blur_kernel: int = 3
-    
-    # OpenPose parameters
-    detect_body: bool = True
-    detect_hand: bool = False
-    detect_face: bool = False
-
-    # Depth Parameters 
-    depth_model: str = "da3_mono_large"  # Changed from depth_anything_v2
-    depth_invert: bool = False
-    depth_normalize: bool = True
-    depth_range_min: float = 0.0
-    depth_range_max: float = 1.0
-    
-    # Normals parameters
-    normals_method: str = "from_depth"  # 'from_depth' or 'dsine'
-    normals_depth_model: str = "da3_mono_large"  # Changed from depth_anything_v2
-    normals_space: str = "tangent"  # 'tangent', 'world', 'object'
-    normals_flip_y: bool = False
-    normals_flip_x: bool = False
-    normals_intensity: float = 1.0
-
-    # Crypto/SAM parameters
-    crypto_model: str = "sam2_hiera_large"  # 'sam2_hiera_tiny', 'sam2_hiera_small', 'sam2_hiera_base_plus', 'sam2_hiera_large'
-    crypto_max_objects: int = 50
-    crypto_min_area: int = 500
-    crypto_output_mode: str = "id_matte"  # 'id_matte', 'layers', 'both'
-
-
-
-@app.post("/api/preprocess")
-async def preprocess_image(request: PreprocessRequest):
-    """
-    Run a preprocessing method on an image
-    
-    Supported methods:
-    - canny: Edge detection
-    - openpose: Pose keypoints
-    - depth: Depth estimation
-    """
-    
-    try:
-        # Resolve input path (handles URL paths from cache)
-        input_path = resolve_input_path(request.image_path)
-        
-        if input_path is None:
-            raise HTTPException(status_code=400, detail="No image path provided")
-        
-        if not input_path.exists():
-            raise HTTPException(status_code=404, detail=f"Image not found: {request.image_path} (resolved to: {input_path})")
-        
-        print(f"\n{'='*60}", flush=True)
-        print(f"Preprocessing: {request.method}", flush=True)
-        print(f"Input (requested): {request.image_path}", flush=True)
-        print(f"Input (resolved): {input_path}", flush=True)
-        print(f"{'='*60}\n", flush=True)
-        
-        # Create generation directory in project cache
-        gen_dir = get_generation_output_dir(f"preprocess_{request.method}")
-        
-        # Copy source image for reference
-        import shutil
-        shutil.copy(input_path, gen_dir / "source.png")
-        
-        # Generate output path
-        output_path = gen_dir / "processed.png"
-        
-        # Run preprocessing
-        if request.method == "canny":
-            result = preprocessor_manager.canny(
-                image_path=input_path,
-                output_path=output_path,
-                low_threshold=request.low_threshold,
-                high_threshold=request.high_threshold,
-                invert=request.canny_invert,
-                blur_kernel=request.blur_kernel,
-            )
-        
-        elif request.method == "openpose":
-            result = preprocessor_manager.openpose(
-                image_path=input_path,
-                output_path=output_path,
-                detect_body=request.detect_body,
-                detect_hand=request.detect_hand,
-                detect_face=request.detect_face,
-            )
-        
-        elif request.method == "depth":
-            # Map string to enum
-            depth_model_map = {
-                # DA3 models (new)
-                "da3_mono_large": DepthModel.DA3_MONO_LARGE,
-                "da3_metric_large": DepthModel.DA3_METRIC_LARGE,
-                "da3_large": DepthModel.DA3_LARGE,
-                "da3_giant": DepthModel.DA3_GIANT,
-                # V2
-                "depth_anything_v2": DepthModel.DEPTH_ANYTHING_V2,
-                # MiDaS
-                "midas_small": DepthModel.MIDAS_SMALL,
-                "midas_large": DepthModel.MIDAS_LARGE,
-                # ZoeDepth
-                "zoedepth": DepthModel.ZOEDEPTH,
-                # Backwards compatibility
-                "depth_anything_v3": DepthModel.DA3_MONO_LARGE,
-            }
-            
-            depth_model = depth_model_map.get(
-                request.depth_model,
-                DepthModel.DA3_MONO_LARGE
-            )
-            
-            result = preprocessor_manager.depth(
-                image_path=input_path,
-                output_path=output_path,
-                model=depth_model,
-                invert=request.depth_invert,
-                normalize=request.depth_normalize,
-                range_min=request.depth_range_min,
-                range_max=request.depth_range_max,
-            )
-
-        elif request.method == "normals":
-            # Map strings to enums
-            normals_method_map = {
-                "from_depth": NormalsMethod.FROM_DEPTH,
-                "dsine": NormalsMethod.DSINE,
-            }
-            depth_model_map = {
-                "midas_small": DepthModel.MIDAS_SMALL,
-                "midas_large": DepthModel.MIDAS_LARGE,
-                "depth_anything_v2": DepthModel.DEPTH_ANYTHING_V2,
-                "depth_anything_v3": DepthModel.DEPTH_ANYTHING_V3,
-                "da3_mono_large":     DepthModel.DA3_MONO_LARGE,
-                "da3_metric_large":   DepthModel.DA3_METRIC_LARGE,
-                "da3_large":          DepthModel.DA3_LARGE,
-                "da3_giant":          DepthModel.DA3_GIANT,
-                "zoedepth": DepthModel.ZOEDEPTH,
-            }
-            
-            normals_method = normals_method_map.get(
-                request.normals_method,
-                NormalsMethod.FROM_DEPTH
-            )
-            depth_model = depth_model_map.get(
-                request.normals_depth_model,
-                DepthModel.DA3_MONO_LARGE
-            )
-            
-            result = preprocessor_manager.normals(
-                image_path=input_path,
-                output_path=output_path,
-                method=normals_method,
-                depth_model=depth_model,
-                space=request.normals_space,
-                flip_y=request.normals_flip_y,
-                flip_x=request.normals_flip_x,
-                intensity=request.normals_intensity,
-            )
-        
-        elif request.method == "crypto":
-            # Map string to enum
-            sam_model_map = {
-                "sam2_hiera_tiny": SAMModel.TINY,
-                "sam2_hiera_small": SAMModel.SMALL,
-                "sam2_hiera_base_plus": SAMModel.BASE,
-                "sam2_hiera_large": SAMModel.LARGE,
-            }
-            
-            sam_model = sam_model_map.get(
-                request.crypto_model,
-                SAMModel.LARGE
-            )
-            
-            result = preprocessor_manager.crypto(
-                image_path=input_path,
-                output_path=output_path,
-                model=sam_model,
-                max_objects=request.crypto_max_objects,
-                min_area=request.crypto_min_area,
-                output_mode=request.crypto_output_mode,
-            )
-
-        else:
-            raise HTTPException(status_code=400, detail=f"Unknown method: {request.method}")
-        
-        # Save metadata
-        save_generation_metadata(
-            gen_dir=gen_dir,
-            prompt=f"Preprocessor: {request.method}",
-            model=request.method,
-            seed=None,
-            image_size=(0, 0),
-            source_image=str(request.image_path),
-            parameters=result.get("parameters", {}),
-        )
-        
-        # Generate thumbnail for preview in history
-        output_path = Path(result["output_path"])
-        thumbnail_path = gen_dir / "thumbnail.jpg"
-        
-        try:
-            from PIL import Image
-            with Image.open(output_path) as img:
-                # Create thumbnail maintaining aspect ratio
-                img.thumbnail((400, 400), Image.Resampling.LANCZOS)
-                img.save(thumbnail_path, "JPEG", quality=85)
-        except Exception as e:
-            print(f"[Preprocess] Failed to generate thumbnail: {e}")
-        
-        # Convert output path to project-relative URL
-        output_path = Path(result["output_path"])
-        result["url"] = get_project_relative_url(output_path)
-        
-        # Clear preprocessor cache to free VRAM
-        # For demo/testing - remove if you want models to stay cached for fast iteration
-        preprocessor_manager.clear_caches([request.method])
-        clear_vram(full=True)
-        
-        return result
-        
-    except Exception as e:
-        print(f"Preprocessing failed: {e}")
-        import traceback
-        traceback.print_exc()
-        # Clear on error too
-        preprocessor_manager.clear_caches([request.method])
-        clear_vram(full=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/api/preprocess/models")
-async def get_preprocessor_models():
-    """Get available preprocessor models and their info"""
-    return {
-        "canny": {
-            "name": "Canny Edge Detection",
-            "description": "Clean edge detection using Canny algorithm",
-            "parameters": {
-                "low_threshold": {"type": "int", "default": 1, "min": 0, "max": 40},
-                "high_threshold": {"type": "int", "default": 20, "min": 0, "max": 40},
-                "invert": {"type": "bool", "default": False},
-                "blur_kernel": {"type": "int", "default": 3, "min": 0, "max": 15, "step": 2},
-            }
-        },
-        "openpose": {
-            "name": "OpenPose",
-            "description": "Human pose keypoint detection",
-            "parameters": {
-                "detect_body": {"type": "bool", "default": True},
-                "detect_hand": {"type": "bool", "default": False},
-                "detect_face": {"type": "bool", "default": False},
-            }
-        },
-        "depth": {
-            "name": "Depth Estimation",
-            "description": "Monocular depth estimation for Z-depth AOV",
-            "models": {
-                "midas_small": "MiDaS Small (Fast)",
-                "midas_large": "MiDaS Large (Balanced)",
-                "depth_anything_v2": "Depth Anything V2 (SOTA)",
-                "depth_anything_v3": "Depth Anything V3 (Latest)",
-                "zoedepth": "ZoeDepth (Metric)",
-            },
-            "parameters": {
-                "invert": {"type": "bool", "default": False},
-                "normalize": {"type": "bool", "default": True},
-                "range_min": {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0},
-                "range_max": {"type": "float", "default": 1.0, "min": 0.0, "max": 1.0},
-            }
-        },
-        "normals": {
-            "name": "Normal Map",
-            "description": "Surface normal estimation for relighting",
-            "methods": {
-                "from_depth": "From Depth (Fast, uses depth model)",
-                "dsine": "DSINE (Dedicated model, better quality)",
-            },
-            "depth_models": {
-                "midas_small": "MiDaS Small (Fast)",
-                "midas_large": "MiDaS Large (Balanced)",
-                "depth_anything_v2": "Depth Anything V2 (SOTA)",
-                "depth_anything_v3": "Depth Anything V3 (Latest)",
-                "zoedepth": "ZoeDepth (Metric)",
-            },
-            "parameters": {
-                "space": {
-                    "type": "select",
-                    "default": "tangent",
-                    "options": ["tangent", "world", "object"]
-                },
-                "flip_y": {"type": "bool", "default": False, "description": "Flip Y for DirectX convention"},
-                "flip_x": {"type": "bool", "default": False},
-                "intensity": {"type": "float", "default": 1.0, "min": 0.1, "max": 5.0, "description": "Normal strength (depth-derived only)"},
-            }
-        },
-        "crypto": {
-            "name": "Cryptomatte",
-            "description": "Instance segmentation for per-object mattes (uses SAM2)",
-            "models": {
-                "sam2_hiera_tiny": "SAM2 Tiny (Fast, ~39MB)",
-                "sam2_hiera_small": "SAM2 Small (Balanced, ~46MB)",
-                "sam2_hiera_base_plus": "SAM2 Base+ (Good, ~81MB)",
-                "sam2_hiera_large": "SAM2 Large (Best, ~224MB)",
-            },
-            "parameters": {
-                "max_objects": {"type": "int", "default": 50, "min": 1, "max": 200},
-                "min_area": {"type": "int", "default": 500, "min": 100, "max": 10000, "description": "Minimum mask size in pixels"},
-                "output_mode": {
-                    "type": "select",
-                    "default": "id_matte",
-                    "options": ["id_matte", "layers", "both"],
-                    "descriptions": {
-                        "id_matte": "Single colored ID visualization",
-                        "layers": "Individual mask files per object",
-                        "both": "Both outputs"
-                    }
-                },
-            }
-        },
-    }
-
-
-@app.post("/api/preprocess/clear-cache")
-async def clear_preprocessor_cache(models: Optional[List[str]] = None):
-    """
-    Clear preprocessor model caches to free VRAM
-    
-    Args:
-        models: List of model types to clear ('depth', 'normals', 'crypto', 'openpose', 'canny')
-               If None or empty, clears ALL cached models.
-    
-    Returns:
-        Dict with VRAM stats after clearing
-    """
-    import torch
-    
-    try:
-        # Clear specified or all caches
-        preprocessor_manager.clear_caches(models if models else None)
-        
-        # Get VRAM stats
-        if accel.is_accelerated():
-            allocated = accel.memory_allocated() / (1024**3)
-            reserved = accel.memory_reserved() / (1024**3)
-            total = accel.total_memory() / (1024**3)
-        else:
-            allocated = reserved = total = 0
-        
-        return {
-            "success": True,
-            "cleared": models if models else ["all"],
-            "vram": {
-                "allocated_gb": round(allocated, 2),
-                "reserved_gb": round(reserved, 2),
-                "total_gb": round(total, 2),
-                "free_gb": round(total - reserved, 2),
-            }
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ============================================================================
 # Post-Processing Endpoints
 # ============================================================================
 
@@ -3125,7 +2727,7 @@ class PreprocessRequest(BaseModel):
     depth_process_res_method: Optional[str] = None
 
     # Normals parameters
-    normals_method: str = "from_depth"  # 'from_depth' or 'dsine'
+    normals_method: str = "from_depth"  # only from_depth remains
     normals_depth_model: str = "da3_mono_large"
     normals_space: str = "tangent"  # 'tangent', 'world', 'object'
     normals_flip_y: bool = False
@@ -3206,6 +2808,7 @@ async def preprocess_image(request: PreprocessRequest):
                 "depth_anything_v3":  DepthModel.DEPTH_ANYTHING_V3,
                 "da3_mono_large":     DepthModel.DA3_MONO_LARGE,
                 "da3_metric_large":   DepthModel.DA3_METRIC_LARGE,
+                "da3_base":   DepthModel.DA3_BASE,
                 "da3_large":          DepthModel.DA3_LARGE,
                 "da3_giant":          DepthModel.DA3_GIANT,
                 "zoedepth":           DepthModel.ZOEDEPTH,
@@ -3232,7 +2835,6 @@ async def preprocess_image(request: PreprocessRequest):
             # Map strings to enums
             normals_method_map = {
                 "from_depth": NormalsMethod.FROM_DEPTH,
-                "dsine": NormalsMethod.DSINE,
             }
             depth_model_map = {
                 "midas_small": DepthModel.MIDAS_SMALL,
@@ -3241,6 +2843,7 @@ async def preprocess_image(request: PreprocessRequest):
                 "depth_anything_v3": DepthModel.DEPTH_ANYTHING_V3,
                 "da3_mono_large":     DepthModel.DA3_MONO_LARGE,
                 "da3_metric_large":   DepthModel.DA3_METRIC_LARGE,
+                "da3_base":   DepthModel.DA3_BASE,
                 "da3_large":          DepthModel.DA3_LARGE,
                 "da3_giant":          DepthModel.DA3_GIANT,
                 "zoedepth": DepthModel.ZOEDEPTH,
@@ -3303,8 +2906,18 @@ async def preprocess_image(request: PreprocessRequest):
             parameters=result.get("parameters", {}),
         )
         
-        # Convert output path to project-relative URL
         output_path = Path(result["output_path"])
+
+        # Thumbnail for the history pane
+        try:
+            from PIL import Image
+            with Image.open(output_path) as img:
+                img.thumbnail((400, 400), Image.Resampling.LANCZOS)
+                img.convert("RGB").save(gen_dir / "thumbnail.jpg", "JPEG", quality=85)
+        except Exception as e:
+            print(f"[Preprocess] Failed to generate thumbnail: {e}")
+
+        # Convert output path to project-relative URL
         result["url"] = get_project_relative_url(output_path)
         
         # Clear preprocessor cache to free VRAM
@@ -3368,7 +2981,6 @@ async def get_preprocessor_models():
             "description": "Surface normal estimation for relighting",
             "methods": {
                 "from_depth": "From Depth (Fast, uses depth model)",
-                "dsine": "DSINE (Dedicated model, better quality)",
             },
             "depth_models": {
                 "midas_small": "MiDaS Small (Fast)",
@@ -3415,6 +3027,46 @@ async def get_preprocessor_models():
     }
 
 
+@app.post("/api/preprocess/clear-cache")
+async def clear_preprocessor_cache(models: Optional[List[str]] = None):
+    """
+    Clear preprocessor model caches to free VRAM
+    
+    Args:
+        models: List of model types to clear ('depth', 'normals', 'crypto', 'openpose', 'canny')
+               If None or empty, clears ALL cached models.
+    
+    Returns:
+        Dict with VRAM stats after clearing
+    """
+    import torch
+    
+    try:
+        # Clear specified or all caches
+        preprocessor_manager.clear_caches(models if models else None)
+        
+        # Get VRAM stats
+        if accel.is_accelerated():
+            allocated = accel.memory_allocated() / (1024**3)
+            reserved = accel.memory_reserved() / (1024**3)
+            total = accel.total_memory() / (1024**3)
+        else:
+            allocated = reserved = total = 0
+        
+        return {
+            "success": True,
+            "cleared": models if models else ["all"],
+            "vram": {
+                "allocated_gb": round(allocated, 2),
+                "reserved_gb": round(reserved, 2),
+                "total_gb": round(total, 2),
+                "free_gb": round(total - reserved, 2),
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ============================================================================
 # Layers (Batch AOV Generation)
 # ============================================================================
@@ -3443,11 +3095,14 @@ class LayersRequest(BaseModel):
     normals_space: str = "tangent"
     normals_flip_y: bool = False
     normals_intensity: float = 1.0
+    normals_fov_deg: float = 60.0
     
     # Crypto settings
     crypto_model: str = "sam2_hiera_large"
     crypto_max_objects: int = 50
     crypto_min_area: int = 500
+    crypto_mode: str = "auto"      # 'auto' (SAM2) or 'concepts' (SAM 3)
+    crypto_concepts: str = ""      # comma-separated prompts for concepts mode
 
 
 @app.post("/api/layers/generate")
@@ -3498,6 +3153,7 @@ async def generate_layers(request: LayersRequest):
                     "depth_anything_v3": DepthModel.DEPTH_ANYTHING_V3,
                     "da3_mono_large": DepthModel.DA3_MONO_LARGE,
                     "da3_metric_large": DepthModel.DA3_METRIC_LARGE,
+                    "da3_base": DepthModel.DA3_BASE,
                     "da3_large": DepthModel.DA3_LARGE,
                     "da3_giant": DepthModel.DA3_GIANT,
                     "zoedepth": DepthModel.ZOEDEPTH,
@@ -3531,7 +3187,6 @@ async def generate_layers(request: LayersRequest):
                 
                 normals_method_map = {
                     "from_depth": NormalsMethod.FROM_DEPTH,
-                    "dsine": NormalsMethod.DSINE,
                 }
                 depth_model_map = {
                     "midas_small": DepthModel.MIDAS_SMALL,
@@ -3540,6 +3195,7 @@ async def generate_layers(request: LayersRequest):
                     "depth_anything_v3": DepthModel.DEPTH_ANYTHING_V3,
                     "da3_mono_large": DepthModel.DA3_MONO_LARGE,
                     "da3_metric_large": DepthModel.DA3_METRIC_LARGE,
+                    "da3_base": DepthModel.DA3_BASE,
                     "da3_large": DepthModel.DA3_LARGE,
                     "da3_giant": DepthModel.DA3_GIANT,
                     "zoedepth": DepthModel.ZOEDEPTH,
@@ -3553,6 +3209,7 @@ async def generate_layers(request: LayersRequest):
                     space=request.normals_space,
                     flip_y=request.normals_flip_y,
                     intensity=request.normals_intensity,
+                    fov_deg=request.normals_fov_deg,
                 )
                 
                 results["layers"]["normals"] = {
@@ -3578,14 +3235,24 @@ async def generate_layers(request: LayersRequest):
                     "sam2_hiera_large": SAMModel.LARGE,
                 }
                 
-                crypto_result = preprocessor_manager.crypto(
-                    image_path=input_path,
-                    output_path=gen_dir / "crypto.png",
-                    model=sam_model_map.get(request.crypto_model, SAMModel.LARGE),
-                    max_objects=request.crypto_max_objects,
-                    min_area=request.crypto_min_area,
-                    output_mode="id_matte",
-                )
+                if request.crypto_mode == "concepts":
+                    from core.preprocessors.crypto import CryptoPreprocessor
+                    cp = CryptoPreprocessor(model_size=sam_model_map.get(request.crypto_model, SAMModel.LARGE))
+                    try:
+                        crypto_result = cp.process_concepts_image(
+                            input_path, gen_dir / "crypto.png", request.crypto_concepts
+                        )
+                    finally:
+                        cp.unload()
+                else:
+                    crypto_result = preprocessor_manager.crypto(
+                        image_path=input_path,
+                        output_path=gen_dir / "crypto.png",
+                        model=sam_model_map.get(request.crypto_model, SAMModel.LARGE),
+                        max_objects=request.crypto_max_objects,
+                        min_area=request.crypto_min_area,
+                        output_mode="id_matte",
+                    )
                 
                 results["layers"]["crypto"] = {
                     "url": get_project_relative_url(Path(crypto_result["output_path"])),
@@ -3637,7 +3304,7 @@ async def get_layers_capabilities():
                 "name": "Normals",
                 "description": "Surface orientation for relighting",
                 "available": True,
-                "requirements": ["Depth model (for from_depth) or DSINE"],
+                "requirements": ["Depth-Anything-3 depth model"],
             },
             "crypto": {
                 "name": "Cryptomatte",

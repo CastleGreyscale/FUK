@@ -25,14 +25,13 @@ FUK is built as a modular, extensible pipeline that orchestrates specialized AI 
   │      │      │      │      │      │      │
   ▼      ▼      ▼      ▼      ▼      ▼      ▼
 ┌────┐ ┌────┐ ┌────┐ ┌────┐ ┌────┐ ┌────┐ ┌────┐
-│ DS │ │DA3 │ │SAM2│ │DSIN│ │FILM│ │ RE │ │... │  Vendor Layer
-│    │ │    │ │    │ │E ⚠ │ │    │ │GAN │ │    │  (External Models)
+│ DS │ │DA3 │ │SAM2│ │SVR2│ │FILM│ │ RE │ │... │  Vendor Layer
+│    │ │    │ │    │ │    │ │    │ │GAN │ │    │  (External Models)
 └────┘ └────┘ └────┘ └────┘ └────┘ └────┘ └────┘
 
 DS = DiffSynth-Studio (Qwen, Wan generation)
 DA3 = Depth-Anything-V3 (monocular depth + normals)
-SAM2 = Segment Anything 2 (cryptomattes)
-DSINE = Surface normals estimation      ⚠ non-commercial
+SAM2 = Segment Anything 2 (cryptomattes; SAM 3 text concepts via transformers)
 FILM = Frame interpolation (Google FILM)
 REGAN = Real-ESRGAN upscaling
 SVR2 = SeedVR2 temporal video restoration
@@ -76,9 +75,9 @@ FUK treats AI generation as source material that enters a professional pipeline,
 - Latent-space operations and caching
 
 **Preprocessing:**
-- Depth: Depth-Anything-V3 (mono/stereo, indoor/outdoor variants)
-- Cryptomatte: SAM2 segmentation with automatic mask ID generation
-- Normals: DSINE surface normal estimation
+- Depth: Depth-Anything-V3 (mono, metric and multi-view variants), temporally aligned on video
+- Cryptomatte: SAM2 automatic segmentation with re-detection, or SAM 3 named concepts ("person, car")
+- Normals: derived from Depth-Anything-V3 depth
 - Pose: OpenPose (body, hands, face)
 - Edge: Canny edge detection
 - Batch video processing with temporal consistency
@@ -168,7 +167,7 @@ The setup script handles:
 - A Python 3.12 virtual environment in `./venv` (set `FUK_VENV=name` to build a second one beside it)
 - PyTorch 2.13 for CUDA 13.2 (`FUK_TORCH_INDEX` picks another CUDA build)
 - Python dependencies from pyproject.toml
-- Vendor repository cloning (DiffSynth-Studio, Depth-Anything-3, SAM2, DSINE) at pinned commits, plus FUK's patches to DiffSynth-Studio and Depth-Anything-3
+- Vendor repository cloning (DiffSynth-Studio, Depth-Anything-3, SAM2) at pinned commits, plus FUK's patches to DiffSynth-Studio and Depth-Anything-3
 - Vendor package installation
 - SAM2 checkpoint downloads
 - Frontend dependencies (npm/bun)
@@ -190,7 +189,6 @@ mkdir fuk\vendor
 git clone https://github.com/modelscope/DiffSynth-Studio.git fuk/vendor/DiffSynth-Studio
 git clone https://github.com/ByteDance-Seed/Depth-Anything-3.git fuk/vendor/Depth-Anything-3
 git clone https://github.com/facebookresearch/segment-anything-2 fuk/vendor/segment-anything-2
-git clone https://github.com/baegwangbin/DSINE.git fuk/vendor/DSINE
 
 # Install vendor packages
 pip install -e ./fuk/vendor/DiffSynth-Studio
@@ -569,14 +567,13 @@ The short version:
 
 | Component | Used for | Licence | Paid work? |
 |---|---|---|---|
-| **DSINE** | Surface normals preprocessor | Imperial College academic | ❌ No |
 | **VGGT-1B** *(weights)* | 3D reconstruction utility | CC-BY-NC-4.0 | ❌ No |
 | **FLUX.2-dev** | Image editing — alternative to Qwen-Image-Edit | FLUX [dev] Non-Commercial v2.0 | ⚠️ Grey — see below |
 
-For DSINE and VGGT the restriction attaches to *what you use the tool for*, not
-to whether you redistribute FUK. If you are paid for work whose pipeline
-included either, that is commercial use — DSINE's clause 2(b)(4) names the case
-explicitly.
+For VGGT the restriction attaches to *what you use the tool for*, not to
+whether you redistribute FUK. If you are paid for work whose pipeline included
+it, that is commercial use. The same goes for the DA3-LARGE and DA3-GIANT depth
+weights (CC BY-NC 4.0), which the UI labels "non-commercial".
 
 **FLUX is genuinely ambiguous, not a flat no.** Its licence permits commercial
 use of *Outputs* outright, while restricting use of the *Model* to

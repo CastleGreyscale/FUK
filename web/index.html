@@ -130,7 +130,7 @@
                 <div><span>crypto_object</span><span>R G B A</span></div>
                 <div><span>crypto_material</span><span>R G B A</span></div>
             </div>
-            <p class="fine" style="margin-top:1rem">The demo uses a toy ray-traced scene. FUK's passes are estimated from a finished image by inference models, so treat critical passes as a starting point. <a href="./wiki.html#aovs">What to expect &rarr;</a></p>
+            <p class="fine" style="margin-top:1rem">The demo uses a toy ray-traced scene. FUK estimates its passes from the finished image, stabilised frame to frame on video. <a href="./wiki.html#aovs">How the passes are made &rarr;</a></p>
         </div>
 
         <div class="demo reveal" id="aov-demo">
@@ -321,9 +321,9 @@
             <div class="lane">
                 <h3>Passes <span>●</span></h3>
                 <ul>
-                    <li><b>Depth-Anything-V3</b><span>depth · mono &amp; stereo</span></li>
+                    <li><b>Depth-Anything-V3</b><span>depth &amp; normals · temporally stable</span></li>
                     <li><b>SAM2</b><span>segmentation &rarr; cryptomatte</span></li>
-                    <li><b>DSINE</b><span class="nc">surface normals · non-commercial</span></li>
+                    <li><b>SAM 3</b><span>named concepts &rarr; cryptomatte</span></li>
                     <li><b>OpenPose · Canny</b><span>pose &amp; edge control</span></li>
                 </ul>
             </div>
@@ -339,7 +339,7 @@
             </div>
         </div>
         <div class="lineup-foot">
-            <p class="fine">Using it for paid work? Most components are commercially usable; DSINE, VGGT and FLUX.2-dev need a closer look. <a href="./wiki.html#licensing">Licensing &amp; commercial use &rarr;</a></p>
+            <p class="fine">Using it for paid work? Most components are commercially usable; VGGT, FLUX.2-dev and the large DA3 depth models need a closer look. <a href="./wiki.html#licensing">Licensing &amp; commercial use &rarr;</a></p>
             <p class="fine"><a href="./wiki.html#image-generation">Full model notes &rarr;</a></p>
         </div>
     </div>
@@ -393,7 +393,7 @@
         <div class="status reveal">
             <img src="./images/under-construction90s-90s.webp" alt="Under construction">
             <div>
-                <p>Core functionality works and the app is stable. AOV outputs still need refinement, and it needs beta testers.</p>
+                <p>Core functionality works and the app is stable, AOV passes included. It needs beta testers.</p>
                 <p>Contributions, testers and suggestions are very welcome. Open an issue on GitHub or get in touch.</p>
             </div>
         </div>
@@ -402,7 +402,6 @@
             <div class="col now reveal">
                 <h3>Now</h3>
                 <ul>
-                    <li>AOV quality improvements</li>
                     <li>Quality of life improvements</li>
                     <li>Speed &amp; optimization</li>
                     <li>ArtCraft Bridge</li>

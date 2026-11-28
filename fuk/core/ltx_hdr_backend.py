@@ -516,7 +516,17 @@ def convert_to_hdr(
 
     # Absolute, because the subprocess runs with cwd=_ENGINE_DIR.
     input_path = Path(input_path).resolve()
+    # Returned paths stay in the caller's spelling (absolute, symlinks kept):
+    # on a pod ~ is a symlink into /workspace, and resolved paths fall outside
+    # the project cache root, so they can't be turned into URLs or pulled back.
+    caller_dir = Path(os.path.abspath(Path(output_path).expanduser())).parent
     output_path = Path(output_path).resolve()
+
+    def _as_caller(p: Path) -> Path:
+        try:
+            return caller_dir / Path(p).relative_to(output_path.parent)
+        except ValueError:
+            return Path(p)
     if not input_path.exists():
         raise FileNotFoundError(f"Input video not found: {input_path}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -610,10 +620,10 @@ def convert_to_hdr(
         "method": "ltx_hdr",
         "memory_rung": rung["name"],
         "exr_colorspace": exr_colorspace,
-        "exr_dir": str(exr_dir) if exr_dir else None,
+        "exr_dir": str(_as_caller(exr_dir)) if exr_dir else None,
         "exr_frames": exr_frames,
-        "hlg_path": str(output_path),
-        "preview_path": str(preview) if preview else None,
+        "hlg_path": str(_as_caller(output_path)),
+        "preview_path": str(_as_caller(preview)) if preview else None,
         "frame_count": result["frames"],
         "padded_frames": result["generated_frames"] - result["frames"],
         "fps": result["fps"],
