@@ -5,7 +5,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { CheckCircle, Download, AlertCircle, Film, Folder, FolderPlus } from '../components/Icons';
+import { CheckCircle, Download, AlertCircle, Film, Folder } from '../components/Icons';
 import InlineImageInput from '../components/InlineImageInput';
 import ZoomableImage from '../components/ZoomableImage';
 import GenerationModal from '../components/GenerationModal';
@@ -123,9 +123,6 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
   };
 
   // UI state
-  const [newFolderName, setNewFolderName] = useState('');
-  const [showNewFolder, setShowNewFolder] = useState(false);
-  const [newFolderError, setNewFolderError] = useState(null);
   const [exportResult, setExportResult] = useState(null);
   const [localError, setLocalError] = useState(null);  // For validation errors only
 
@@ -252,35 +249,6 @@ const {
     }
   };
 
-  // Create a new subfolder inside the current export path
-  const handleCreateFolder = async () => {
-    if (!newFolderName.trim()) return;
-    setNewFolderError(null);
-    try {
-      const response = await fetch(`${API_URL}/project/create-folder`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          parent: settings.exportPath || null,
-          name: newFolderName.trim(),
-        }),
-      });
-      const data = await response.json();
-      if (data.path) {
-        updateSettings({ exportPath: data.path });
-        if (project?.updateLastState) {
-          project.updateLastState({ lastExportDir: data.path });
-        }
-        setNewFolderName('');
-        setShowNewFolder(false);
-      } else {
-        setNewFolderError(data.detail || 'Failed to create folder');
-      }
-    } catch (err) {
-      setNewFolderError(err.message);
-    }
-  };
-  
   const handleExport = async () => {
     if (!layers.beauty && !layers.depth && !layers.normals && !layers.crypto) {
       setLocalError('Please add at least one layer to export');
@@ -458,6 +426,11 @@ const {
                   Total size: {exportResult.total_size_mb.toFixed(2)} MB
                 </p>
               )}
+              {exportResult.beauty_source === 'hdr_exr' && (
+                <p className="fuk-text-sm fuk-text-muted">
+                  Beauty from the SDR → HDR EXR sequence (no latent)
+                </p>
+              )}
             </div>
           )}
           
@@ -587,41 +560,7 @@ const {
                 >
                   <Folder className="fuk-icon fuk-icon--md" />
                 </button>
-                <button
-                  className="fuk-btn fuk-btn-secondary"
-                  onClick={() => { setShowNewFolder(v => !v); setNewFolderError(null); setNewFolderName(''); }}
-                  disabled={exporting}
-                  title="Create new folder"
-                >
-                  <FolderPlus className="fuk-icon fuk-icon--md" />
-                </button>
               </div>
-
-              {/* Inline new folder creator */}
-              {showNewFolder && (
-                <div className="save-location-row fuk-mt-2">
-                  <input
-                    type="text"
-                    className="fuk-input"
-                    placeholder="New folder name..."
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleCreateFolder(); if (e.key === 'Escape') setShowNewFolder(false); }}
-                    autoFocus
-                    disabled={exporting}
-                  />
-                  <button
-                    className="fuk-btn fuk-btn-primary"
-                    onClick={handleCreateFolder}
-                    disabled={exporting || !newFolderName.trim()}
-                  >
-                    Create
-                  </button>
-                </div>
-              )}
-              {newFolderError && (
-                <p className="fuk-help-text fuk-help-text--error">{newFolderError}</p>
-              )}
 
               <p className="fuk-help-text fuk-help-text--sm fuk-help-text--inline">
                 Leave empty to save in project cache

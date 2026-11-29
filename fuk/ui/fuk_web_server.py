@@ -3609,17 +3609,72 @@ async def export_to_exr(request: ExportEXRRequest):
         log.exception("Export", e)
         raise HTTPException(status_code=500, detail=str(e))
 
+def _find_sequence_beauty(gen_path: Path):
+    """
+    Where a sequence export's beauty comes from, for a generation folder.
+
+    Returns ("latent", file), ("exr", folder), or (None, [dirs checked]).
+
+    A latent is the normal case. Footage that went through SDR -> HDR has no
+    latent at all — but it has something better: the HDR pass's own float EXR
+    sequence (hdr_<space>_exr/, scene-linear ACEScg by default). A Layers run
+    on that footage copies no latents (there are none), so follow it back to
+    its source: the source.* link it leaves, then metadata.json's source_image.
+    The HDR metadata's exr_dir isn't trusted — a pod run records the pod's
+    path — so the folder is found by looking.
+    """
+    def check(d: Path):
+        latent_dir = d / "latents"
+        if latent_dir.is_dir():
+            latents = sorted(latent_dir.glob("*.latent.pt"))
+            if latents:
+                return ("latent", latents[0])
+        for sub in sorted(d.glob("hdr_*_exr")):
+            if sub.is_dir() and any(sub.glob("*.exr")):
+                return ("exr", sub)
+        return None
+
+    candidates = [gen_path]
+    for src in sorted(gen_path.glob("source.*")):
+        if src.name.endswith(".thumb.jpg"):
+            continue
+        try:
+            candidates.append(src.resolve().parent)
+        except OSError:
+            pass
+    meta_file = gen_path / "metadata.json"
+    if meta_file.exists():
+        try:
+            src_image = json.loads(meta_file.read_text()).get("source_image")
+            resolved = resolve_input_path(src_image) if src_image else None
+            if resolved is not None:
+                candidates.append(resolved if resolved.is_dir() else resolved.parent)
+        except Exception:
+            pass
+
+    checked, seen = [], set()
+    for d in candidates:
+        if d in seen or not d.is_dir():
+            continue
+        seen.add(d)
+        checked.append(str(d))
+        found = check(d)
+        if found:
+            return found
+    return (None, checked)
+
+
 @app.post("/api/export/exr-sequence")
 async def export_exr_sequence(request: EXRSequenceExportRequest):
     """
-    Export multilayer EXR sequence (LATENT-ONLY VERSION)
-    
-    REQUIREMENTS:
-    - Beauty latent file MUST exist (no fallback to MP4)
-    - AOVs should have raw .npy files (but can fallback to MP4)
+    Export multilayer EXR sequence.
+
+    Beauty: a latent (decoded losslessly), or — for footage with no latent,
+    such as SDR -> HDR output — that pass's own float EXR sequence. Never an
+    MP4. AOVs should have raw .npy files (MP4 is the lossy fallback).
     """
     try:
-        log.header("EXR SEQUENCE EXPORT (LATENT-ONLY)")
+        log.header("EXR SEQUENCE EXPORT")
         
         from core.exr_exporter import EXRExporter
         
@@ -3635,8 +3690,9 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
             export_dir = get_generation_output_dir("export_exr_seq")
             log.info("SeqExport", f"Cache path: {export_dir}")
         
-        # Find beauty latent
+        # Find the beauty: a latent, or an HDR EXR sequence
         beauty_latent = None
+        beauty_frames_dir = None
         
         if request.beauty_latent:
             # Direct latent path provided - resolve URL paths
@@ -3658,31 +3714,29 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
                 )
             # If resolved to a file, use its parent directory
             gen_path = resolved_gen if resolved_gen.is_dir() else resolved_gen.parent
-            latent_dir = gen_path / "latents"
-            
-            if not latent_dir.exists():
+            kind, found = _find_sequence_beauty(gen_path)
+            if kind == "latent":
+                beauty_latent = found
+            elif kind == "exr":
+                beauty_frames_dir = found
+            else:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"No latents directory found in generation: {gen_path}"
+                    detail=("No beauty source found: no latents/ and no HDR EXR sequence "
+                            "(hdr_*_exr/) in " + ", ".join(found or [str(gen_path)])),
                 )
-            
-            # Try to find a latent file
-            latent_files = list(latent_dir.glob("*.latent.pt"))
-            if not latent_files:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"No .latent.pt files found in {latent_dir}"
-                )
-            
-            # Use the first one (there should only be one)
-            beauty_latent = latent_files[0]
         else:
             raise HTTPException(
                 status_code=400,
                 detail="Must provide either beauty_latent or generation_path"
             )
         
-        log.info("SeqExport", f"Beauty Latent: {beauty_latent}")
+        if beauty_frames_dir is not None:
+            log.info("SeqExport", f"Beauty: HDR EXR sequence {beauty_frames_dir} (no latent)")
+            if request.bracketed_latent or request.noise_bracketed_latent:
+                log.warning("SeqExport", "Bracketed decode ignored — the beauty is already HDR EXR")
+        else:
+            log.info("SeqExport", f"Beauty Latent: {beauty_latent}")
         
         # Resolve AOV layer paths
         resolved_aovs = {}
@@ -3741,10 +3795,12 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
             bracketed=request.bracketed_latent,
             noise_bracketed=request.noise_bracketed_latent,
             tiled=request.tiled_decode,
+            beauty_frames_dir=beauty_frames_dir,
             **bracket_kwargs,
         )
 
-        log.success("SeqExport", f"Exported {result['frame_count']} frames (LATENT-ONLY)")
+        log.success("SeqExport", f"Exported {result['frame_count']} frames "
+                                 f"({'HDR EXR' if beauty_frames_dir else 'latent'} beauty)")
 
         color_result = result.get("color") or {}
         if color_result.get("warning"):
@@ -3760,11 +3816,14 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
             "filename_pattern": filename_pattern,
             "layers_included": result.get("layers_included"),
             "custom_export": custom_export,
-            "used_latent": True,
+            "used_latent": beauty_frames_dir is None,
+            "beauty_source": "hdr_exr" if beauty_frames_dir is not None else "latent",
             "color": color_result,
             "warning": color_result.get("warning"),
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         log.error("SeqExport", f"Export failed: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))

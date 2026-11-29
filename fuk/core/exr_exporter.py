@@ -88,6 +88,77 @@ class EXRCompression(str, Enum):
     DWAB = "DWAB"         # Lossy, small files (tiled)
 
 
+class EXRBeautySequence:
+    """
+    A float EXR sequence used as the beauty, read one frame at a time.
+
+    Indexable like the list of decoded latent frames it stands in for, but
+    lazy: 124 frames of 1080p float RGB is 3 GB, and the sequence writer only
+    ever needs one at a time. The colour space comes from the frames' own
+    colorSpace header (falling back to the folder name, hdr_<space>_exr):
+      ACEScg       -> used as-is (ACESCG_LINEAR)
+      sRGB linear  -> SCENE_LINEAR, the same state a latent decode hands over
+      ACEScct      -> log, decoded to linear ACEScg on read
+    """
+
+    def __init__(self, folder: Path):
+        self.folder = Path(folder)
+        self.paths = sorted(self.folder.glob("*.exr"))
+        if not self.paths:
+            raise ValueError(f"No .exr frames in {self.folder}")
+        cm = _cm()
+        space = self._detect_space(self.paths[0])
+        self.decode_acescct = space == "acescct"
+        if space in ("acescg", "acescct"):
+            self.source = cm.ACESCG_LINEAR
+            self.colorspace_label = "ACEScct → ACEScg" if self.decode_acescct else "ACEScg"
+        else:
+            self.source = cm.SCENE_LINEAR
+            self.colorspace_label = "linear Rec.709"
+
+    def _detect_space(self, path: Path) -> str:
+        import OpenEXR
+        name = ""
+        try:
+            hdr = OpenEXR.InputFile(str(path)).header()
+            raw = hdr.get("colorSpace") or hdr.get("fuk/colorSpace") or b""
+            name = (raw.decode() if isinstance(raw, bytes) else str(raw)).lower()
+        except Exception:
+            pass
+        name = name or self.folder.name.lower()
+        if "acescct" in name:
+            return "acescct"
+        if "acescg" in name or "ap1" in name:
+            return "acescg"
+        return "srgb_linear"
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+    def __getitem__(self, i: int) -> np.ndarray:
+        import OpenEXR
+        import Imath
+        f = OpenEXR.InputFile(str(self.paths[i]))
+        try:
+            hdr = f.header()
+            dw = hdr["dataWindow"]
+            w, h = dw.max.x - dw.min.x + 1, dw.max.y - dw.min.y + 1
+            chans = hdr["channels"]
+            out = np.empty((h, w, 3), dtype=np.float32)
+            for c, name in enumerate("RGB"):
+                ptype = chans[name].type
+                if ptype == Imath.PixelType(Imath.PixelType.HALF):
+                    dtype, pt = np.float16, Imath.PixelType(Imath.PixelType.HALF)
+                else:
+                    dtype, pt = np.float32, Imath.PixelType(Imath.PixelType.FLOAT)
+                out[..., c] = np.frombuffer(f.channel(name, pt), dtype=dtype).reshape(h, w)
+        finally:
+            f.close()
+        if self.decode_acescct:
+            out = _cm().acescct_to_acescg(out)
+        return out
+
+
 class EXRExporter:
     """
     Export AOV layers to multi-layer EXR files
@@ -674,7 +745,7 @@ class EXRExporter:
     
     def export_video_sequence(
         self,
-        beauty_latent: Path,
+        beauty_latent: Optional[Path],
         aov_layers: Dict[str, str],
         backend,
         output_dir: Path,
@@ -692,12 +763,20 @@ class EXRExporter:
         seed: int = BRACKET_SEED,
         fusion: str = BRACKET_FUSION,
         tiled: bool = False,
+        beauty_frames_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
         """
-        Export video sequence to multilayer EXR (LATENT-ONLY VERSION)
-        
+        Export video sequence to multilayer EXR.
+
+        The beauty comes from one of two places:
+          - a latent (beauty_latent), decoded losslessly — the normal case;
+          - an existing float EXR sequence (beauty_frames_dir), for footage
+            that never had a latent: the SDR -> HDR pass writes scene-linear
+            ACEScg EXRs, which are better than any re-decode would be. The
+            sequence's colour space is read from its headers.
+
         Args:
-            beauty_latent: Path to .latent.pt file (REQUIRED)
+            beauty_latent: Path to .latent.pt file (or None with beauty_frames_dir)
             aov_layers: Dict of AOV layer paths (depth, normals, crypto)
                 Example: {'depth': 'depth.mp4', 'normals': 'normals.mp4'}
             backend: DiffSynthBackend instance (REQUIRED)
@@ -712,6 +791,7 @@ class EXRExporter:
             model_type: Model type for decoding ("auto", or explicit pipeline key)
             progress_callback: Optional callback(current_frame, total_frames)
             tiled: Tiled VAE decode — see _load_vae_only for the trade-off
+            beauty_frames_dir: Folder of float EXR frames to use as the beauty
 
         Returns:
             Dict with sequence info
@@ -723,20 +803,20 @@ class EXRExporter:
             raise RuntimeError("OpenEXR not installed")
         
         # Validate required parameters
-        beauty_latent = Path(beauty_latent)
-        if not beauty_latent.exists():
-            raise ValueError(f"Beauty latent not found: {beauty_latent}")
-        
-        if backend is None:
-            raise ValueError("Backend is required for latent decoding")
+        if beauty_frames_dir is None:
+            if beauty_latent is None or not Path(beauty_latent).exists():
+                raise ValueError(f"Beauty latent not found: {beauty_latent}")
+            beauty_latent = Path(beauty_latent)
+            if backend is None:
+                raise ValueError("Backend is required for latent decoding")
         
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         
         print(f"\n{'='*60}")
-        print(f"Exporting EXR Sequence (LATENT-ONLY)")
+        print(f"Exporting EXR Sequence")
         print(f"{'='*60}")
-        print(f"Beauty Latent: {beauty_latent}")
+        print(f"Beauty: {beauty_frames_dir or beauty_latent}")
         print(f"AOV Layers: {list(aov_layers.keys())}")
         print(f"Output: {output_dir}")
         print(f"Pattern: {filename_pattern}")
@@ -744,23 +824,30 @@ class EXRExporter:
         print(f"Color Space: {color_space}")
         print(f"{'='*60}\n")
         
-        # Decode beauty latents
-        beauty_decoded_frames = self._decode_beauty_latents(
-            latent_path=beauty_latent,
-            backend=backend,
-            model_type=model_type,
-            progress_callback=None,
-            bracketed=bracketed,
-            scales=scales,
-            noise_bracketed=noise_bracketed,
-            sigmas=sigmas,
-            seed=seed,
-            fusion=fusion,
-            tiled=tiled,
-        )
-
-        total_frames = len(beauty_decoded_frames)
-        print(f"\n  ✅ Beauty: {total_frames} frames from latent (lossless)")
+        beauty_raw_source = None
+        if beauty_frames_dir is not None:
+            beauty_decoded_frames = EXRBeautySequence(beauty_frames_dir)
+            beauty_raw_source = beauty_decoded_frames.source
+            total_frames = len(beauty_decoded_frames)
+            print(f"\n  ✅ Beauty: {total_frames} frames from EXR sequence "
+                  f"({beauty_decoded_frames.colorspace_label}, no latent)")
+        else:
+            # Decode beauty latents
+            beauty_decoded_frames = self._decode_beauty_latents(
+                latent_path=beauty_latent,
+                backend=backend,
+                model_type=model_type,
+                progress_callback=None,
+                bracketed=bracketed,
+                scales=scales,
+                noise_bracketed=noise_bracketed,
+                sigmas=sigmas,
+                seed=seed,
+                fusion=fusion,
+                tiled=tiled,
+            )
+            total_frames = len(beauty_decoded_frames)
+            print(f"\n  ✅ Beauty: {total_frames} frames from latent (lossless)")
         
         # Process AOV layers
         frame_counts = {}
@@ -887,6 +974,7 @@ class EXRExporter:
                         raw_arrays=frame_raw,  # Beauty + AOVs from raw data
                         depth_meta=depth_meta,
                         crypto_names=crypto_names,
+                        beauty_raw_source=beauty_raw_source,
                     )
 
                     exported_frames.append(output_path)
@@ -1150,6 +1238,7 @@ class EXRExporter:
         raw_arrays: Optional[Dict[str, np.ndarray]] = None,
         depth_meta: Optional[dict] = None,
         crypto_names: Optional[Dict[int, str]] = None,
+        beauty_raw_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Internal method to export a single frame (used by sequence export).
@@ -1174,7 +1263,8 @@ class EXRExporter:
                 if layer_name == 'beauty':
                     # Decoded latent: float32 [H,W,3], nominally [0,1] but
                     # unclamped, and already linearised by _fuse_brackets.
-                    beauty_source = cm.SCENE_LINEAR
+                    # An HDR EXR beauty says what it is via beauty_raw_source.
+                    beauty_source = beauty_raw_source or cm.SCENE_LINEAR
                     if arr.ndim == 3 and arr.shape[2] in [3, 4]:
                         loaded_layers['beauty'] = arr[:,:,:3].astype(np.float32)
                         if arr.shape[2] == 4:
@@ -1958,6 +2048,28 @@ class EXRExporter:
         cm = _cm()
         target = cm.resolve(color_space)
         info = {"ocio": False, "target": target.key, "source_encoding": source}
+
+        if source == cm.ACESCG_LINEAR:
+            # A beauty that is already scene-linear ACEScg (the SDR -> HDR
+            # pass). Writing ACEScg is then no transform at all.
+            if target.key == "ACEScg":
+                info["identity"] = True
+                return np.ascontiguousarray(arr, dtype=np.float32), target, info
+            if target.needs_ocio:
+                out, info = cm.transform(arr, target, source, quiet=quiet)
+                if info.get("ocio"):
+                    return np.ascontiguousarray(out, dtype=np.float32), target, info
+                print(f"  ⚠ {info.get('warning', 'OCIO transform unavailable')}")
+                info["fallback_from"] = target.key
+                target = cm.resolve("Linear")
+                info["target"] = target.key
+            # Linear Rec.709 / sRGB: the standard AP1 -> 709 matrix, then the
+            # sRGB encode for the display-referred target.
+            arr = cm.acescg_to_rec709(arr)
+            info["builtin_matrix"] = "AP1 -> Rec.709 (Bradford)"
+            if target.key == "sRGB":
+                arr = self._linear_to_srgb(arr)
+            return np.ascontiguousarray(arr, dtype=np.float32), target, info
 
         if target.needs_ocio:
             # OCIO path — the processor does everything, no _srgb_to_linear.

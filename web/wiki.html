@@ -921,6 +921,7 @@
                     <div class="wiki-more-body">
                 <h4>Why this is different from EXR export</h4>
                 <p>The <a href="#exr-export">latent &rarr; EXR</a> path recovers <em>precision</em>, not range. Its ceiling is the VAE's [0, 1] clamp, and bracketed decodes can only redistribute what the latent already held. Highlights that SDR clipped are simply not there to recover.</p>
+                <p><strong>Passes on HDR footage.</strong> Run the <a href="#layers-panel">Layers Panel</a> on the HDR preview, then export from the <a href="#export-panel">Export Panel</a> as usual. There is no latent behind HDR output, so the EXR sequence export uses the HDR pass's own float EXRs as the beauty, found by following the layers back to their source. Exporting to ACEScg writes them through untouched; the other targets convert from ACEScg.</p>
                 <p>This model was trained on paired SDR/HDR plates and <em>synthesises</em> the range SDR threw away: blown skies, practicals, speculars. That makes it the real range path, and a different kind of operation. The highlights it writes are a learned reconstruction, not measured light, so judge them on the shot.</p>
 
                 <h4>How it works</h4>

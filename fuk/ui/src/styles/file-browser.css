@@ -116,6 +116,25 @@
   color: var(--color-warning-400);
 }
 
+.fb-new-folder {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fb-new-folder-icon {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.fb-new-folder-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8rem;
+}
+
 .fb-view-toggle {
   display: flex;
   flex-shrink: 0;
