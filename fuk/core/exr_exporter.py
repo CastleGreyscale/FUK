@@ -41,6 +41,14 @@ from core import device as accel
 RELATIVE_Z_NEAR_M = 1.0
 RELATIVE_Z_FAR_M = 100.0
 
+# Layer holding a 0..1 copy of depth, oriented like the greyscale preview
+# (near = white unless the pass had Invert on). Z stays in scene units for
+# comp tools; this is the one that looks right in a viewer without a grade,
+# and drives tools that want a normalised depth map. Written when the depth
+# pass had Normalize on. R/G/B rather than a lone channel so every app shows
+# it as grey instead of guessing which display channel a single one maps to.
+DEPTH_NORM_LAYER = "depthNorm"
+
 
 # Bracket decode defaults. Both decode paths (stills via export_from_latent,
 # sequences via _decode_beauty_latents) read these, so a change here moves both
@@ -324,13 +332,46 @@ class EXRExporter:
         Metric passes are already metres. Relative passes are [0,1] with 0 at
         the nearest surface in frame, which is an orientation but not a scale,
         so they are mapped onto an assumed scene depth.
+
+        Nothing is allowed in front of the near plane (or behind the camera,
+        for metric). The relative buffer tolerates a little undershoot below
+        0 so normals keep their slope at the nearest surface, but as Z that is
+        negative depth, which Z-defocus and friends treat as garbage. The far
+        side is left alone — a little overshoot there is harmless.
         """
         arr = arr.astype(np.float32)
         if depth_meta is None:
             return arr
         if depth_meta.get("is_metric"):
-            return arr
-        return RELATIVE_Z_NEAR_M + arr * (RELATIVE_Z_FAR_M - RELATIVE_Z_NEAR_M)
+            return np.maximum(arr, 0.0)
+        return RELATIVE_Z_NEAR_M + np.maximum(arr, 0.0) * (RELATIVE_Z_FAR_M - RELATIVE_Z_NEAR_M)
+
+    def _depth_to_norm(self, arr: np.ndarray, depth_meta: Optional[dict]) -> Optional[np.ndarray]:
+        """
+        0..1 depth oriented like the pass's greyscale preview, or None.
+
+        None when the pass had Normalize off, or predates the sidecar (no way
+        to know which way round its buffer is). Sidecars written before the
+        toggles were recorded get the checkbox defaults: normalize on, invert
+        off.
+
+        Relative Z is already 0..1 against a clip-global robust range. Metric
+        Z is scaled by the pass's recorded range so it doesn't pump frame to
+        frame; a sidecar without one falls back to this frame's percentiles.
+        """
+        if depth_meta is None or not depth_meta.get("normalize", True):
+            return None
+        z = arr.astype(np.float32)
+        if depth_meta.get("is_metric"):
+            rng = depth_meta.get("z_range")
+            if rng and len(rng) == 2:
+                lo, hi = float(rng[0]), float(rng[1])
+            else:
+                lo, hi = (float(v) for v in np.percentile(z[np.isfinite(z)], (0.5, 99.5)))
+            z = (z - lo) / (hi - lo + 1e-8)
+        z = np.clip(z, 0.0, 1.0)
+        # Invert off = the preview's near-white convention, the opposite of Z
+        return z if depth_meta.get("invert", False) else 1.0 - z
 
     def _find_beauty_latent_path(self, beauty_path: Path) -> Optional[Path]:
         """
@@ -1170,11 +1211,15 @@ class EXRExporter:
         channels_dict: dict,
         channel_info: dict,
         arr: np.ndarray,
+        depth_meta: Optional[dict],
         bit_depth: int,
         pixel_type,
-    ) -> None:
+    ) -> Dict[str, str]:
         """
-        Write depth under both a bare 'Z' and a layered 'depth.Z'.
+        Write depth under both a bare 'Z' and a layered 'depth.Z', plus the
+        normalised 'depthNorm' layer when the pass asked for it. Returns
+        header attributes describing the units, so nobody has to guess why
+        their viewer shows white.
 
         A channel's layer is everything before the last dot, so a bare 'Z' has
         no layer and lands in the base layer next to R/G/B. Nuke and Fusion map
@@ -1184,10 +1229,32 @@ class EXRExporter:
         extra channel of the beauty layer. 'depth.Z' (the Nuke/Arnold spelling)
         gives Resolve a layer to select; the bare 'Z' stays for everyone else.
         """
-        payload = self._to_bytes(arr, bit_depth)
+        payload = self._to_bytes(self._depth_to_scene_z(arr, depth_meta), bit_depth)
         for name in ('Z', 'depth.Z'):
             channels_dict[name] = payload
             channel_info[name] = self.Imath.Channel(pixel_type)
+
+        attrs: Dict[str, str] = {}
+        if depth_meta is not None:
+            attrs['fuk/depthZ'] = (
+                'metres' if depth_meta.get('is_metric')
+                else f'relative, mapped {RELATIVE_Z_NEAR_M:g}..{RELATIVE_Z_FAR_M:g} (near..far)'
+            )
+
+        norm = self._depth_to_norm(arr, depth_meta)
+        if norm is not None:
+            # Half is plenty for a 0..1 map (~2k steps near 1) and keeps the
+            # three duplicate channels from adding much to the file.
+            half = self.Imath.PixelType(self.Imath.PixelType.HALF)
+            norm_payload = self._to_bytes(norm, 16)
+            for c in ('R', 'G', 'B'):
+                name = f'{DEPTH_NORM_LAYER}.{c}'
+                channels_dict[name] = norm_payload
+                channel_info[name] = self.Imath.Channel(half)
+            attrs['fuk/depthNorm'] = (
+                'far=white' if depth_meta.get('invert', False) else 'near=white'
+            )
+        return attrs
 
     # Codecs that quantise FLOAT channels. Fine for beauty, fatal for
     # Cryptomatte: the ID channels carry MurmurHash3 bit patterns reinterpreted
@@ -1292,8 +1359,12 @@ class EXRExporter:
                     if arr_h != height or arr_w != width:
                         from PIL import Image as _PILImage
                         # Crypto/ID mattes MUST use nearest-neighbor (no interpolation)
+                        # Depth: bilinear — Lanczos overshoot at silhouettes
+                        # puts surfaces in front of the near plane.
                         is_id_data = 'crypto' in key
-                        resample = _PILImage.NEAREST if is_id_data else _PILImage.LANCZOS
+                        resample = (_PILImage.NEAREST if is_id_data
+                                    else _PILImage.BILINEAR if key == 'depth'
+                                    else _PILImage.LANCZOS)
                         if arr.ndim == 2:
                             img = _PILImage.fromarray(arr, mode='F')
                             img = img.resize((width, height), resample)
@@ -1388,10 +1459,11 @@ class EXRExporter:
             channels_dict['A'] = self._to_bytes(alpha, bit_depth)
             channel_info['A'] = self.Imath.Channel(pixel_type)
 
+        depth_attrs = {}
         if 'depth' in loaded_layers:
-            self._add_depth_channels(
+            depth_attrs = self._add_depth_channels(
                 channels_dict, channel_info,
-                self._depth_to_scene_z(loaded_layers['depth'], depth_meta),
+                loaded_layers['depth'], depth_meta,
                 bit_depth, pixel_type,
             )
 
@@ -1450,7 +1522,7 @@ class EXRExporter:
         )
 
         # Write Cryptomatte manifest metadata into header (required by spec)
-        for meta_key, meta_val in crypto_metadata.items():
+        for meta_key, meta_val in {**crypto_metadata, **depth_attrs}.items():
             header[meta_key] = meta_val.encode('utf-8') if isinstance(meta_val, str) else meta_val
 
         needs_chroma = (
@@ -1611,7 +1683,11 @@ class EXRExporter:
                 continue
             print(f"  ↳ resizing {key} {arr.shape[1]}x{arr.shape[0]} → {width}x{height}")
             # Crypto/ID mattes MUST use nearest-neighbor (no interpolation)
-            resample = Image.NEAREST if 'crypto' in key else Image.LANCZOS
+            # Depth: bilinear — Lanczos overshoot at silhouettes puts
+            # surfaces in front of the near plane.
+            resample = (Image.NEAREST if 'crypto' in key
+                        else Image.BILINEAR if key == 'depth'
+                        else Image.LANCZOS)
             if arr.ndim == 2:
                 loaded_layers[key] = np.array(
                     Image.fromarray(arr, mode='F').resize((width, height), resample)
@@ -1657,10 +1733,11 @@ class EXRExporter:
             channels_dict['A'] = self._to_bytes(alpha, bit_depth)
             channel_info['A'] = self.Imath.Channel(pixel_type)
 
+        depth_attrs = {}
         if 'depth' in loaded_layers:
-            self._add_depth_channels(
+            depth_attrs = self._add_depth_channels(
                 channels_dict, channel_info,
-                self._depth_to_scene_z(loaded_layers['depth'], depth_meta),
+                loaded_layers['depth'], depth_meta,
                 bit_depth, pixel_type,
             )
 
@@ -1691,7 +1768,7 @@ class EXRExporter:
         header['compression'] = self._compression_attr(
             compression, has_cryptomatte=bool(crypto_metadata)
         )
-        for meta_key, meta_val in crypto_metadata.items():
+        for meta_key, meta_val in {**crypto_metadata, **depth_attrs}.items():
             header[meta_key] = meta_val.encode('utf-8') if isinstance(meta_val, str) else meta_val
 
         needs_chroma = (
