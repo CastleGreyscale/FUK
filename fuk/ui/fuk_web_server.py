@@ -450,7 +450,7 @@ import logging
 from contextlib import asynccontextmanager
 
 # GET requests to these paths are client polling / SSE keepalive — noise, not events.
-_QUIET_ACCESS_PATHS = ("/api/dataset/", "/api/progress/", "/api/status/", "/api/blender/signal")
+_QUIET_ACCESS_PATHS = ("/api/dataset/", "/api/progress/", "/api/status/", "/api/blender/signal", "/api/training/status")
 
 
 class _PollAccessLogFilter(logging.Filter):
@@ -489,6 +489,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# While LoRA training holds the GPU (gpu_lease.py), refuse requests that would
+# load models onto it: either side would run out of memory, usually the
+# training run, hours in.
+import gpu_lease
+from fastapi.responses import JSONResponse
+
+
+@app.middleware("http")
+async def _gpu_lease_guard(request, call_next):
+    if gpu_lease.blocks(request.method, request.url.path):
+        return JSONResponse(status_code=409, content={
+            "detail": "LoRA training is using the GPU. Stop it in Utilities → LoRA Training, "
+                      "or wait for it to finish."})
+    return await call_next(request)
+
+
 # Serve outputs directory as static files
 app.mount("/outputs", StaticFiles(directory=str(OUTPUT_ROOT)), name="outputs")
 
@@ -506,7 +522,7 @@ _active_generations_ref = active_generations
 # Load defaults (base + split config fragments; mirrors backend _load_defaults)
 with open(CONFIG_DIR / "defaults.json") as f:
     DEFAULTS = json.load(f)
-for _fragment in ("defaults_loras.json", "defaults_vram.json", "defaults_spec_tool.json", "defaults_dataset.json"):
+for _fragment in ("defaults_loras.json", "defaults_vram.json", "defaults_spec_tool.json", "defaults_dataset.json", "defaults_training.json"):
     _fragment_path = CONFIG_DIR / _fragment
     if _fragment_path.exists():
         with open(_fragment_path) as f:
@@ -944,11 +960,9 @@ async def system_perf():
     return {"metrics": perf_summary()}
 
 
-@app.post("/api/system/evict")
-async def evict_all_models():
+def _evict_all_models() -> dict:
     """Evict all loaded pipelines and preprocessor caches from VRAM."""
     import gc
-    import torch
 
     pipeline_count = len(generation_backend.pipelines)
     generation_backend.pipelines.clear()
@@ -979,6 +993,12 @@ async def evict_all_models():
             "free_gb":      round(total - reserved, 2),
         },
     }
+
+
+@app.post("/api/system/evict")
+async def evict_all_models():
+    """Evict all loaded pipelines and preprocessor caches from VRAM."""
+    return _evict_all_models()
 
 
 @app.post("/api/system/restart")
@@ -3829,6 +3849,47 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/api/export/beauty-source")
+async def get_export_beauty_source(generation_path: str):
+    """
+    What a sequence export would use as its beauty, without exporting.
+
+    The Export tab asks this when its layers change, so an ACEScg HDR pass can
+    default to an ACEScg target — a straight passthrough — instead of the
+    saved default (usually Linear Rec.709), which would run the AP1 -> 709
+    matrix on footage that is already in the working space. Same lookup and
+    same header sniff as the export itself, so the two cannot disagree.
+    """
+    resolved = resolve_input_path(generation_path)
+    if resolved is None or not resolved.exists():
+        return {"kind": None, "colorspace": None}
+    gen_path = resolved if resolved.is_dir() else resolved.parent
+    kind, found = _find_sequence_beauty(gen_path)
+    if kind == "latent":
+        return {"kind": "latent", "colorspace": "scene_linear"}
+    if kind != "exr":
+        return {"kind": None, "colorspace": None}
+
+    from core.exr_exporter import EXRBeautySequence
+    from core.color_management import ACESCG_LINEAR
+    try:
+        seq = EXRBeautySequence(found)
+    except Exception as e:
+        log.warning("SeqExport", f"Beauty probe failed on {found}: {e}")
+        return {"kind": None, "colorspace": None}
+    space = ("acescct" if seq.decode_acescct
+             else "acescg" if seq.source == ACESCG_LINEAR
+             else "srgb_linear")
+    return {
+        "kind": "exr",
+        "colorspace": space,
+        "is_aces": space in ("acescg", "acescct"),
+        "label": seq.colorspace_label,
+        "frame_count": len(seq),
+        "folder": found.name,
+    }
+
+
 @app.get("/api/export/capabilities")
 async def get_export_capabilities():
     """Get available export formats and options"""
@@ -3924,6 +3985,35 @@ setup_dataset_routes(
     datasets_root=OUTPUT_ROOT / "lora_datasets",
     defaults=DEFAULTS,
     resolve_input_path=resolve_input_path,
+)
+
+# ============================================================================
+# LoRA Training (Utilities → LoRA Training)
+# ============================================================================
+
+from lora_training_endpoints import setup_training_routes
+
+
+def _gpu_busy_reason() -> Optional[str]:
+    """Why LoRA training must not start right now, or None."""
+    running = [g for g in active_generations.values() if g.get("status") == "running"]
+    if running:
+        return f"{len(running)} generation(s) running — wait for them to finish"
+    from lora_dataset_manager import dataset_jobs
+    if any(j.get("status") == "running" for j in dataset_jobs.values()):
+        return "a LoRA Dataset Builder job is running"
+    return None
+
+
+setup_training_routes(
+    app,
+    generation_backend=generation_backend,
+    evict_gpu=_evict_all_models,
+    gpu_busy=_gpu_busy_reason,
+    output_root=OUTPUT_ROOT,
+    config_dir=CONFIG_DIR,
+    defaults=DEFAULTS,
+    log=lambda msg: print(msg, flush=True),
 )
 
 from blender_endpoints import setup_blender_routes

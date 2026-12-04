@@ -7,6 +7,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Footer from '../components/Footer';
 import LoraDatasetBuilder from './LoraDatasetBuilder';
+import LoraTrainingTab from './LoraTrainingTab';
 import ImageDescribeTool from './ImageDescribeTool';
 import ThreeDReconstruct from './ThreeDReconstruct';
 import ModelManager from './ModelManager';
@@ -635,6 +636,7 @@ const SUB_TABS = [
   { key: 'pod', label: 'Pod' },
   { key: 'spec', label: 'Spec Tool' },
   { key: 'lora', label: 'LoRA Dataset Builder' },
+  { key: 'training', label: 'LoRA Training' },
   { key: 'describe', label: 'Describe & Tag' },
   { key: 'threed', label: '3D Reconstruct' },
 ];
@@ -644,6 +646,13 @@ export default function UtilitiesTab({ activeTab, setActiveTab, config, project 
   // used sub-tab, so it's the default.
   const [savedSubTab, setSubTab] = useLocalStorage('fuk_utilities_subtab', 'describe');
   const subTab = SUB_TABS.some(t => t.key === savedSubTab) ? savedSubTab : 'describe';
+
+  // Other tools can hand off to a sibling sub-tab (Dataset Builder → LoRA Training).
+  useEffect(() => {
+    const open = e => SUB_TABS.some(t => t.key === e.detail) && setSubTab(e.detail);
+    window.addEventListener('fuk:open-utilities-subtab', open);
+    return () => window.removeEventListener('fuk:open-utilities-subtab', open);
+  }, [setSubTab]);
 
   return (
     <div className="utilities-tab">
@@ -669,6 +678,7 @@ export default function UtilitiesTab({ activeTab, setActiveTab, config, project 
         {subTab === 'pod' && <PodPanel />}
         {subTab === 'spec' && <SpecTool config={config} />}
         {subTab === 'lora' && <LoraDatasetBuilder config={config} />}
+        {subTab === 'training' && <LoraTrainingTab />}
         {subTab === 'describe' && <ImageDescribeTool project={project} />}
         {subTab === 'threed' && <ThreeDReconstruct config={config} project={project} />}
       </div>

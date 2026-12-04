@@ -460,6 +460,66 @@ def _sample_video_frames(video_path: Path, n: int, max_size: int) -> List[str]:
     return frames_b64
 
 
+class OllamaError(Exception):
+    """An Ollama failure, carrying the HTTP status the web layer should return."""
+
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def ollama_chat(
+    messages: List[dict],
+    *,
+    model: Optional[str] = None,
+    options: Optional[dict] = None,
+    keep_alive=0,
+    timeout: float = REQUEST_TIMEOUT,
+) -> str:
+    """One non-streaming /api/chat call; returns the reply with any <think> block
+    stripped (possibly empty — the caller decides whether that is an error).
+
+    keep_alive defaults to 0 (evict right after) because the generation pipeline
+    is the primary VRAM tenant. A batch caller such as the LoRA captioner passes
+    a duration instead, so the model is not reloaded for every image, and calls
+    ollama_unload() once at the end.
+    """
+    model = model or LLM_MODEL
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "keep_alive": keep_alive,
+        "options": options or {},
+    }
+    try:
+        r = requests.post(f"{OLLAMA_HOST}/api/chat", json=payload, timeout=timeout)
+    except requests.Timeout:
+        raise OllamaError(504, "LLM request timed out")
+    except requests.ConnectionError:
+        raise OllamaError(503, f"Ollama unavailable at {OLLAMA_HOST}. Is `ollama serve` running?")
+
+    if r.status_code == 404:
+        raise OllamaError(404, f"Model {model} not pulled. Run: ollama pull {model}")
+    if not r.ok:
+        raise OllamaError(r.status_code, f"Ollama error: {r.text[:300]}")
+
+    content = ((r.json().get("message") or {}).get("content") or "").strip()
+    if "<think>" in content:
+        content = content.split("</think>")[-1].strip()
+    return content
+
+
+def ollama_unload(model: Optional[str] = None) -> None:
+    """Evict a model from VRAM now (keep_alive=0). Never raises."""
+    try:
+        requests.post(f"{OLLAMA_HOST}/api/generate",
+                      json={"model": model or LLM_MODEL, "keep_alive": 0}, timeout=10)
+    except requests.RequestException:
+        pass
+
+
 def _ollama_health() -> dict:
     """Probe Ollama and report whether the configured model is available."""
     try:
@@ -1385,31 +1445,12 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             payload["options"]["num_ctx"] = DESCRIBE_DETAILED_NUM_CTX
 
         try:
-            r = requests.post(
-                f"{OLLAMA_HOST}/api/chat",
-                json=payload,
-                timeout=timeout,
+            content = ollama_chat(
+                payload["messages"], model=payload["model"], options=payload["options"],
+                keep_alive=payload["keep_alive"], timeout=timeout,
             )
-        except requests.Timeout:
-            raise HTTPException(status_code=504, detail="LLM request timed out")
-        except requests.ConnectionError:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Ollama unavailable at {OLLAMA_HOST}. Is `ollama serve` running?",
-            )
-
-        if r.status_code == 404:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Model {LLM_MODEL} not pulled. Run: ollama pull {LLM_MODEL}",
-            )
-        if not r.ok:
-            raise HTTPException(status_code=r.status_code, detail=f"Ollama error: {r.text[:300]}")
-
-        data = r.json()
-        content = (data.get("message") or {}).get("content", "").strip()
-        if "<think>" in content:
-            content = content.split("</think>")[-1].strip()
+        except OllamaError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.detail)
 
         if not content:
             raise HTTPException(status_code=502, detail="LLM returned empty response")
