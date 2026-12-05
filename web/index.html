@@ -35,7 +35,7 @@
       "@type": "SoftwareApplication",
       "name": "FUK - Framework for Unified Kreation",
       "applicationCategory": "MultimediaApplication",
-      "operatingSystem": "Linux, Windows (WSL2)",
+      "operatingSystem": "Linux, Windows",
       "license": "https://opensource.org/licenses/MIT",
       "description": "Local-first AI rendering pipeline for professional VFX workflows with native EXR support and proper project organization.",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -117,7 +117,7 @@
         </div>
         <div class="hero-meta">
             <span>Free &amp; MIT licensed</span>
-            <span>Linux · Windows via WSL2</span>
+            <span>Linux · Windows</span>
             <span>NVIDIA, 8GB+ VRAM</span>
             <span>No telemetry</span>
         </div>
@@ -432,7 +432,6 @@
                 <h3>Next</h3>
                 <ul>
                     <li>DaVinci Resolve integration</li>
-                    <li>Easy installer</li>
                     <li>Standalone app</li>
                 </ul>
             </div>
@@ -454,14 +453,14 @@
         <div class="split-copy reveal">
             <div class="section-head">
                 <div class="eyebrow" data-n="08">Get started</div>
-                <h2>Three commands to your first render.</h2>
-                <p>Setup builds the environment, installs PyTorch with its CUDA runtime, and fetches the vendor repos. Then pick models in <b>Utilities &rarr; Models</b>. <a href="./wiki.html#installation">Full install guide &rarr;</a></p>
+                <h2>One command to your first render.</h2>
+                <p>The installer brings its own Python and PyTorch, picks the right CUDA build for your driver, adds a <code>fuk</code> command and a menu entry, and checks your system. Then enable and download models in <b>Utilities &rarr; Models</b>. <a href="./wiki.html#installation">Full install guide &rarr;</a></p>
             </div>
             <dl class="reqs">
                 <div class="req"><dt>GPU</dt><dd>NVIDIA, 8GB+ VRAM<small>24GB for the full pipeline</small></dd></div>
-                <div class="req"><dt>Driver</dt><dd>580 or newer<small>no system CUDA toolkit needed</small></dd></div>
-                <div class="req"><dt>System</dt><dd>Linux, or Windows via WSL2<small>32GB RAM recommended</small></dd></div>
-                <div class="req"><dt>Disk</dt><dd>~15GB + models<small>50GB to 500GB+, fast NVMe</small></dd></div>
+                <div class="req"><dt>Driver</dt><dd>580 or newer<small>older drivers get the CUDA 12.6 build</small></dd></div>
+                <div class="req"><dt>System</dt><dd>Linux or Windows 10/11<small>native: no WSL, no admin</small></dd></div>
+                <div class="req"><dt>Disk</dt><dd>~10GB + models<small>15&ndash;40GB per model, fast NVMe</small></dd></div>
             </dl>
         </div>
 
@@ -469,17 +468,26 @@
             <div class="terminal">
                 <div class="window-bar">
                     <div class="window-dots"><i></i><i></i><i></i></div>
-                    <div class="window-title">bash</div>
-                    <button type="button" class="copy" data-copy="cmds">Copy</button>
+                    <div class="window-title">Linux &middot; bash</div>
+                    <button type="button" class="copy" data-copy="cmds-linux">Copy</button>
                 </div>
-<pre id="cmds"><span class="c"># clone</span>
-<span class="p">$ </span><span data-cmd>git clone https://github.com/CastleGreyscale/FUK &amp;&amp; cd FUK</span>
-<span class="c"># environment, PyTorch, vendors</span>
-<span class="p">$ </span><span data-cmd>./setup.sh</span>
-<span class="c"># launch the web UI</span>
-<span class="p">$ </span><span data-cmd>./start.sh</span></pre>
+<pre id="cmds-linux"><span class="c"># install</span>
+<span class="p">$ </span><span data-cmd>curl -LsSf https://github.com/CastleGreyscale/fuk/releases/latest/download/install.sh | sh</span>
+<span class="c"># launch</span>
+<span class="p">$ </span><span data-cmd>fuk run</span></pre>
             </div>
-            <p class="fine" style="margin-top:1rem">An easier installer is in the works: a single <code>fuk</code> command built on uv, plus <code>fuk doctor</code> to point out what's broken.</p>
+            <div class="terminal" style="margin-top:1rem">
+                <div class="window-bar">
+                    <div class="window-dots"><i></i><i></i><i></i></div>
+                    <div class="window-title">Windows &middot; PowerShell</div>
+                    <button type="button" class="copy" data-copy="cmds-win">Copy</button>
+                </div>
+<pre id="cmds-win"><span class="c"># install</span>
+<span class="p">&gt; </span><span data-cmd>irm https://github.com/CastleGreyscale/fuk/releases/latest/download/install.ps1 | iex</span>
+<span class="c"># launch (in a new window)</span>
+<span class="p">&gt; </span><span data-cmd>fuk run</span></pre>
+            </div>
+            <p class="fine" style="margin-top:1rem">Something not right? <code>fuk doctor</code> checks every layer and tells you the fix. Update any time with <code>fuk update</code>; your settings, models and outputs are kept.</p>
         </div>
     </div>
 </section>

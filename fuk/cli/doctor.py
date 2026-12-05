@@ -105,6 +105,18 @@ def check_config() -> list[d.Result]:
                                     f"{name} is not valid JSON: {e}",
                                     fix=f"Fix the file, or delete it and run `fuk setup` "
                                         f"to restore the template ({paths.TEMPLATES_DIR / name})."))
+    try:
+        from fuk.cli.setup import update_configs
+
+        pending = sum(len(c) for c in update_configs(dry_run=True).values())
+    except Exception as e:  # malformed JSON is reported above
+        pending = 0
+        results.append(d.Result("fuk.config.update", "Config", d.WARN,
+                                f"Couldn't compare config with this version's templates: {e}"))
+    if pending:
+        results.append(d.Result("fuk.config.update", "Config", d.WARN,
+                                f"{pending} setting(s) from this version aren't in your config yet",
+                                fix="`fuk config update --dry-run` to review, then `fuk config update`."))
     if source == "legacy":
         results.append(d.Result("fuk.layout", "Config", d.PASS,
                                 "Using the in-repo folders of a git checkout (legacy layout)"))

@@ -3,6 +3,17 @@
 All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
 publishes the section for that version as the GitHub release notes.
 
+## [Unreleased]
+
+### Added
+- **Config updates.** `fuk setup` (and so every update) merges the new version's templates into your existing config with a three-way merge: new settings and models are added, defaults you never changed follow the new version, your changes stay, and the previous file is backed up. `fuk config update [--dry-run]` runs it by hand, and `fuk doctor` warns when a config is behind.
+
+### Changed
+- CI and releases use uv 0.13.13 and current major versions of the GitHub Actions (Node 24).
+
+### Fixed
+- `fuk … | head` no longer prints a broken-pipe traceback.
+
 ## [0.1.0] - 2026-12-05
 
 First tagged release. The headline is installing in one command on Linux and Windows.

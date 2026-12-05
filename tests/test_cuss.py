@@ -334,3 +334,85 @@ def test_lockfile_hashes_are_all_or_nothing():
     partial = [f"{p['name']} {p.get('version')}" for p in lock["package"]
                if p.get("wheels") and 0 < sum("hash" in w for w in p["wheels"]) < len(p["wheels"])]
     assert not partial, f"fill in the missing wheel hashes: {partial}"
+
+
+def test_three_way_merge_rules():
+    from cuss.configmerge import three_way
+
+    base = {"steps": 20, "cfg": 5, "old": 1, "gone_by_user": 1, "nested": {"a": 1, "b": 2}}
+    new = {"steps": 30, "cfg": 7, "added": "x", "gone_by_user": 1,
+           "nested": {"a": 1, "b": 3, "c": 4}}
+    live = {"steps": 20,            # untouched → follows new default
+            "cfg": 6,               # customised → kept
+            "old": 1,               # removed upstream, untouched → removed
+            "mine": True,           # user's own key → kept
+            "nested": {"a": 9, "b": 2}}  # a customised, b untouched
+    merged, changes = three_way(live, new, base)
+    assert merged == {"steps": 30, "cfg": 6, "mine": True, "added": "x",
+                      "nested": {"a": 9, "b": 3, "c": 4}}
+    kinds = {(c.kind, ".".join(c.path)) for c in changes}
+    assert ("updated", "steps") in kinds and ("removed", "old") in kinds
+    assert ("added", "added") in kinds and ("added", "nested.c") in kinds
+    assert not any(p == "gone_by_user" for _, p in kinds)  # user deleted it; stays gone
+
+    # No base: only additions, never overwrites.
+    merged, changes = three_way({"steps": 20}, {"steps": 30, "x": 1}, None)
+    assert merged == {"steps": 20, "x": 1} and [c.kind for c in changes] == ["added"]
+
+    # User-owned keys are never touched; fill applies to additions.
+    merged, _ = three_way({"m": {"enabled": True, "path": "/mine"}},
+                          {"m": {"enabled": False, "path": "/P/x"}, "n": {"path": "/P/y"}},
+                          {"m": {"enabled": True, "path": "/P/x"}},
+                          user_owned=lambda p: p[-1] in ("enabled", "path") and len(p) > 1
+                          and p[0] == "m",
+                          fill=lambda v: v.replace("/P", "/models") if isinstance(v, str)
+                          else {k: x.replace("/P", "/models") for k, x in v.items()})
+    assert merged["m"] == {"enabled": True, "path": "/mine"}
+    assert merged["n"] == {"path": "/models/y"}
+
+
+def test_setup_upgrades_existing_config(iso, monkeypatch, tmp_path):
+    """Install with today's templates, customise, then 'upgrade' to templates
+    with a new model, a changed default and a removed key."""
+    import shutil
+
+    from fuk import paths as fuk_paths
+    from fuk.cli import setup
+
+    cfg, tpl = iso / "cfg", tmp_path / "templates"
+    shutil.copytree(fuk_paths.TEMPLATES_DIR, tpl)
+    monkeypatch.setattr(fuk_paths, "CONFIG_DIR", cfg)
+    monkeypatch.setattr(fuk_paths, "TEMPLATES_DIR", tpl)
+    models_dir = iso / "models"
+    setup.write_configs(models_dir, lambda *a: None)
+
+    # The user enables a model and changes a generation default.
+    m = json.loads((cfg / "models.json").read_text(encoding="utf-8"))
+    m["qwen_image"]["enabled"] = True
+    (cfg / "models.json").write_text(json.dumps(m), encoding="utf-8")
+    d = json.loads((cfg / "defaults.json").read_text(encoding="utf-8"))
+    d["image"]["guidance_scale"] = 9.5
+    (cfg / "defaults.json").write_text(json.dumps(d), encoding="utf-8")
+
+    # Next version: a new model, a changed default, a new video setting.
+    m_t = json.loads((tpl / "models.json").read_text(encoding="utf-8"))
+    m_t["brand_new"] = {"pipeline": "qwen", "model_id": "X/Y", "enabled": False,
+                        "path": "/path/to/your/models/X/Y"}
+    m_t["qwen_image"]["enabled"] = False
+    (tpl / "models.json").write_text(json.dumps(m_t), encoding="utf-8")
+    d_t = json.loads((tpl / "defaults.json").read_text(encoding="utf-8"))
+    d_t["image"]["guidance_scale"] = 3.0
+    d_t["video"]["steps"] = 99
+    (tpl / "defaults.json").write_text(json.dumps(d_t), encoding="utf-8")
+
+    setup.write_configs(models_dir, lambda *a: None)
+
+    m2 = json.loads((cfg / "models.json").read_text(encoding="utf-8"))
+    d2 = json.loads((cfg / "defaults.json").read_text(encoding="utf-8"))
+    assert m2["qwen_image"]["enabled"] is True              # user's choice kept
+    assert m2["brand_new"]["path"] == f"{models_dir}/X/Y"    # placeholder filled
+    assert d2["image"]["guidance_scale"] == 9.5             # customised, kept
+    assert d2["video"]["steps"] == 99                       # untouched, updated
+    assert list(cfg.glob("defaults.json.bak-*"))            # backup written
+    pending = setup.update_configs(models_dir, dry_run=True)
+    assert not any(pending.values())                        # now current
