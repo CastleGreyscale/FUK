@@ -3,7 +3,7 @@
 All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
 publishes the section for that version as the GitHub release notes.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-05
 
 First tagged release. The headline is installing in one command on Linux and Windows.
 
