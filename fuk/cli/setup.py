@@ -152,19 +152,74 @@ def write_configs(models_dir: Path, record) -> None:
         rel = template.relative_to(paths.TEMPLATES_DIR)
         live = cfg / rel
         live.parent.mkdir(parents=True, exist_ok=True)
-        # Keep a reference copy beside the live file, as setup.sh did, so a
-        # user can diff their config against what this version ships.
-        shutil.copyfile(template, live.with_name(live.name + ".template"))
         if live.exists():
-            continue
+            continue  # existing files are merged by update_configs below
         text = template.read_text(encoding="utf-8").replace(PLACEHOLDER_MODELS, replacement)
         live.write_text(text, encoding="utf-8")
+        # The reference copy beside the live file is also the base for the
+        # next update's three-way merge (see update_configs).
+        shutil.copyfile(template, live.with_name(live.name + ".template"))
         created.append(str(rel))
-    record("Config", "ok", f"{cfg}" + (f" (created {len(created)} files)" if created else ""))
+
+    updates = update_configs(models_dir)
+    changed = {rel: ch for rel, ch in updates.items() if ch}
+    detail = f"{cfg}"
+    if created:
+        detail += f" (created {len(created)} files)"
+    if changed:
+        n = sum(len(ch) for ch in changed.values())
+        detail += f" (updated {n} settings in {', '.join(changed)}; backups saved beside them)"
+    record("Config", "ok", detail)
 
     set_models_dir(models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
     record("Models folder", "ok", str(models_dir))
+
+
+# Keys that belong to the user in an existing config: never added, changed or
+# removed by an update (new entries still arrive with them set).
+def _user_owned(rel: str):
+    def owned(path: tuple[str, ...]) -> bool:
+        if rel == "models.json":
+            # A model's enable flag is the user's choice; paths are their disk.
+            return len(path) >= 2 and path[-1] in ("enabled", "path")
+        if rel == "defaults.json":
+            return path in (("models_root",), ("tools", "blender_template"))
+        if rel == "defaults_loras.json":
+            return path[0] in ("defined_loras_path", "scanned_loras_path", "loras")
+        return False
+    return owned
+
+
+def _filler(models_dir: Path):
+    def fill(value):
+        if isinstance(value, str):
+            return value.replace(PLACEHOLDER_MODELS, str(models_dir))
+        if isinstance(value, list):
+            return [fill(v) for v in value]
+        if isinstance(value, dict):
+            return {k: fill(v) for k, v in value.items()}
+        return value
+    return fill
+
+
+def update_configs(models_dir: Path | None = None, *, dry_run: bool = False) -> dict:
+    """Merge this version's templates into the existing live configs
+    (cuss/configmerge.py). Returns {relative file: [Change, ...]}."""
+    from cuss.configmerge import update_file
+
+    models_dir = models_dir or paths.models_root()
+    fill = _filler(models_dir)
+    results = {}
+    for template in sorted(paths.TEMPLATES_DIR.rglob("*.json")):
+        rel = template.relative_to(paths.TEMPLATES_DIR).as_posix()
+        live = paths.CONFIG_DIR / rel
+        if not live.is_file():
+            continue
+        base = live.with_name(live.name + ".template")
+        results[rel] = update_file(live, template, base, user_owned=_user_owned(rel),
+                                   fill=fill, dry_run=dry_run)
+    return results
 
 
 def set_models_dir(models_dir: Path) -> None:

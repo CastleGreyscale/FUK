@@ -212,34 +212,71 @@
                     <span class="wiki-video-ph">▶ Video breakdown — coming soon</span>
                 </div>
 
-                <div class="wiki-note">
-                    <p><strong>Planned:</strong> A simpler install is in the works. It will be a single <code>fuk</code> command built on <code>uv</code>, which manages Python and picks the right CUDA build of PyTorch for you, plus <code>fuk doctor</code> to point out exactly what's broken. Native Windows will work without WSL or admin rights.</p>
-                </div>
-
                 <h3>Prerequisites</h3>
                 <ul>
-                    <li>Python 3.12 (<code>setup.sh</code> fetches it with <code>uv</code> if your system lacks it)</li>
-                    <li>An NVIDIA GPU with a CUDA 13 capable driver (580 or newer). <code>setup.sh</code> installs PyTorch 2.13 for CUDA 13.2, with the CUDA runtime inside the wheel, so no system CUDA toolkit is needed. On an older driver, run <code>FUK_TORCH_INDEX=cu126 ./setup.sh</code>. AMD (ROCm) and Apple Silicon support are planned.</li>
-                    <li>Git</li>
-                    <li>FFmpeg</li>
+                    <li>Linux (x86_64) or Windows 10/11, 64-bit. Native Windows needs no WSL and no admin rights.</li>
+                    <li>An NVIDIA GPU and driver. With driver 580 or newer you get PyTorch built for CUDA 13.2; older drivers get the CUDA 12.6 build automatically. The CUDA runtime ships inside PyTorch, so no CUDA toolkit is needed.</li>
+                    <li>Nothing else. The installer brings its own Python (via <a href="https://docs.astral.sh/uv/" target="_blank">uv</a>) and downloads ffmpeg if you don't have it.</li>
                 </ul>
 
-                <h3>Steps</h3>
+                <h3>Install</h3>
+                <p><strong>Linux</strong> (terminal):</p>
+                <pre><code>curl -LsSf https://github.com/CastleGreyscale/fuk/releases/latest/download/install.sh | sh</code></pre>
+                <p><strong>Windows</strong> (PowerShell, not as administrator):</p>
+                <pre><code>irm https://github.com/CastleGreyscale/fuk/releases/latest/download/install.ps1 | iex</code></pre>
+                <p>The installer:</p>
                 <ol>
-                    <li>Clone the repository:<br><code>git clone https://github.com/CastleGreyscale/FUK</code></li>
-                    <li>Run setup — it builds the virtual environment, installs PyTorch and every dependency, and clones and patches the vendor repos:<br><code>./setup.sh</code></li>
-                    <li>Set model root — edit <code>config/defaults.json</code> and set the model root directory to wherever your models live</li>
-                    <li>Launch FUK:<br><code>./start.sh</code></li>
-                    <li>Download models from <strong>Utilities → Models</strong>. See the <a href="#model-manager">Model Manager</a></li>
+                    <li>installs uv, which provides Python 3.12 and the packages;</li>
+                    <li>downloads the latest FUK release and builds its environment (the first install downloads about 6GB of PyTorch/CUDA);</li>
+                    <li>adds a <code>fuk</code> command and a menu / Start Menu entry (open a new terminal afterwards so it's on your PATH);</li>
+                    <li>runs <code>fuk setup</code>, which asks where model weights should go, writes your config, downloads the helper tools (ffmpeg, Real-ESRGAN, RIFE, the SAM2 mask model) and finishes with a <code>fuk doctor</code> report.</li>
                 </ol>
-                <p>For headless installs, <code>./download_models.sh</code> still works. It downloads everything listed in <code>config/models.json</code>, so remove unwanted entries first.</p>
+
+                <h3>First Launch</h3>
+                <pre><code>fuk run</code></pre>
+                <p>FUK opens in your browser at <code>http://127.0.0.1:8000</code>. The UI and API run on that one port, and it only accepts connections from this machine. To use FUK from another device on your network, start it with <code>fuk run --lan</code>. FUK has no login, so do that only on networks you trust. <code>fuk run --port 8010</code> picks another port.</p>
+                <p>Every model starts disabled. In <strong>Utilities &rarr; Models</strong>, enable the ones you want and download them; see the <a href="#model-manager">Model Manager</a>. From the terminal, <code>fuk models list</code> shows what's available, with sizes and licences, and <code>fuk models get &lt;key&gt;</code> downloads and enables one.</p>
+
+                <h3>If Something's Wrong: <code>fuk doctor</code></h3>
+                <p><code>fuk doctor</code> checks every layer:</p>
+                <ul>
+                    <li>the GPU, the driver, and whether PyTorch is a CUDA build that can see the GPU;</li>
+                    <li>SageAttention and your config;</li>
+                    <li>the models folder, free disk space, and downloaded models (including partly downloaded ones);</li>
+                    <li>the vendor packages and the built UI;</li>
+                    <li>ffmpeg and the video encoder;</li>
+                    <li>the upscaler, the port, and Ollama.</li>
+                </ul>
+                <p>Every problem comes with its fix. <code>fuk doctor --json</code> gives the same report to scripts.</p>
+
+                <h3>Updating</h3>
+                <p>Run <code>fuk update</code>, or the install command again. Each version installs beside the previous one, so a failed update leaves the old version working. Your settings, models and outputs live outside the install folder and are kept. Settings that are new in the new version are merged into your config: defaults you never changed follow the new version, anything you changed stays, and the previous file is saved as <code>*.bak-&lt;time&gt;</code>. <code>fuk config update --dry-run</code> previews the merge.</p>
+
+                <h3>Where Things Live</h3>
+                <table class="wiki-table">
+                    <thead><tr><th></th><th>Linux</th><th>Windows</th></tr></thead>
+                    <tbody>
+                        <tr><td>Settings (<code>models.json</code>, <code>defaults.json</code>&hellip;)</td><td><code>~/.config/cuss/fuk/</code></td><td><code>%APPDATA%\cuss\fuk\</code></td></tr>
+                        <tr><td>Shared CUSS settings (<code>cuss.toml</code>)</td><td><code>~/.config/cuss/</code></td><td><code>%APPDATA%\cuss\</code></td></tr>
+                        <tr><td>Outputs, cache, UI data</td><td><code>~/.local/share/cuss/fuk/</code></td><td><code>%LOCALAPPDATA%\cuss\fuk\</code></td></tr>
+                        <tr><td>The app itself</td><td><code>~/.local/share/cuss/apps/fuk/</code></td><td><code>%LOCALAPPDATA%\cuss\apps\fuk\</code></td></tr>
+                    </tbody>
+                </table>
+                <p><code>fuk config show</code> prints the actual folders, and <code>fuk config set models_dir &lt;folder&gt;</code> moves where models are read from. The models folder is shared with <a href="https://dammit-ai.io/" target="_blank">DAMMIT</a>.</p>
+
+                <h3>From a Git Checkout (Contributors)</h3>
+                <pre><code>git clone https://github.com/CastleGreyscale/FUK
+cd FUK
+./setup.sh          # uv, pinned + patched vendor trees, locked environment, config
+venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre>
+                <p>A checkout keeps its config in the repo (<code>fuk/config</code>, <code>fuk/ui/data</code>). The single-image 3D backend (TRELLIS, Linux only, about 18GB) is opt-in: <code>FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh</code>.</p>
 
                 <details class="wiki-more">
                     <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">If Model Downloads Are Slow</span></summary>
                     <div class="wiki-more-body">
                 <h3>If Model Downloads Are Slow</h3>
-                <p>Models come from one of two hosts. DiffSynth defaults to <strong>ModelScope</strong>, which is often slow and prone to dropped connections outside China. Most models are also on <strong>HuggingFace</strong>, which is usually far faster. The Model Manager already prefers HuggingFace; for the script, set it explicitly:</p>
-                <pre><code>DIFFSYNTH_DOWNLOAD_SOURCE=huggingface ./download_models.sh</code></pre>
+                <p>Models come from one of two hosts. DiffSynth defaults to <strong>ModelScope</strong>, which is often slow and prone to dropped connections outside China. Most models are also on <strong>HuggingFace</strong>, which is usually far faster. The Model Manager and <code>fuk models get</code> both try HuggingFace first; to force ModelScope instead:</p>
+                <pre><code>fuk models get &lt;key&gt; --source modelscope</code></pre>
                 <p>A few repositories exist only on ModelScope — the <code>PAI/*</code> models and DiffSynth-Studio's converted Wan safetensors. The downloader falls back per component, so either choice completes; those specific files just come over the slower link.</p>
 
                 <div class="wiki-note">
@@ -248,16 +285,13 @@
                     <p>So <code>models_t5_umt5-xxl-enc-bf16.safetensors</code> from <code>DiffSynth-Studio/Wan-Series-Converted-Safetensors</code> belongs at:</p>
                     <pre><code>&lt;models_root&gt;/DiffSynth-Studio/Wan-Series-Converted-Safetensors/models_t5_umt5-xxl-enc-bf16.safetensors</code></pre>
                     <p>Watch for subdirectories. The Wan A14B models keep their weights in <code>high_noise_model/</code> and <code>low_noise_model/</code>, each split across several shards — recreate those folders rather than flattening everything into one directory.</p>
-                    <p>Re-run <code>./download_models.sh</code> afterwards to check your work. Files already in the right place are detected and skipped, so a run that downloads nothing means the layout is correct.</p>
+                    <p>Run <code>fuk models list</code> afterwards to check your work: the model should show as downloaded. A missing shard or a file cut short shows as <em>partial</em>, and <code>fuk models get &lt;key&gt;</code> re-fetches only what's missing.</p>
                 </div>
                     </div>
                 </details>
 
-                <h3>First Launch</h3>
-                <p>On first launch FUK will verify model paths and report any missing files. The server runs at <code>http://localhost:8000</code> and only accepts connections from this machine. To use FUK from another device on your network, start it with <code>./start.sh --lan</code>. FUK has no login, so do that only on networks you trust. If a model fails to load it will appear grayed out in the model selector — check the terminal output for the specific error.</p>
-
                 <div class="wiki-note">
-                    <p>See the <a href="https://github.com/CastleGreyscale/FUK" target="_blank">GitHub README</a> for the complete and up-to-date installation instructions, including Windows/WSL2 setup.</p>
+                    <p>The <a href="https://github.com/CastleGreyscale/FUK#installation" target="_blank">GitHub README</a> has the same instructions, and <a href="https://github.com/CastleGreyscale/FUK/blob/main/docs/WINDOWS.md" target="_blank">docs/WINDOWS.md</a> covers Windows specifics.</p>
                 </div>
             </div>
 
@@ -274,7 +308,7 @@
                         <tr><td>CPU</td><td>AMD Threadripper</td><td>Modern multi-core</td></tr>
                         <tr><td>RAM</td><td>256GB</td><td>32GB recommended minimum</td></tr>
                         <tr><td>Storage</td><td>M.2 NVMe SSD</td><td>Fast SSD strongly recommended for model loading</td></tr>
-                        <tr><td>OS</td><td>Arch Linux</td><td>Linux primary; Windows via WSL2</td></tr>
+                        <tr><td>OS</td><td>Arch Linux, Windows 11</td><td>Linux and native Windows 10/11</td></tr>
                     </tbody>
                 </table>
 
@@ -290,13 +324,13 @@
 
                 <h3>Disk Space</h3>
                 <ul>
-                    <li>Base install: ~15GB</li>
+                    <li>Base install: ~10GB (PyTorch/CUDA included)</li>
                     <li>Models: 50GB–500GB+ depending on selection — see <a href="#file-locations">File Locations</a> for where models are expected</li>
                     <li>Outputs: variable; EXR files with all AOV passes are substantially larger than standard image formats</li>
                 </ul>
 
                 <div class="wiki-note">
-                    <p>Model and application install directories can be on separate drives. See the <a href="https://github.com/CastleGreyscale/FUK/docs/WINDOWS.md" target="_blank">Windows Storage Doc</a> for model location considerations on Windows.</p>
+                    <p>Model and application install directories can be on separate drives. See the <a href="https://github.com/CastleGreyscale/FUK/blob/main/docs/WINDOWS.md" target="_blank">Windows doc</a> for model location considerations on Windows.</p>
                 </div>
             </div>
 
@@ -784,7 +818,7 @@
                 <h4>SeedVR2 — the temporal option</h4>
                 <p><strong>Status: under evaluation.</strong> SeedVR2 is wired up, measured and usable, but it has not yet been signed off as part of the finishing pipeline. The open question is whether the detail it invents is acceptable on clean generated footage — see the two caveats below before committing a shot to it. It is deliberately kept out of the latent → EXR path for the reasons under <em>Bit depth</em>.</p>
 
-                <p>SeedVR2 restores a clip as a sequence rather than as a stack of unrelated frames, so detail stays put instead of crawling. It is the default for video and the only upscaler here worth calling a finishing step. Weights download with <code>download_models.sh</code>, or automatically on first use, into <code>{models_root}/seedvr2</code>.</p>
+                <p>SeedVR2 restores a clip as a sequence rather than as a stack of unrelated frames, so detail stays put instead of crawling. It is the default for video and the only upscaler here worth calling a finishing step. Weights download from the Model Manager, or automatically on first use, into <code>{models_root}/seedvr2</code>.</p>
 
                 <p><strong>A caveat worth setting expectations on.</strong> SeedVR2 is a <em>restoration</em> model — it was trained to recover detail from degraded footage. Pointed at already-clean output it has little real detail to recover, so it invents some, and what it invents varies between frames. Measured on a clean 640×360 clip, frame-to-frame correlation dropped from 0.65 in the source to about 0.25 after restoration, with a period-4 component appearing that matches the VAE's 4× temporal compression. In practice that reads as motion stepping or fine detail shimmering. The 7B model and a wider frame window both reduce it; neither eliminates it. It pays off most on genuinely soft or compressed source.</p>
 
@@ -989,7 +1023,7 @@
                 <ul>
                     <li>Video input only. Runs at the source's own resolution and length</li>
                     <li>The pipeline needs 8k+1 frames. FUK pads the clip losslessly by holding its last frame, then trims the extra frames back off, so no frames of your plate are dropped</li>
-                    <li>Weights are not fetched on first use: the transformer alone is 42GB. Download <em>LTX-2.5 &mdash; SDR &rarr; HDR</em> from the <a href="#model-manager">Model Manager</a> or run <code>download_models.sh</code></li>
+                    <li>Weights are not fetched on first use: the transformer alone is 42GB. Download <em>LTX-2.5 &mdash; SDR &rarr; HDR</em> from the <a href="#model-manager">Model Manager</a></li>
                     <li>The first run in a session reads the weights into page cache sequentially before loading. That takes seconds instead of the minutes a cold mmap load would take</li>
                     <li>Same licence as the LTX-2.5 base FUK already runs (LTX-2.x Community License)</li>
                 </ul>
@@ -1281,7 +1315,7 @@
                 </details>
 
                 <h3>Installation Note</h3>
-                <p>VGGT runs in FUK's main environment and needs no extra setup. TRELLIS requires CUDA extensions that conflict with FUK's PyTorch build, so it installs into its own isolated environment and runs as a subprocess — this keeps image and video generation safe from its dependencies. Run <code>bash fuk/core/threed/install_trellis_env.sh</code> once to build it. Until then TRELLIS shows as unavailable in the model list, with the missing pieces named; VGGT is unaffected.</p>
+                <p>VGGT runs in FUK's main environment and needs no extra setup. TRELLIS requires CUDA extensions that conflict with FUK's PyTorch build, so it installs into its own isolated environment and runs as a subprocess — this keeps image and video generation safe from its dependencies. It is Linux only and needs a git checkout: run <code>FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh</code> (or <code>bash fuk/core/threed/install_trellis_env.sh</code>) once to build it. Until then TRELLIS shows as unavailable in the model list, with the missing pieces named; VGGT is unaffected.</p>
 
                 <details class="wiki-more">
                     <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Capture Rig Path</span></summary>
@@ -1412,7 +1446,7 @@
                     <div class="wiki-more-body">
                 <h3>Security</h3>
                 <ul>
-                    <li>FUK listens on <code>localhost</code> only by default. It has no login, and the Pod endpoints can start and stop pods on your account. Use <code>./start.sh --lan</code> only on networks you trust</li>
+                    <li>FUK listens on <code>localhost</code> only by default. It has no login, and the Pod endpoints can start and stop pods on your account. Use <code>fuk run --lan</code> only on networks you trust</li>
                     <li>The API key is stored in <code>~/.config/fukpod/runpod.json</code>, readable only by your user. It is never sent to a pod, never shown back in the UI, and never logged</li>
                     <li>FUK connects with a dedicated, passphrase-less key (<code>~/.config/fukpod/id_ed25519</code>) that is only ever authorised on your own pods</li>
                 </ul>
@@ -2063,7 +2097,7 @@
                 <div class="wiki-video" data-vimeo="https://framerate.tv/watch/LtW2i6Aw" data-title="Model Manager">
                     <span class="wiki-video-ph">▶ Video breakdown — coming soon</span>
                 </div>
-                <p>Lives in <strong>Utilities → Models</strong>. It replaces <code>download_models.sh</code> as the normal way to acquire and enable models — the script stays for headless runs, and both agree on what "complete" means because the panel reuses its target list.</p>
+                <p>Lives in <strong>Utilities → Models</strong>. It is the normal way to enable and download models. For headless machines, <code>fuk models list</code> and <code>fuk models get &lt;key&gt;</code> do the same from a terminal, and both agree on what "complete" means because they share one target list (a missing shard or a file cut short counts as partial).</p>
                 <p>The panel has two halves that behave differently on purpose, with a Hugging Face access card above them.</p>
 
                 <h3>Hugging Face Access</h3>
@@ -2079,7 +2113,7 @@
                 </ul>
 
                 <h3>Tools</h3>
-                <p>Read-only status, green or red. Each row reports through the same availability check the feature itself uses, so the panel cannot drift from what the feature believes. These are installed by <code>setup.sh</code>, not from here — a red row tells you what is missing and the command that fixes it.</p>
+                <p>Read-only status, green or red. Each row reports through the same availability check the feature itself uses, so the panel cannot drift from what the feature believes. These are installed by <code>fuk setup</code>, not from here — a red row tells you what is missing and the command that fixes it.</p>
                 <table class="wiki-table">
                     <thead>
                         <tr><th>Tool</th><th>Backs</th></tr>
@@ -2435,7 +2469,7 @@
                 <p>Most day-to-day work on this file is better done from the <a href="#model-manager">Model Manager</a>, which downloads, enables, disables and deletes models without hand-editing JSON. Hiding a model no longer means deleting its entry: the panel writes an <code>enabled</code> field instead, so it can be turned back on in one click. Entries without that field are treated as enabled.</p>
 
                 <div class="wiki-warning">
-                    <p>Each model is typically 15–30GB. Review this file before running <code>download_models.sh</code> and remove entries for models you don't need. The download script fetches everything listed. The <a href="#model-manager">Model Manager</a> downloads one model at a time instead, and shows what each would actually pull before you commit to it.</p>
+                    <p>Each model is typically 15–30GB. Every entry ships disabled; enable and download only the models you need from the Model Manager or with <code>fuk models get &lt;key&gt;</code>. The <a href="#model-manager">Model Manager</a> downloads one model at a time instead, and shows what each would actually pull before you commit to it.</p>
                 </div>
 
                 <details class="wiki-more">

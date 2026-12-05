@@ -23,6 +23,11 @@ def register(sub) -> None:
     st.add_argument("value", help="new value ('' to unset)")
     st.set_defaults(func=cmd_set)
 
+    up = csub.add_parser("update", help="merge this version's new settings into your config")
+    up.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
+    up.add_argument("--json", action="store_true")
+    up.set_defaults(func=cmd_update)
+
     p.set_defaults(func=cmd_show, json=False)
 
 
@@ -99,4 +104,36 @@ def cmd_set(args) -> int:
     if dotted.endswith("_dir"):
         cli.say(cli.style("Folder changes apply the next time FUK starts. Existing files are "
                           "not moved.", "dim"))
+    return 0
+
+
+def cmd_update(args) -> int:
+    """Three-way merge of shipped templates into the live config (see
+    cuss/configmerge.py): new settings arrive, defaults the user never touched
+    follow the new version, everything the user changed stays."""
+    from fuk.cli.setup import update_configs
+
+    results = update_configs(dry_run=args.dry_run)
+    if args.json:
+        cli.emit_json({
+            "dry_run": args.dry_run,
+            "files": {rel: [{"kind": c.kind, "path": ".".join(c.path), "old": c.old,
+                             "new": c.new} for c in changes]
+                      for rel, changes in results.items()},
+        })
+        return 0
+    total = sum(len(c) for c in results.values())
+    if not total:
+        cli.ok(f"Config is up to date ({paths.CONFIG_DIR})")
+        return 0
+    for rel, changes in results.items():
+        if not changes:
+            continue
+        cli.say(cli.style(rel, "bold"))
+        for c in changes:
+            cli.say(f"  {c.describe()}")
+    if args.dry_run:
+        cli.say(f"\n{total} change(s) would be made. Run `fuk config update` to apply.")
+    else:
+        cli.ok(f"Applied {total} change(s); the previous files were saved as *.bak-<time>.")
     return 0

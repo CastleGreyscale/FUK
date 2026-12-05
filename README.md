@@ -161,7 +161,7 @@ fuk run
 
 It opens in your browser. Every model starts disabled: in **Utilities → Models**, enable the ones you want and download them (see the [Model Manager](https://fuk-ai.io/wiki.html#model-manager) wiki page), or run `fuk models get <key>`, which enables what it downloads.
 
-To **update**, run `fuk update` (or the install command again). Your settings, outputs and models live outside the install folder and are kept.
+To **update**, run `fuk update` (or the install command again). Your settings, outputs and models live outside the install folder and are kept. New settings from the new version are merged into your config: defaults you never touched follow the new version, anything you changed stays, and the previous file is saved as `*.bak-<time>`.
 
 ### The `fuk` command
 
@@ -172,6 +172,7 @@ To **update**, run `fuk update` (or the install command again). Your settings, o
 | `fuk setup` | First-run setup. Safe to re-run; it never overwrites your config |
 | `fuk models list` / `get <key>` | See what's downloaded (with sizes and licences) and download more |
 | `fuk config show` / `set` | Where everything lives; change the models folder, port, ffmpeg path |
+| `fuk config update` | Merge a new version's settings into your config, keeping everything you changed (`--dry-run` to preview). `fuk setup` and updates run it for you |
 | `fuk update` | Update a release install |
 | `fuk dev` | Backend + Vite dev server with hot reload (contributors) |
 
