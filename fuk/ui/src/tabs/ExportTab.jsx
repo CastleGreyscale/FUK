@@ -5,7 +5,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { CheckCircle, Download, AlertCircle, Film, Folder, FolderPlus } from '../components/Icons';
+import { CheckCircle, Download, AlertCircle, Film, Folder } from '../components/Icons';
 import InlineImageInput from '../components/InlineImageInput';
 import ZoomableImage from '../components/ZoomableImage';
 import GenerationModal from '../components/GenerationModal';
@@ -76,6 +76,21 @@ const isVideoPath = (path) => {
   return ['mp4', 'mov', 'avi', 'webm', 'mkv'].includes(ext);
 };
 
+// The generation folder a sequence export works from: the directory of any
+// loaded layer, e.g. "api/project/cache/video_layers_007/depth.mp4" ->
+// "api/project/cache/video_layers_007". Works for absolute paths too.
+const generationPathFor = (layers) => {
+  const anyLayerPath = layers.beauty || layers.depth || layers.normals || layers.crypto;
+  if (!anyLayerPath) return null;
+  const lastSlash = anyLayerPath.lastIndexOf('/');
+  return lastSlash > 0 ? anyLayerPath.substring(0, lastSlash) : anyLayerPath;
+};
+
+// Offered when the beauty is an ACEScg HDR sequence. Writing ACEScg from an
+// ACEScg source is an identity in the exporter and needs no OCIO, so it is
+// valid even on a seat whose capabilities probe left ACEScg out.
+const ACES_PASSTHROUGH_OPTION = { value: 'ACEScg', name: 'ACEScg (AP1) — passthrough' };
+
 export default function ExportTab({ config, activeTab, setActiveTab, project }) {
   // Settings
   const [localSettings, setLocalSettings] = useLocalStorage('fuk_export_settings', DEFAULT_SETTINGS);
@@ -123,9 +138,6 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
   };
 
   // UI state
-  const [newFolderName, setNewFolderName] = useState('');
-  const [showNewFolder, setShowNewFolder] = useState(false);
-  const [newFolderError, setNewFolderError] = useState(null);
   const [exportResult, setExportResult] = useState(null);
   const [localError, setLocalError] = useState(null);  // For validation errors only
 
@@ -143,8 +155,51 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
     return () => { cancelled = true; };
   }, []);
 
-  const colorSpaces = capabilities?.exr?.color_spaces || FALLBACK_COLOR_SPACES;
   const ocio = capabilities?.exr?.ocio;
+
+  // Beauty source detection (sequence exports). An SDR -> HDR pass has no
+  // latent; its beauty is an ACEScg float EXR sequence. Exporting that with
+  // the saved default (usually Linear Rec.709) runs the AP1 -> 709 matrix on
+  // footage already in the working space, so for an ACES source the target
+  // defaults to ACEScg — an untouched passthrough.
+  //
+  // The override is per source and never written to settings: the saved
+  // default still applies to latent exports, and loading a different source
+  // starts fresh. Changing the dropdown while an ACES source is loaded
+  // changes only the override.
+  const generationPath = useMemo(() => generationPathFor(layers), [layers]);
+  const [beautySource, setBeautySource] = useState(null);
+  const [sourceColorOverride, setSourceColorOverride] = useState(null);
+
+  useEffect(() => {
+    setBeautySource(null);
+    setSourceColorOverride(null);
+    if (!isVideoMode || !generationPath) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/export/beauty-source?generation_path=${encodeURIComponent(generationPath)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setBeautySource(data);
+        if (data.is_aces) setSourceColorOverride('ACEScg');
+      })
+      .catch((err) => console.warn('[ExportTab] beauty source probe failed:', err));
+    return () => { cancelled = true; };
+  }, [isVideoMode, generationPath]);
+
+  const beautyIsAces = !!beautySource?.is_aces;
+  const effectiveColorSpace = sourceColorOverride ?? settings.exrColorSpace;
+
+  const colorSpaces = useMemo(() => {
+    const base = capabilities?.exr?.color_spaces || FALLBACK_COLOR_SPACES;
+    if (!beautyIsAces) return base;
+    return [ACES_PASSTHROUGH_OPTION, ...base.filter((cs) => cs.value !== 'ACEScg')];
+  }, [capabilities, beautyIsAces]);
+
+  const handleColorSpaceChange = (value) => {
+    if (beautyIsAces) setSourceColorOverride(value);
+    else updateSettings({ exrColorSpace: value });
+  };
 
 
   // Generation state (replaces local processing/timer)
@@ -252,35 +307,6 @@ const {
     }
   };
 
-  // Create a new subfolder inside the current export path
-  const handleCreateFolder = async () => {
-    if (!newFolderName.trim()) return;
-    setNewFolderError(null);
-    try {
-      const response = await fetch(`${API_URL}/project/create-folder`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          parent: settings.exportPath || null,
-          name: newFolderName.trim(),
-        }),
-      });
-      const data = await response.json();
-      if (data.path) {
-        updateSettings({ exportPath: data.path });
-        if (project?.updateLastState) {
-          project.updateLastState({ lastExportDir: data.path });
-        }
-        setNewFolderName('');
-        setShowNewFolder(false);
-      } else {
-        setNewFolderError(data.detail || 'Failed to create folder');
-      }
-    } catch (err) {
-      setNewFolderError(err.message);
-    }
-  };
-  
   const handleExport = async () => {
     if (!layers.beauty && !layers.depth && !layers.normals && !layers.crypto) {
       setLocalError('Please add at least one layer to export');
@@ -314,19 +340,8 @@ const {
       let payload;
 
       if (isVideoMode) {
-        // EXRSequenceExportRequest needs generation_path or beauty_latent + aov_layers
-        // Derive the generation directory from any available layer path
-        // e.g. "api/project/cache/video_layers_007/depth.mp4" -> find the gen dir
-        const anyLayerPath = layers.beauty || layers.depth || layers.normals || layers.crypto;
-        
-        // Extract generation directory: strip the filename from the path
-        // Works for both "api/project/cache/video_layers_007/depth.mp4" 
-        // and absolute paths like "/home/.../cache/video_layers_007/depth.mp4"
-        let generationPath = null;
-        if (anyLayerPath) {
-          const lastSlash = anyLayerPath.lastIndexOf('/');
-          generationPath = lastSlash > 0 ? anyLayerPath.substring(0, lastSlash) : anyLayerPath;
-        }
+        // EXRSequenceExportRequest needs generation_path or beauty_latent + aov_layers.
+        // generationPath is derived from the loaded layers (generationPathFor).
 
         // Build aov_layers (everything except beauty)
         const aovLayers = {};
@@ -341,7 +356,7 @@ const {
           compression: settings.exrCompression,
           // Sent for the sequence too, or the sequence and the still of one
           // generation land in different colour spaces without saying so.
-          color_space: settings.exrColorSpace,
+          color_space: effectiveColorSpace,
           filename: settings.exportFilename,
           export_path: settings.exportPath || null,
           start_frame: settings.sequenceStartFrame,
@@ -359,7 +374,7 @@ const {
           },
           bit_depth: settings.exrBitDepth,
           compression: settings.exrCompression,
-          color_space: settings.exrColorSpace,
+          color_space: effectiveColorSpace,
           multi_layer: settings.exports.multiLayerEXR,
           single_files: settings.exports.singleLayerEXRs,
           filename: settings.exportFilename,
@@ -456,6 +471,11 @@ const {
               {exportResult.total_size_mb && (
                 <p className="fuk-text-sm fuk-text-muted">
                   Total size: {exportResult.total_size_mb.toFixed(2)} MB
+                </p>
+              )}
+              {exportResult.beauty_source === 'hdr_exr' && (
+                <p className="fuk-text-sm fuk-text-muted">
+                  Beauty from the SDR → HDR EXR sequence (no latent)
                 </p>
               )}
             </div>
@@ -587,41 +607,7 @@ const {
                 >
                   <Folder className="fuk-icon fuk-icon--md" />
                 </button>
-                <button
-                  className="fuk-btn fuk-btn-secondary"
-                  onClick={() => { setShowNewFolder(v => !v); setNewFolderError(null); setNewFolderName(''); }}
-                  disabled={exporting}
-                  title="Create new folder"
-                >
-                  <FolderPlus className="fuk-icon fuk-icon--md" />
-                </button>
               </div>
-
-              {/* Inline new folder creator */}
-              {showNewFolder && (
-                <div className="save-location-row fuk-mt-2">
-                  <input
-                    type="text"
-                    className="fuk-input"
-                    placeholder="New folder name..."
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleCreateFolder(); if (e.key === 'Escape') setShowNewFolder(false); }}
-                    autoFocus
-                    disabled={exporting}
-                  />
-                  <button
-                    className="fuk-btn fuk-btn-primary"
-                    onClick={handleCreateFolder}
-                    disabled={exporting || !newFolderName.trim()}
-                  >
-                    Create
-                  </button>
-                </div>
-              )}
-              {newFolderError && (
-                <p className="fuk-help-text fuk-help-text--error">{newFolderError}</p>
-              )}
 
               <p className="fuk-help-text fuk-help-text--sm fuk-help-text--inline">
                 Leave empty to save in project cache
@@ -706,8 +692,8 @@ const {
                 <label className="fuk-label">Color</label>
                 <select
                   className="fuk-select fuk-select--compact"
-                  value={settings.exrColorSpace}
-                  onChange={(e) => updateSettings({ exrColorSpace: e.target.value })}
+                  value={effectiveColorSpace}
+                  onChange={(e) => handleColorSpaceChange(e.target.value)}
                   disabled={exporting}
                   title={
                     'Output color space for the beauty pass. AOVs (depth, normals, '
@@ -722,9 +708,9 @@ const {
                       deliver (config changed, OCIO uninstalled). Keep it
                       selected and say so rather than showing a blank select —
                       the backend falls back to linear Rec.709 either way. */}
-                  {!colorSpaces.some((cs) => cs.value === settings.exrColorSpace) && (
-                    <option value={settings.exrColorSpace}>
-                      {settings.exrColorSpace} (unavailable — exports as Linear)
+                  {!colorSpaces.some((cs) => cs.value === effectiveColorSpace) && (
+                    <option value={effectiveColorSpace}>
+                      {effectiveColorSpace} (unavailable — exports as Linear)
                     </option>
                   )}
                   {colorSpaces.map((cs) => (
@@ -732,6 +718,20 @@ const {
                   ))}
                 </select>
               </div>
+
+              {beautySource?.kind === 'exr' && (
+                <p className="fuk-help-text fuk-help-text--sm">
+                  {beautyIsAces
+                    ? (effectiveColorSpace === 'ACEScg'
+                        ? `${beautySource.label} HDR source detected (${beautySource.folder}) — `
+                          + (beautySource.colorspace === 'acescct'
+                              ? 'decoded to linear ACEScg, no gamut change.'
+                              : 'written untouched, no transform.')
+                        : `${beautySource.label} HDR source — converting AP1 → ${effectiveColorSpace}. `
+                          + 'Pick ACEScg for a passthrough.')
+                    : `HDR source detected (${beautySource.label}, ${beautySource.folder}).`}
+                </p>
+              )}
 
               {/* Which config is in play. An artist needs to see that FUK
                   picked up the facility config and did not silently fall back. */}

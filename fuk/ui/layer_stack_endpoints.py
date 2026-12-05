@@ -390,7 +390,7 @@ async def flatten_stack(stack_id: str):
         rel_path = preview_path.relative_to(cache_dir)
         # Need project dir name in the URL
         project_dir_name = cache_dir.name
-        preview_url = f"/api/project/cache/{project_dir_name}/{rel_path}"
+        preview_url = f"/api/project/cache/{project_dir_name}/{rel_path.as_posix()}"
     except ValueError:
         preview_url = str(preview_path)
 

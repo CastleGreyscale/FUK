@@ -2,33 +2,26 @@
 
 This directory contains third-party repositories installed during setup.
 
-## Contents (installed by setup.sh)
+## Contents
 
-- `DiffSynth-Studio/` - Core generation backend (Qwen, Wan pipelines)
-- `Depth-Anything-3/` - Depth estimation models
+Pinned in `fuk/vendor_manifest.toml` (commit + patches per tree):
+
+- `DiffSynth-Studio/` - Core generation backend (shared pin with DAMMIT)
+- `Depth-Anything-3/` - Depth estimation
 - `segment-anything-2/` - SAM2 segmentation
-- `Real-ESRGAN-ncnn-vulkan/` - Upscaling (optional, pre-built binary)
+- `VGGT/`, `SeedVR2/`, `LTX-2/` - Source-only engines (multi-view 3D, video restoration, SDR→HDR)
+- `TRELLIS/` - Single-image 3D (Linux only, optional, own environment)
+
+Downloaded by `fuk setup` into the shared CUSS bin folder: Real-ESRGAN and RIFE NCNN binaries.
 
 ## Installation
 
-These are automatically cloned and installed by the main setup script:
+Release installs ship these trees already checked out and patched. In a git checkout:
 
 ```bash
-./setup.sh
+fuk vendor sync     # clone missing trees at their pins and apply fuk/vendor/patches
+fuk vendor status   # pin vs HEAD, patches applied
 ```
 
-Or manually:
-
-```bash
-git clone https://github.com/modelscope/DiffSynth-Studio.git fuk/vendor/DiffSynth-Studio
-git clone https://github.com/ByteDance-Seed/Depth-Anything-3.git fuk/vendor/Depth-Anything-3
-git clone https://github.com/facebookresearch/segment-anything-2 fuk/vendor/segment-anything-2
-
-pip install -e ./fuk/vendor/DiffSynth-Studio
-pip install -e ./fuk/vendor/Depth-Anything-3
-pip install -e ./fuk/vendor/segment-anything-2
-```
-
-## Note
-
-This directory is excluded from version control. Each installation clones fresh copies.
+`./setup.sh` runs `fuk vendor sync` for you. Bump a pin by editing the manifest, then re-run
+the fixed-seed regression matrix.

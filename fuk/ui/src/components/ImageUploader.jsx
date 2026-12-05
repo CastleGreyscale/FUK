@@ -7,7 +7,7 @@
 
 import { useState, useId, useCallback } from 'react';
 import { X, FolderOpen } from './Icons';
-import { sizedImageUrl } from '../utils/constants';
+import { sizedImageUrl, isAbsolutePath, externalFileUrl } from '../utils/constants';
 import { browseFiles } from '../utils/fileBrowser';
 
 export default function ImageUploader({ images, onImagesChange, disabled, id: providedId, initialDir = null, onDirectorySelected = null }) {
@@ -69,7 +69,7 @@ export default function ImageUploader({ images, onImagesChange, disabled, id: pr
   const buildImageUrl = (path) => {
     if (!path) return '';
     // Handle absolute paths - serve through files endpoint
-    if (path.startsWith('/')) return `/api/project/files${path}`;
+    if (isAbsolutePath(path)) return externalFileUrl(path);
     // Handle API URLs
     if (path.startsWith('api/')) return `/${path}`;
     return `/${path}`;

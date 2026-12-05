@@ -23,6 +23,7 @@ Good for:
 """
 
 from pathlib import Path
+from fuk.paths import CONFIG_DIR, models_root
 from typing import Dict, Any, Optional, Callable, List, Tuple
 from collections import deque
 from enum import Enum
@@ -211,9 +212,7 @@ class DepthPreprocessor(BasePreprocessor):
         cls._config_loaded = True
         
         config_locations = [
-            Path(__file__).parent.parent.parent / "config" / "tools" / "depth-anything-v3.json",
-            Path("/home/brad/fuk/config/tools/depth-anything-v3.json"),
-            Path("/home/brad/fuk/depth-anything-v3.json"),
+            CONFIG_DIR / "tools" / "depth-anything-v3.json",
         ]
         
         for config_path in config_locations:
@@ -306,7 +305,7 @@ class DepthPreprocessor(BasePreprocessor):
             model_id = DA3_MODEL_IDS.get(self.model_type, "depth-anything/DA3MONO-LARGE")
             print(f"Loading Depth Anything 3: {model_id}...")
             
-            local_model_path = Path.home() / "ai" / "models" / "depth" / model_id.split("/")[-1]
+            local_model_path = models_root() / "depth" / model_id.split("/")[-1]
             
             if local_model_path.exists():
                 print(f"  Using local model: {local_model_path}")
@@ -436,8 +435,8 @@ class DepthPreprocessor(BasePreprocessor):
                 print(f"  Auto-download attempt failed: {e}")
         
         search_paths = [
-            Path.home() / "ai" / "models" / "depth" / "depth_anything_v2_vitl.pth",
-            Path.home() / "ai" / "models" / "checkpoints" / "depth_anything_v2_vitl.pth",
+            models_root() / "depth" / "depth_anything_v2_vitl.pth",
+            models_root() / "checkpoints" / "depth_anything_v2_vitl.pth",
             self._get_vendor_path("Depth-Anything-V2") / "checkpoints" / "depth_anything_v2_vitl.pth",
         ]
         
@@ -543,13 +542,20 @@ class DepthPreprocessor(BasePreprocessor):
         if not exact_output:
             raw_depth_path = final_output.parent / f"{final_output.stem}_raw.npy"
             if z_map.shape[:2] != image.shape[:2]:
+                # Linear, not Lanczos: Lanczos rings at every silhouette, and
+                # on a Z buffer that ringing is geometry — negative depth in
+                # front of the near plane, a halo behind the subject.
                 z_map = cv2.resize(
                     z_map, (image.shape[1], image.shape[0]),
-                    interpolation=cv2.INTER_LANCZOS4,
+                    interpolation=cv2.INTER_LINEAR,
                 )
             try:
                 np.save(str(raw_depth_path), z_map.astype(np.float32))
-                self._write_depth_z_sidecar(raw_depth_path, z_is_metric)
+                self._write_depth_z_sidecar(
+                    raw_depth_path, z_is_metric,
+                    normalize=normalize, invert=invert,
+                    z_range=self._z_range(z_map) if z_is_metric else None,
+                )
             except OSError as e:
                 # A missing raw buffer only costs EXR export its float depth,
                 # so don't fail the preprocess over it
@@ -1235,7 +1241,13 @@ class DepthPreprocessor(BasePreprocessor):
                             )
 
                 mm.flush()
-                self._write_depth_z_sidecar(raw_depth_path, depth_is_metric)
+                self._write_depth_z_sidecar(
+                    raw_depth_path, depth_is_metric,
+                    normalize=normalize, invert=invert,
+                    # Metric Z passes through _native_to_z untouched, so the
+                    # clip-global native range is the Z range too.
+                    z_range=(z_lo, z_hi) if depth_is_metric else None,
+                )
                 print(f"[Depth] Saved raw depth data: {raw_depth_path} "
                       f"(true Z, {'metres' if depth_is_metric else 'relative'})")
 
@@ -1435,7 +1447,20 @@ class DepthPreprocessor(BasePreprocessor):
         z = (raw - lo) / (hi - lo + 1e-8)
         return np.clip(z, -0.1, 1.1).astype(np.float32), False
 
-    def _write_depth_z_sidecar(self, raw_depth_path: Path, is_metric: bool) -> None:
+    @staticmethod
+    def _z_range(z: np.ndarray) -> Tuple[float, float]:
+        """Robust (0.5/99.5 pct) range of a Z buffer — same percentiles as _robust_range."""
+        finite = z[np.isfinite(z)]
+        return float(np.percentile(finite, 0.5)), float(np.percentile(finite, 99.5))
+
+    def _write_depth_z_sidecar(
+        self,
+        raw_depth_path: Path,
+        is_metric: bool,
+        normalize: bool = True,
+        invert: bool = False,
+        z_range: Optional[Tuple[float, float]] = None,
+    ) -> None:
         """
         Mark a raw depth .npy as holding true Z rather than a display map.
 
@@ -1444,12 +1469,22 @@ class DepthPreprocessor(BasePreprocessor):
         of what an EXR Z channel means. Passes made before this existed have no
         sidecar, so EXR export can tell the two apart instead of guessing and
         silently flipping someone's geometry.
+
+        normalize/invert are the display toggles from the pass. The buffer
+        itself stays true Z regardless; EXR export reads them to add a 0..1
+        'depthNorm' layer oriented like the greyscale preview. z_range is the
+        robust Z range of a metric pass (clip-global for video), so that layer
+        doesn't rescale frame to frame.
         """
         meta = {
             "space": "z",
             "is_metric": bool(is_metric),
             "model": self.model_type.value,
+            "normalize": bool(normalize),
+            "invert": bool(invert),
         }
+        if z_range is not None:
+            meta["z_range"] = [float(z_range[0]), float(z_range[1])]
         try:
             raw_depth_path.with_suffix(".json").write_text(json.dumps(meta, indent=2))
         except OSError as e:

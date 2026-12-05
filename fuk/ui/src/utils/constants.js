@@ -37,6 +37,24 @@ export function sizedImageUrl(url, size) {
 }
 
 /**
+ * True for a filesystem-absolute path on either OS: `/home/...` or `C:\...`
+ * / `C:/...`. Windows paths have no leading slash, so `startsWith('/')` alone
+ * sends them to /outputs and every external image 404s.
+ */
+export function isAbsolutePath(path) {
+  return typeof path === 'string' && (path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path));
+}
+
+/**
+ * URL for an absolute path through /api/project/files. Separators become `/`
+ * and the leading slash is dropped; the server rebuilds the path (drive letter
+ * included) in project_endpoints.url_path_to_abs.
+ */
+export function externalFileUrl(path) {
+  return `/api/project/files/${path.replace(/\\/g, '/').replace(/^\/+/, '')}`;
+}
+
+/**
  * Build proper image URL from backend path
  * Handles both project-cache paths and output paths
  */
@@ -66,9 +84,8 @@ export function buildImageUrl(path) {
   }
   
   // Absolute paths need to go through api/project/files endpoint
-  if (path.startsWith('/')) {
-    // Strip leading slash for URL path segment
-    return `/api/project/files${path}`;
+  if (isAbsolutePath(path)) {
+    return externalFileUrl(path);
   }
   
   return `/outputs/${path}`;

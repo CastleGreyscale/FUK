@@ -35,6 +35,64 @@
 .site-header .nav-links a:hover { color: #f4f4f6; background: rgba(255, 255, 255, .05); }
 .site-header .nav-links a[aria-current="page"] { color: #f4f4f6; background: rgba(129, 32, 214, .16); }
 
+/* ---------------------------------------------------------------- Sisters
+   Same component as dammit-ai.io's header, with the colours swapped: the dot,
+   logo tile and hover text are the sister's teal, not FUK's purple. */
+.site-header .sisters { position: relative; }
+.site-header .sisters-btn {
+    display: inline-flex; align-items: center; gap: .35rem;
+    font: inherit; font-size: .9rem; line-height: 1.6; color: #a1a1ab; cursor: pointer;
+    background: none; border: 1px solid #25252c; border-radius: 999px;
+    padding: .3rem .75rem .3rem .65rem;
+    transition: color .15s ease, border-color .15s ease, background-color .15s ease;
+}
+.site-header .sisters-btn::before {          /* one dot per sibling, in its own colour */
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, .2);
+}
+.site-header .sisters-btn svg { width: 14px; height: 14px; transition: transform .2s ease; }
+.site-header .sisters-btn:hover,
+.site-header .sisters.open .sisters-btn { color: #f4f4f6; border-color: #3a3a44; background: rgba(255, 255, 255, .04); }
+.site-header .sisters.open .sisters-btn svg { transform: rotate(180deg); }
+
+.site-header .sisters-menu {
+    display: none;
+    position: absolute; top: 100%; right: 0; padding-top: 10px;   /* hover bridge */
+    width: min(340px, calc(100vw - 2rem));
+}
+.site-header .sisters.open .sisters-menu { display: block; }
+@media (hover: hover) { .site-header .sisters:hover .sisters-menu { display: block; } }
+
+.site-header .sisters-panel {
+    border: 1px solid #25252c; border-radius: 12px; overflow: hidden;
+    background: #131317;
+    box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .8), 0 0 0 1px rgba(255, 255, 255, .02);
+}
+.site-header .sisters-head {
+    padding: .7rem .9rem; border-bottom: 1px solid #1c1c22;
+    font: 600 .68rem/1 ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+    letter-spacing: .1em; text-transform: uppercase; color: #6c6c77;
+}
+.site-header .sister {
+    display: grid; grid-template-columns: auto 1fr auto; gap: .85rem; align-items: start;
+    padding: .9rem; text-decoration: none; color: #a1a1ab;
+    transition: background-color .15s ease;
+}
+.site-header .sister:hover { background: rgba(255, 255, 255, .035); }
+.site-header .sister-logo {
+    width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center;
+    background: #0f172a; box-shadow: 0 8px 24px -8px rgba(45, 212, 191, .45);
+}
+.site-header .sister-logo img { width: 44px; height: 44px; border-radius: 10px; }
+.site-header .sister b { display: block; color: #f4f4f6; font-size: .95rem; line-height: 1.3; }
+.site-header .sister small { display: block; font-size: .75rem; color: #5eead4; line-height: 1.4; }
+.site-header .sister em { display: block; margin-top: .35rem; font-style: normal; font-size: .82rem; line-height: 1.5; }
+.site-header .sister-url {
+    font: 500 .72rem/1 ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace; color: #6c6c77;
+    white-space: nowrap; padding-top: .2rem;
+}
+.site-header .sister:hover .sister-url { color: #5eead4; }
+
 .site-header .nav-icons { display: flex; gap: .25rem; align-items: center; }
 .site-header .nav-icons a {
     display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px;
@@ -53,12 +111,14 @@
 }
 .site-header .nav-icons a.nav-cta:hover { background: #9a3cf0; }
 
-.site-header a:focus-visible { outline: 2px solid #b98bff; outline-offset: 2px; }
+.site-header a:focus-visible,
+.site-header button:focus-visible { outline: 2px solid #b98bff; outline-offset: 2px; }
 
 @media (max-width: 860px) {
     .site-header .nav-links { display: none; }
     .site-header .nav { gap: 1rem; justify-content: space-between; }
     .site-header .brand span { display: none; }
+    .site-header .sisters { margin-left: auto; }
 }
 @media (max-width: 560px) {
     .site-header .nav-icons a.opt { display: none; }

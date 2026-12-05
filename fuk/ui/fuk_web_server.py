@@ -25,15 +25,17 @@ BASE_DIR = Path(__file__).parent
 ## Paths
 UI_DIR = Path(__file__).parent          # fuk/ui/
 ROOT_DIR = UI_DIR.parent                 # fuk/
-CONFIG_DIR = ROOT_DIR / "config"         # fuk/config/
 VENDOR_DIR = ROOT_DIR / "vendor"         # fuk/vendor/
-sys.path.insert(0, str(ROOT_DIR))   # Add fuk/ to path
+sys.path.insert(0, str(ROOT_DIR))   # Add fuk/ to path (bare `core.*` imports)
+# Repo root too, so `fuk.paths` / `cuss` import when run as a script without an
+# editable install. Appended, not inserted: an installed copy should still win.
+if str(ROOT_DIR.parent) not in sys.path:
+    sys.path.append(str(ROOT_DIR.parent))
 
-OUTPUT_ROOTS = [
-    ROOT_DIR / "outputs",
-    ROOT_DIR.parent / "outputs",
-    Path("outputs"),
-]
+# Config, UI data, outputs and cache resolve through fuk.paths (env →
+# cuss.toml → legacy in-repo folder → platform default). See cuss/paths.py.
+from fuk.paths import CONFIG_DIR, DATA_DIR, OUTPUTS_DIR, CACHE_DIR as _CACHE_DIR, ensure_dirs
+ensure_dirs()
 
 
 
@@ -404,16 +406,14 @@ try:
     print(f"[STARTUP] Vendor directory: {VENDOR_DIR}", flush=True)
     
     # Output directory (use first option, create if needed)
-    OUTPUT_ROOT = OUTPUT_ROOTS[0]
+    OUTPUT_ROOT = OUTPUTS_DIR
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     print(f"[STARTUP] Output directory: {OUTPUT_ROOT}", flush=True)
     
 except FileNotFoundError as e:
     print(f"\nError: {e}", flush=True)
-    print("\nPlease ensure your project has the following structure:", flush=True)
-    print("  config/models.json", flush=True)
-    print("  config/defaults.json", flush=True)
-    print("  vendor/DiffSynth-Studio/", flush=True)
+    print("\nRun `fuk setup` to create the config, or point FUK_CONFIG_DIR at an", flush=True)
+    print("existing one (it needs models.json and defaults.json).", flush=True)
     sys.exit(1)
 
 # Ensure output subdirs exist
@@ -423,8 +423,8 @@ except FileNotFoundError as e:
 
 
 # Cache directory for project-aware outputs
-CACHE_ROOT = ROOT_DIR / "cache"
-CACHE_ROOT.mkdir(exist_ok=True)
+CACHE_ROOT = _CACHE_DIR
+CACHE_ROOT.mkdir(parents=True, exist_ok=True)
 
 # ============================================================================
 # Initialize Generators
@@ -450,7 +450,7 @@ import logging
 from contextlib import asynccontextmanager
 
 # GET requests to these paths are client polling / SSE keepalive — noise, not events.
-_QUIET_ACCESS_PATHS = ("/api/dataset/", "/api/progress/", "/api/status/", "/api/blender/signal")
+_QUIET_ACCESS_PATHS = ("/api/dataset/", "/api/progress/", "/api/status/", "/api/blender/signal", "/api/training/status")
 
 
 class _PollAccessLogFilter(logging.Filter):
@@ -489,6 +489,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# While LoRA training holds the GPU (gpu_lease.py), refuse requests that would
+# load models onto it: either side would run out of memory, usually the
+# training run, hours in.
+import gpu_lease
+from fastapi.responses import JSONResponse
+
+
+@app.middleware("http")
+async def _gpu_lease_guard(request, call_next):
+    if gpu_lease.blocks(request.method, request.url.path):
+        return JSONResponse(status_code=409, content={
+            "detail": "LoRA training is using the GPU. Stop it in Utilities → LoRA Training, "
+                      "or wait for it to finish."})
+    return await call_next(request)
+
+
 # Serve outputs directory as static files
 app.mount("/outputs", StaticFiles(directory=str(OUTPUT_ROOT)), name="outputs")
 
@@ -506,7 +522,7 @@ _active_generations_ref = active_generations
 # Load defaults (base + split config fragments; mirrors backend _load_defaults)
 with open(CONFIG_DIR / "defaults.json") as f:
     DEFAULTS = json.load(f)
-for _fragment in ("defaults_loras.json", "defaults_vram.json", "defaults_spec_tool.json", "defaults_dataset.json"):
+for _fragment in ("defaults_loras.json", "defaults_vram.json", "defaults_spec_tool.json", "defaults_dataset.json", "defaults_training.json"):
     _fragment_path = CONFIG_DIR / _fragment
     if _fragment_path.exists():
         with open(_fragment_path) as f:
@@ -944,11 +960,9 @@ async def system_perf():
     return {"metrics": perf_summary()}
 
 
-@app.post("/api/system/evict")
-async def evict_all_models():
+def _evict_all_models() -> dict:
     """Evict all loaded pipelines and preprocessor caches from VRAM."""
     import gc
-    import torch
 
     pipeline_count = len(generation_backend.pipelines)
     generation_backend.pipelines.clear()
@@ -979,6 +993,12 @@ async def evict_all_models():
             "free_gb":      round(total - reserved, 2),
         },
     }
+
+
+@app.post("/api/system/evict")
+async def evict_all_models():
+    """Evict all loaded pipelines and preprocessor caches from VRAM."""
+    return _evict_all_models()
 
 
 @app.post("/api/system/restart")
@@ -2178,8 +2198,8 @@ async def health_check():
 # Saved Seeds Storage
 # ============================================================================
 
-# Seeds are stored in data/saved_seeds.json at project root (alongside config/, core/, etc.)
-SEEDS_FILE = BASE_DIR / "data" / "saved_seeds.json"
+# Seeds live in the UI data dir (fuk.paths.DATA_DIR)
+SEEDS_FILE = DATA_DIR / "saved_seeds.json"
 
 def _load_seeds() -> Dict[str, list]:
     """Load saved seeds from file"""
@@ -3609,17 +3629,72 @@ async def export_to_exr(request: ExportEXRRequest):
         log.exception("Export", e)
         raise HTTPException(status_code=500, detail=str(e))
 
+def _find_sequence_beauty(gen_path: Path):
+    """
+    Where a sequence export's beauty comes from, for a generation folder.
+
+    Returns ("latent", file), ("exr", folder), or (None, [dirs checked]).
+
+    A latent is the normal case. Footage that went through SDR -> HDR has no
+    latent at all — but it has something better: the HDR pass's own float EXR
+    sequence (hdr_<space>_exr/, scene-linear ACEScg by default). A Layers run
+    on that footage copies no latents (there are none), so follow it back to
+    its source: the source.* link it leaves, then metadata.json's source_image.
+    The HDR metadata's exr_dir isn't trusted — a pod run records the pod's
+    path — so the folder is found by looking.
+    """
+    def check(d: Path):
+        latent_dir = d / "latents"
+        if latent_dir.is_dir():
+            latents = sorted(latent_dir.glob("*.latent.pt"))
+            if latents:
+                return ("latent", latents[0])
+        for sub in sorted(d.glob("hdr_*_exr")):
+            if sub.is_dir() and any(sub.glob("*.exr")):
+                return ("exr", sub)
+        return None
+
+    candidates = [gen_path]
+    for src in sorted(gen_path.glob("source.*")):
+        if src.name.endswith(".thumb.jpg"):
+            continue
+        try:
+            candidates.append(src.resolve().parent)
+        except OSError:
+            pass
+    meta_file = gen_path / "metadata.json"
+    if meta_file.exists():
+        try:
+            src_image = json.loads(meta_file.read_text()).get("source_image")
+            resolved = resolve_input_path(src_image) if src_image else None
+            if resolved is not None:
+                candidates.append(resolved if resolved.is_dir() else resolved.parent)
+        except Exception:
+            pass
+
+    checked, seen = [], set()
+    for d in candidates:
+        if d in seen or not d.is_dir():
+            continue
+        seen.add(d)
+        checked.append(str(d))
+        found = check(d)
+        if found:
+            return found
+    return (None, checked)
+
+
 @app.post("/api/export/exr-sequence")
 async def export_exr_sequence(request: EXRSequenceExportRequest):
     """
-    Export multilayer EXR sequence (LATENT-ONLY VERSION)
-    
-    REQUIREMENTS:
-    - Beauty latent file MUST exist (no fallback to MP4)
-    - AOVs should have raw .npy files (but can fallback to MP4)
+    Export multilayer EXR sequence.
+
+    Beauty: a latent (decoded losslessly), or — for footage with no latent,
+    such as SDR -> HDR output — that pass's own float EXR sequence. Never an
+    MP4. AOVs should have raw .npy files (MP4 is the lossy fallback).
     """
     try:
-        log.header("EXR SEQUENCE EXPORT (LATENT-ONLY)")
+        log.header("EXR SEQUENCE EXPORT")
         
         from core.exr_exporter import EXRExporter
         
@@ -3635,8 +3710,9 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
             export_dir = get_generation_output_dir("export_exr_seq")
             log.info("SeqExport", f"Cache path: {export_dir}")
         
-        # Find beauty latent
+        # Find the beauty: a latent, or an HDR EXR sequence
         beauty_latent = None
+        beauty_frames_dir = None
         
         if request.beauty_latent:
             # Direct latent path provided - resolve URL paths
@@ -3658,31 +3734,29 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
                 )
             # If resolved to a file, use its parent directory
             gen_path = resolved_gen if resolved_gen.is_dir() else resolved_gen.parent
-            latent_dir = gen_path / "latents"
-            
-            if not latent_dir.exists():
+            kind, found = _find_sequence_beauty(gen_path)
+            if kind == "latent":
+                beauty_latent = found
+            elif kind == "exr":
+                beauty_frames_dir = found
+            else:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"No latents directory found in generation: {gen_path}"
+                    detail=("No beauty source found: no latents/ and no HDR EXR sequence "
+                            "(hdr_*_exr/) in " + ", ".join(found or [str(gen_path)])),
                 )
-            
-            # Try to find a latent file
-            latent_files = list(latent_dir.glob("*.latent.pt"))
-            if not latent_files:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"No .latent.pt files found in {latent_dir}"
-                )
-            
-            # Use the first one (there should only be one)
-            beauty_latent = latent_files[0]
         else:
             raise HTTPException(
                 status_code=400,
                 detail="Must provide either beauty_latent or generation_path"
             )
         
-        log.info("SeqExport", f"Beauty Latent: {beauty_latent}")
+        if beauty_frames_dir is not None:
+            log.info("SeqExport", f"Beauty: HDR EXR sequence {beauty_frames_dir} (no latent)")
+            if request.bracketed_latent or request.noise_bracketed_latent:
+                log.warning("SeqExport", "Bracketed decode ignored — the beauty is already HDR EXR")
+        else:
+            log.info("SeqExport", f"Beauty Latent: {beauty_latent}")
         
         # Resolve AOV layer paths
         resolved_aovs = {}
@@ -3741,10 +3815,12 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
             bracketed=request.bracketed_latent,
             noise_bracketed=request.noise_bracketed_latent,
             tiled=request.tiled_decode,
+            beauty_frames_dir=beauty_frames_dir,
             **bracket_kwargs,
         )
 
-        log.success("SeqExport", f"Exported {result['frame_count']} frames (LATENT-ONLY)")
+        log.success("SeqExport", f"Exported {result['frame_count']} frames "
+                                 f"({'HDR EXR' if beauty_frames_dir else 'latent'} beauty)")
 
         color_result = result.get("color") or {}
         if color_result.get("warning"):
@@ -3760,14 +3836,58 @@ async def export_exr_sequence(request: EXRSequenceExportRequest):
             "filename_pattern": filename_pattern,
             "layers_included": result.get("layers_included"),
             "custom_export": custom_export,
-            "used_latent": True,
+            "used_latent": beauty_frames_dir is None,
+            "beauty_source": "hdr_exr" if beauty_frames_dir is not None else "latent",
             "color": color_result,
             "warning": color_result.get("warning"),
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         log.error("SeqExport", f"Export failed: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/export/beauty-source")
+async def get_export_beauty_source(generation_path: str):
+    """
+    What a sequence export would use as its beauty, without exporting.
+
+    The Export tab asks this when its layers change, so an ACEScg HDR pass can
+    default to an ACEScg target — a straight passthrough — instead of the
+    saved default (usually Linear Rec.709), which would run the AP1 -> 709
+    matrix on footage that is already in the working space. Same lookup and
+    same header sniff as the export itself, so the two cannot disagree.
+    """
+    resolved = resolve_input_path(generation_path)
+    if resolved is None or not resolved.exists():
+        return {"kind": None, "colorspace": None}
+    gen_path = resolved if resolved.is_dir() else resolved.parent
+    kind, found = _find_sequence_beauty(gen_path)
+    if kind == "latent":
+        return {"kind": "latent", "colorspace": "scene_linear"}
+    if kind != "exr":
+        return {"kind": None, "colorspace": None}
+
+    from core.exr_exporter import EXRBeautySequence
+    from core.color_management import ACESCG_LINEAR
+    try:
+        seq = EXRBeautySequence(found)
+    except Exception as e:
+        log.warning("SeqExport", f"Beauty probe failed on {found}: {e}")
+        return {"kind": None, "colorspace": None}
+    space = ("acescct" if seq.decode_acescct
+             else "acescg" if seq.source == ACESCG_LINEAR
+             else "srgb_linear")
+    return {
+        "kind": "exr",
+        "colorspace": space,
+        "is_aces": space in ("acescg", "acescct"),
+        "label": seq.colorspace_label,
+        "frame_count": len(seq),
+        "folder": found.name,
+    }
 
 
 @app.get("/api/export/capabilities")
@@ -3865,6 +3985,35 @@ setup_dataset_routes(
     datasets_root=OUTPUT_ROOT / "lora_datasets",
     defaults=DEFAULTS,
     resolve_input_path=resolve_input_path,
+)
+
+# ============================================================================
+# LoRA Training (Utilities → LoRA Training)
+# ============================================================================
+
+from lora_training_endpoints import setup_training_routes
+
+
+def _gpu_busy_reason() -> Optional[str]:
+    """Why LoRA training must not start right now, or None."""
+    running = [g for g in active_generations.values() if g.get("status") == "running"]
+    if running:
+        return f"{len(running)} generation(s) running — wait for them to finish"
+    from lora_dataset_manager import dataset_jobs
+    if any(j.get("status") == "running" for j in dataset_jobs.values()):
+        return "a LoRA Dataset Builder job is running"
+    return None
+
+
+setup_training_routes(
+    app,
+    generation_backend=generation_backend,
+    evict_gpu=_evict_all_models,
+    gpu_busy=_gpu_busy_reason,
+    output_root=OUTPUT_ROOT,
+    config_dir=CONFIG_DIR,
+    defaults=DEFAULTS,
+    log=lambda msg: print(msg, flush=True),
 )
 
 from blender_endpoints import setup_blender_routes
@@ -4218,7 +4367,7 @@ from pod_endpoints import setup_pod_routes
 pod_bridge.configure(
     repo_root=ROOT_DIR.parent,
     config_dir=CONFIG_DIR,
-    data_dir=UI_DIR / "data",
+    data_dir=DATA_DIR,
     active_generations=active_generations,
     resolve_input_path=resolve_input_path,
     generation_backend=generation_backend,
@@ -4249,11 +4398,51 @@ async def _forward_to_endpoint(path: str, payload: dict) -> dict:
     return await asyncio.to_thread(_call)
 
 # ============================================================================
+# Built frontend (production)
+# ============================================================================
+# `fuk run` serves fuk/ui/dist from this process, so users need no Node and
+# only one port. Registered last on purpose: it adds a catch-all route, and
+# Starlette matches routes in registration order. `fuk dev` sets
+# FUK_SERVE_UI=0 and lets Vite serve the UI instead.
+if os.environ.get("FUK_SERVE_UI", "1") != "0":
+    from fuk.paths import DIST_DIR as _DIST_DIR
+    if (_DIST_DIR / "index.html").is_file():
+        from cuss.serve import mount_spa
+        mount_spa(app, _DIST_DIR)
+        print(f"[STARTUP] Serving UI from {_DIST_DIR}", flush=True)
+
+# ============================================================================
 # Main
 # ============================================================================
 
+def _watch_parent() -> None:
+    """Exit when the `fuk run` / `fuk dev` process that started us is gone.
+
+    It normally stops us in order; this covers the cases where it can't (it
+    was SIGKILLed, its terminal closed). Without it the server lingers as an
+    orphan holding the GPU and the port. psutil, not os.getppid(), so it
+    behaves the same on Windows, which doesn't reparent to pid 1.
+    """
+    parent = os.environ.get("FUK_PARENT_PID")
+    if not parent:
+        return
+    import threading
+    import psutil
+
+    def _loop():
+        import time as _t
+        while psutil.pid_exists(int(parent)):
+            _t.sleep(2)
+        print("[SHUTDOWN] Parent process gone — exiting.", flush=True)
+        os._exit(0)
+
+    threading.Thread(target=_loop, name="parent-watch", daemon=True).start()
+
+
 if __name__ == "__main__":
     import uvicorn
+
+    _watch_parent()
     
     print("\n" + "="*60)
     print("FUK Generation Web Server")
@@ -4268,4 +4457,8 @@ if __name__ == "__main__":
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(f"[STARTUP] WARNING: listening on {host} — anyone who can reach this machine "
               f"can use FUK, including starting pods on your RunPod account.", flush=True)
-    uvicorn.run(app, host=host, port=8000, log_level="info")
+    # FUK_PORT is set by `fuk run` / `fuk dev`; cuss.toml [apps.fuk] port is
+    # the persistent setting; 8000 is the historical default.
+    from cuss import config as _cuss_config
+    port = int(os.environ.get("FUK_PORT") or _cuss_config.get("apps.fuk.port", 8000))
+    uvicorn.run(app, host=host, port=port, log_level="info")

@@ -709,6 +709,21 @@ function CurationPhase({ jobId }) {
               {exportResult.ok ? `✓ ${exportResult.exported} → ${exportResult.path}` : `✗ ${exportResult.error}`}
             </span>
           )}
+          {exportResult?.ok && exportResult.exported > 0 && (
+            <button
+              className="fuk-btn fuk-btn-secondary dataset-browse-btn"
+              title="Open LoRA Training with a new project from these images"
+              onClick={() => {
+                // Picked up by LoraTrainingTab's New Project form on mount.
+                sessionStorage.setItem('fuk_lora_training_pending', JSON.stringify({
+                  source: exportResult.path, name: job.subject_name, preset: job.subject_type,
+                }));
+                window.dispatchEvent(new CustomEvent('fuk:open-utilities-subtab', { detail: 'training' }));
+              }}
+            >
+              Train a LoRA →
+            </button>
+          )}
           <div
             className={`fuk-input dataset-export-dir ${exportDir ? 'dataset-export-dir--set' : 'dataset-export-dir--empty'}`}
             onClick={handleBrowseExportDir}

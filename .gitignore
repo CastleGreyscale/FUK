@@ -4,10 +4,25 @@
 # Track specific directories
 !.gitignore
 !README.md
+!LICENSE
+!THIRD_PARTY_LICENSES.md
 !pyproject.toml
 !fuk
 !fuk/**
 !fuk/fuk/config/**
+# CUSS shared package, installer, tests, CI, uv project files
+!cuss/
+!cuss/**
+!tests/
+!tests/**
+!install/
+!install/**
+!.github/
+!.github/**
+!.python-version
+!.gitattributes
+!uv.lock
+!CHANGELOG.md
 
 !fuk/fuk/core/**
 !fuk/fuk/ui/**
@@ -34,6 +49,12 @@
 web/README.md
 
 # Exclude sensitive/cache data
+# fuk/config and fuk/ui/data are per-user (resolved by fuk/paths.py: env →
+# cuss.toml → these legacy in-repo folders → platform dirs). They used to be
+# committed as absolute symlinks into a private repo, which broke every fresh
+# clone; shipped defaults now live in fuk/config_templates/.
+/fuk/config
+/fuk/ui/data
 fuk/core/old/
 fuk/ui/data/**
 fuk/ui/data/votes/up/*

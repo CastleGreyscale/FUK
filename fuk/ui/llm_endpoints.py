@@ -206,10 +206,12 @@ class DescribeRequest(BaseModel):
 # storyboard / prompt-construction features without migration.
 # ---------------------------------------------------------------------------
 
-TAGS_FILE = Path(__file__).parent / "data" / "prompt_tags.json"
+from fuk.paths import CONFIG_DIR as _CONFIG_DIR, DATA_DIR as _DATA_DIR
+
+TAGS_FILE = _DATA_DIR / "prompt_tags.json"
 # Superseded and deleted tag versions, `{tag_id: [version, ...]}` — see tag_history.py.
-TAG_HISTORY_FILE = Path(__file__).parent / "data" / "prompt_tag_history.json"
-CATEGORIES_FILE = Path(__file__).parent / "data" / "prompt_tag_categories.json"
+TAG_HISTORY_FILE = _DATA_DIR / "prompt_tag_history.json"
+CATEGORIES_FILE = _DATA_DIR / "prompt_tag_categories.json"
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-]{0,63}$")
 _SUBCATEGORY_RE = re.compile(r"^[a-z0-9][a-z0-9 _\-]{0,31}$")
 
@@ -460,6 +462,66 @@ def _sample_video_frames(video_path: Path, n: int, max_size: int) -> List[str]:
     return frames_b64
 
 
+class OllamaError(Exception):
+    """An Ollama failure, carrying the HTTP status the web layer should return."""
+
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def ollama_chat(
+    messages: List[dict],
+    *,
+    model: Optional[str] = None,
+    options: Optional[dict] = None,
+    keep_alive=0,
+    timeout: float = REQUEST_TIMEOUT,
+) -> str:
+    """One non-streaming /api/chat call; returns the reply with any <think> block
+    stripped (possibly empty — the caller decides whether that is an error).
+
+    keep_alive defaults to 0 (evict right after) because the generation pipeline
+    is the primary VRAM tenant. A batch caller such as the LoRA captioner passes
+    a duration instead, so the model is not reloaded for every image, and calls
+    ollama_unload() once at the end.
+    """
+    model = model or LLM_MODEL
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "keep_alive": keep_alive,
+        "options": options or {},
+    }
+    try:
+        r = requests.post(f"{OLLAMA_HOST}/api/chat", json=payload, timeout=timeout)
+    except requests.Timeout:
+        raise OllamaError(504, "LLM request timed out")
+    except requests.ConnectionError:
+        raise OllamaError(503, f"Ollama unavailable at {OLLAMA_HOST}. Is `ollama serve` running?")
+
+    if r.status_code == 404:
+        raise OllamaError(404, f"Model {model} not pulled. Run: ollama pull {model}")
+    if not r.ok:
+        raise OllamaError(r.status_code, f"Ollama error: {r.text[:300]}")
+
+    content = ((r.json().get("message") or {}).get("content") or "").strip()
+    if "<think>" in content:
+        content = content.split("</think>")[-1].strip()
+    return content
+
+
+def ollama_unload(model: Optional[str] = None) -> None:
+    """Evict a model from VRAM now (keep_alive=0). Never raises."""
+    try:
+        requests.post(f"{OLLAMA_HOST}/api/generate",
+                      json={"model": model or LLM_MODEL, "keep_alive": 0}, timeout=10)
+    except requests.RequestException:
+        pass
+
+
 def _ollama_health() -> dict:
     """Probe Ollama and report whether the configured model is available."""
     try:
@@ -484,7 +546,7 @@ def _ollama_health() -> dict:
 # autocomplete and slot picker only need to know one shape.
 # ---------------------------------------------------------------------------
 
-CAPTIONS_DIR = Path(__file__).parent / "data" / "lora_captions"
+CAPTIONS_DIR = _DATA_DIR / "lora_captions"
 
 # Markers must be safe in a prompt textarea. Underscores, digits, hyphen.
 _MARKER_CHAR_RE = re.compile(r"[^A-Za-z0-9_\-]+")
@@ -1305,8 +1367,7 @@ def _parse_expand_response(content: str) -> dict:
 
 def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, config_dir: Optional[Path] = None):
     """Register /api/llm/* and /api/prompt/* endpoints."""
-    # Fall back to fuk/config relative to this module if not provided.
-    cfg_dir = config_dir or (Path(__file__).resolve().parent.parent / "config")
+    cfg_dir = config_dir or _CONFIG_DIR
 
     @app.get("/api/llm/health")
     async def llm_health():
@@ -1385,31 +1446,12 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             payload["options"]["num_ctx"] = DESCRIBE_DETAILED_NUM_CTX
 
         try:
-            r = requests.post(
-                f"{OLLAMA_HOST}/api/chat",
-                json=payload,
-                timeout=timeout,
+            content = ollama_chat(
+                payload["messages"], model=payload["model"], options=payload["options"],
+                keep_alive=payload["keep_alive"], timeout=timeout,
             )
-        except requests.Timeout:
-            raise HTTPException(status_code=504, detail="LLM request timed out")
-        except requests.ConnectionError:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Ollama unavailable at {OLLAMA_HOST}. Is `ollama serve` running?",
-            )
-
-        if r.status_code == 404:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Model {LLM_MODEL} not pulled. Run: ollama pull {LLM_MODEL}",
-            )
-        if not r.ok:
-            raise HTTPException(status_code=r.status_code, detail=f"Ollama error: {r.text[:300]}")
-
-        data = r.json()
-        content = (data.get("message") or {}).get("content", "").strip()
-        if "<think>" in content:
-            content = content.split("</think>")[-1].strip()
+        except OllamaError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.detail)
 
         if not content:
             raise HTTPException(status_code=502, detail="LLM returned empty response")

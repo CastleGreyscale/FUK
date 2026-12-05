@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
+publishes the section for that version as the GitHub release notes.
+
+## [0.1.0] - 2026-12-05
+
+First tagged release. The headline is installing in one command on Linux and Windows.
+
+### Added
+- **One-line installers**: `install.sh` for Linux and `install.ps1` for native Windows (no WSL, no admin). They bring their own Python via uv, pick the CUDA 13.2 or 12.6 PyTorch build from your driver, and add a `fuk` command plus a menu / Start Menu entry.
+- **The `fuk` command**: `setup`, `run`, `doctor`, `models list|get`, `config show|set`, `update`, `dev`, `vendor sync|status|export`. Status commands take `--json`.
+- **`fuk run`** serves the built UI and the API on one port (default 8000). No Node at runtime.
+- **`fuk doctor`** checks every layer: GPU, driver vs CUDA build, CPU-only torch, SageAttention, config, models folder and disk space, downloaded models, vendor trees, UI build, ffmpeg/ffprobe, upscaler, port and Ollama. Each problem comes with its fix.
+- **`fuk setup`** writes configs from `fuk/config_templates/`, sets the models folder, downloads ffmpeg (LGPL), Real-ESRGAN, RIFE and the SAM2 checkpoint. It never overwrites existing configs. Models are downloaded from Utilities → Models or `fuk models get`, never as part of setup.
+- `fuk models list` shows licence notes per model. Every model ships **disabled**: enable the ones you want in Utilities → Models, where you also download them. `fuk models get <key>` enables what it downloads.
+- `install/sync_templates.py` regenerates the shipped config templates from a tested live config (with personal paths stripped), so they can't fall months behind again.
+- Platform folders for settings, outputs and cache (`~/.config/cuss`, `%APPDATA%\cuss`, …), shared with other CUSS apps through `cuss.toml`. Existing git-checkout layouts keep working unchanged.
+- `uv.lock` resolved for Linux and Windows, plus CI (Linux + Windows) and a release workflow that test-installs the archives before publishing.
+
+### Changed
+- `setup.sh`, `start.sh` and `download_models.sh` are now thin wrappers around `fuk` (`setup.sh` remains the git-checkout path). Vendor pins moved to `fuk/vendor_manifest.toml`.
+- The server port comes from `FUK_PORT` / `cuss.toml` instead of being fixed at 8000.
+
+### Fixed
+- The shipped config templates were months stale. They still defined LTX-2 19B (FUK runs LTX-2.5) and lacked every per-model `constraints` block, so new installs showed Wan-only controls (window/tile stride) on MiniMax-H3 and LTX, and were missing the `color` and `qwen21` sections.
+- Windows: `install.ps1` failed to parse on Windows PowerShell 5.1 (non-ASCII characters), UI text was garbled (`â€”`; FUK now runs Python in UTF-8 mode), the Models panel crashed (`os.statvfs`), and Ctrl+C didn't stop `fuk run`.
+- Depth Anything 3 fell back to V2 on clean installs: its undeclared `addict` dependency used to come in through `basicsr`.
+- Fresh clones failed because `fuk/config` and `fuk/ui/data` were committed as absolute symlinks into a private folder.
+- Native Windows: the server crashed at import (`os.getuid`); LoRA training stop and cleanup used `/proc` and `killpg`; `/tmp` allow-lists, `xdg-user-dir`, `posix_fadvise`, `.exe` names for the NCNN tools, and `C:\` paths in file URLs.
+- Hard-coded paths into the author's home folder (`~/ai/models` and similar).
+- The `cu126` torch path: `torchaudio` 2.11.1 doesn't exist on that index, so it now pins 2.11.0.
+
+### Removed
+- `basicsr`. It cannot import on torchvision ≥ 0.17, and it was the only dependency that needed `--no-build-isolation`.

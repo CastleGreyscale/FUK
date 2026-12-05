@@ -7,6 +7,8 @@ Provides:
 - Video frame interpolation (RIFE)
 - Video upscaling (batch processing)
 """
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 import sys
 import os
 
@@ -26,6 +28,15 @@ from core import device as accel
 import subprocess
 import shutil
 import tempfile
+
+# NCNN binaries carry .exe on Windows.
+_EXE = ".exe" if sys.platform == "win32" else ""
+
+
+def _cuss_bin_dir() -> Path:
+    from fuk import paths as _p  # noqa: F401 — carries the cuss import fallback
+    from cuss.paths import bin_dir
+    return bin_dir()
 import time
 import json
 from core.film_interpolator import FILMInterpolator
@@ -86,10 +97,12 @@ class RealESRGANUpscaler:
         
         # Check vendors directory (try both singular and plural)
         vendors_paths = [
-            fuk_root / "vendor" / "realesrgan-ncnn" / "realesrgan-ncnn-vulkan",
-            fuk_root / "vendors" / "realesrgan-ncnn" / "realesrgan-ncnn-vulkan",
-            project_root / "vendor" / "realesrgan-ncnn" / "realesrgan-ncnn-vulkan",
-            project_root / "vendors" / "realesrgan-ncnn" / "realesrgan-ncnn-vulkan",
+            fuk_root / "vendor" / "realesrgan-ncnn" / f"realesrgan-ncnn-vulkan{_EXE}",
+            fuk_root / "vendors" / "realesrgan-ncnn" / f"realesrgan-ncnn-vulkan{_EXE}",
+            project_root / "vendor" / "realesrgan-ncnn" / f"realesrgan-ncnn-vulkan{_EXE}",
+            project_root / "vendors" / "realesrgan-ncnn" / f"realesrgan-ncnn-vulkan{_EXE}",
+            # Where `fuk setup` downloads it (shared across versions).
+            _cuss_bin_dir() / "realesrgan-ncnn" / f"realesrgan-ncnn-vulkan{_EXE}",
         ]
         
         for path in vendors_paths:
@@ -413,10 +426,12 @@ class RIFEInterpolator:
         
         # Check vendors directory (try both singular and plural)
         vendors_paths = [
-            fuk_root / "vendor" / "rife-ncnn" / "rife-ncnn-vulkan",
-            fuk_root / "vendors" / "rife-ncnn" / "rife-ncnn-vulkan",
-            project_root / "vendor" / "rife-ncnn" / "rife-ncnn-vulkan",
-            project_root / "vendors" / "rife-ncnn" / "rife-ncnn-vulkan",
+            fuk_root / "vendor" / "rife-ncnn" / f"rife-ncnn-vulkan{_EXE}",
+            fuk_root / "vendors" / "rife-ncnn" / f"rife-ncnn-vulkan{_EXE}",
+            project_root / "vendor" / "rife-ncnn" / f"rife-ncnn-vulkan{_EXE}",
+            project_root / "vendors" / "rife-ncnn" / f"rife-ncnn-vulkan{_EXE}",
+            # Where `fuk setup` downloads it (shared across versions).
+            _cuss_bin_dir() / "rife-ncnn" / f"rife-ncnn-vulkan{_EXE}",
         ]
         
         for path in vendors_paths:
@@ -461,7 +476,7 @@ class RIFEInterpolator:
         
         # Get video info
         probe_cmd = [
-            "ffprobe", "-v", "error",
+            _fuk_paths.ffprobe(), "-v", "error",
             "-select_streams", "v:0",
             "-count_frames",
             "-show_entries", "stream=nb_read_frames,r_frame_rate",
@@ -475,7 +490,7 @@ class RIFEInterpolator:
         # NOT frame_00000.png
         frame_pattern = output_dir / "%08d.png"
         extract_cmd = [
-            "ffmpeg", "-y",
+            _fuk_paths.ffmpeg(), "-y",
             "-i", str(video_path),
             "-fps_mode", "passthrough",
             "-start_number", "0",
@@ -722,14 +737,11 @@ class RIFEInterpolator:
         print(f"[Interpolator]   Expected duration: {expected_duration:.2f}s")
         
         cmd = [
-            "ffmpeg", "-y",
+            _fuk_paths.ffmpeg(), "-y",
             "-framerate", str(input_fps),
             "-i", str(frame_pattern),
             "-r", str(output_fps),
-            "-c:v", "libx264",
-            "-preset", "medium",
-            "-crf", "18",
-            "-pix_fmt", "yuv420p",
+            *h264_args(crf=18, preset="medium"),
             str(output_path)
         ]
         
@@ -746,7 +758,7 @@ class RIFEInterpolator:
     def get_video_info(self, video_path: Path) -> Dict[str, Any]:
         """Get video duration and frame count"""
         cmd = [
-            "ffprobe", "-v", "error",
+            _fuk_paths.ffprobe(), "-v", "error",
             "-select_streams", "v:0",
             "-show_entries", "stream=nb_frames,r_frame_rate,duration",
             "-of", "json",

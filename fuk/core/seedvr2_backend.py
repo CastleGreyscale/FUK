@@ -92,9 +92,9 @@ _CORE_DIR = Path(__file__).resolve().parent
 _VENDOR_DIR = _CORE_DIR.parent / "vendor"
 _ENGINE_DIR = _VENDOR_DIR / "SeedVR2"
 _ENGINE_CLI = _ENGINE_DIR / "inference_cli.py"
-_CONFIG_DIR = _CORE_DIR.parent / "config"
+from fuk.paths import CONFIG_DIR as _CONFIG_DIR, models_root as _fuk_models_root
 
-INSTALL_HINT = "Run: bash setup.sh   (clones fuk/vendor/SeedVR2)"
+INSTALL_HINT = "Reinstall FUK, or in a git checkout run `fuk vendor sync` (fuk/vendor/SeedVR2)"
 
 # Variants are grouped into families. A family is one model at two precisions:
 # the one you ask for, and a smaller quantized one the escalation ladder can
@@ -340,14 +340,7 @@ def _models_root() -> Path:
     Top-level key first (FUK convention), then the nested paths.models_root
     some older configs used. Kept in step with diffsynth_backend.py:220-226.
     """
-    try:
-        with open(_CONFIG_DIR / "defaults.json") as fh:
-            cfg = json.load(fh)
-    except (OSError, ValueError):
-        cfg = {}
-
-    root = cfg.get("models_root") or cfg.get("paths", {}).get("models_root")
-    return Path(root).expanduser() if root else Path.home() / "ai" / "models"
+    return _fuk_models_root()
 
 
 def weights_dir() -> Path:

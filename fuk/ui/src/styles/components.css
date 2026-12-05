@@ -458,3 +458,6 @@
 /* Misc */
 .fuk-w-full { width: 100%; }
 .fuk-h-full { height: 100%; }
+/* Tab crash fallback (components/TabErrorBoundary.jsx) */
+.fuk-tab-error { margin: var(--spacing-lg); max-width: 720px; }
+.fuk-tab-error__actions { display: flex; gap: var(--spacing-sm); flex-wrap: wrap; }

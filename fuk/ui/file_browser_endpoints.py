@@ -152,7 +152,8 @@ def browse_roots() -> List[Path]:
     """
     from project_endpoints import get_project_folder
 
-    roots = [Path.home(), Path("/tmp")]
+    import tempfile
+    roots = [Path.home(), Path(tempfile.gettempdir())]
     project = get_project_folder()
     if project:
         roots.append(Path(project))

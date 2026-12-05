@@ -88,6 +88,8 @@ def _cfg() -> dict:
 
 
 def _pictures_dir() -> Path:
+    if os.name == "nt":  # no xdg-user-dir; the shell folder is ~/Pictures
+        return Path.home() / "Pictures"
     try:
         out = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, timeout=5)
         if out.returncode == 0 and out.stdout.strip():

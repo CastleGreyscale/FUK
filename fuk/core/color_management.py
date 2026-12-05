@@ -32,7 +32,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 _CORE_DIR = Path(__file__).resolve().parent
-_CONFIG_DIR = _CORE_DIR.parent / "config"
+from fuk.paths import CONFIG_DIR as _CONFIG_DIR
 
 try:
     import PyOpenColorIO as ocio
@@ -50,8 +50,42 @@ except ImportError:  # optional dependency — see module docstring
 # paths linearise inside _fuse_brackets and hand over SCENE_LINEAR; the PNG
 # path hands over the 8-bit file contents untouched, which are SRGB_ENCODED.
 # Getting this wrong is the double-linearisation bug in §6.1 of the spec.
+# ACESCG_LINEAR is a beauty that never went through a latent: the SDR -> HDR
+# pass writes scene-linear ACEScg (AP1) EXRs, and those are used as-is.
 SRGB_ENCODED = "srgb_encoded"
 SCENE_LINEAR = "scene_linear"
+ACESCG_LINEAR = "acescg_linear"
+
+_SOURCE_LABELS = {
+    SRGB_ENCODED: "sRGB (encoded)",
+    SCENE_LINEAR: "Linear Rec.709",
+    ACESCG_LINEAR: "ACEScg (AP1)",
+}
+
+# Linear AP1 -> linear Rec.709, D60 -> D65 by Bradford: the standard matrix
+# (ACES TB-2014-004 / the OCIO ACES configs agree to 5 places). The built-in
+# fallback when OCIO isn't available, and the path for the hand-rolled targets.
+AP1_TO_REC709 = np.array([
+    [ 1.70505, -0.62179, -0.08326],
+    [-0.13026,  1.14080, -0.01055],
+    [-0.02400, -0.12897,  1.15297],
+], dtype=np.float32)
+
+
+def acescg_to_rec709(arr: np.ndarray) -> np.ndarray:
+    """Linear ACEScg -> linear Rec.709. Unclamped: out-of-gamut values go negative."""
+    return np.ascontiguousarray(arr[..., :3] @ AP1_TO_REC709.T, dtype=np.float32)
+
+
+def acescct_to_acescg(arr: np.ndarray) -> np.ndarray:
+    """ACEScct (log) -> linear ACEScg, per S-2016-001."""
+    v = arr.astype(np.float32, copy=False)
+    lin = np.where(
+        v <= 0.155251141552511,
+        (v - 0.0729055341958355) / 10.5402377416545,
+        np.exp2(v * 17.52 - 9.72),
+    )
+    return np.minimum(lin, 65504.0).astype(np.float32)
 
 
 # ============================================================================
@@ -112,6 +146,7 @@ _SOURCE_ALIASES: Dict[str, Tuple[str, ...]] = {
         "Linear Rec.709 (sRGB)", "lin_rec709_srgb", "Linear Rec.709",
         "Utility - Linear - Rec.709", "Utility - Linear - sRGB", "lin_rec709",
     ),
+    ACESCG_LINEAR: ("ACEScg", "ACES - ACEScg", "lin_ap1", "acescg"),
 }
 
 # Last-resort roles, used only when no alias matched. There is no standard role
@@ -121,6 +156,7 @@ _SOURCE_ALIASES: Dict[str, Tuple[str, ...]] = {
 _SOURCE_ROLES: Dict[str, Tuple[str, ...]] = {
     SRGB_ENCODED: ("texture_paint", "color_picking"),
     SCENE_LINEAR: (),
+    ACESCG_LINEAR: (),
 }
 
 # The names the built-in config uses, for the cross-config interchange fallback
@@ -129,6 +165,7 @@ _BUILTIN_CONFIG_URI = "ocio://studio-config-latest"
 _BUILTIN_SOURCE_NAMES = {
     SRGB_ENCODED: "sRGB Encoded Rec.709 (sRGB)",
     SCENE_LINEAR: "Linear Rec.709 (sRGB)",
+    ACESCG_LINEAR: "ACEScg",
 }
 
 
@@ -472,9 +509,9 @@ def header_attributes(target: Target, source: str,
     """
     attrs = {
         "fuk/colorSpace": target.key,
-        "fuk/sourceColorSpace": ("sRGB (encoded)" if source == SRGB_ENCODED
-                                 else "Linear Rec.709"),
-        "fuk/colorTransform": ("OCIO" if info.get("ocio") else "built-in"),
+        "fuk/sourceColorSpace": _SOURCE_LABELS.get(source, "Linear Rec.709"),
+        "fuk/colorTransform": ("OCIO" if info.get("ocio")
+                               else "none" if info.get("identity") else "built-in"),
     }
     if info.get("ocio"):
         attrs["fuk/ocioConfig"] = str(info.get("config_path", ""))

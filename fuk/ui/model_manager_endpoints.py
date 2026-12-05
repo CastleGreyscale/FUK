@@ -8,7 +8,7 @@ Two kinds of thing appear in the panel and they behave differently on purpose:
 
   Tools    Ollama, SeedVR2, LTX SDR→HDR, TRELLIS, VGGT, SAM2, Depth-Anything-3.
            Status, green or red, exactly as they already report elsewhere in
-           the app. They are installed by setup.sh, not from here, so the panel
+           the app. They are installed by `fuk setup`, not from here, so the panel
            surfaces their existing availability checks and the hint each one
            already carries rather than inventing new ones. The exception is a
            tool whose weights nothing else fetches (LTX SDR→HDR), or that a
@@ -53,6 +53,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from fuk.paths import models_root
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import HTTPException, Request
@@ -278,13 +279,21 @@ def _target_status(models_root: Path, model_id: str, pattern: str) -> dict:
     root = models_root / model_id
     matches = glob.glob(_expand_pattern(pattern), root_dir=str(root)) if root.exists() else []
     size = 0
+    files = []
     for m in matches:
         p = root / m
         if p.is_file():
             size += p.stat().st_size
+            files.append(p)
         elif p.is_dir():
             size += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
-    return {"present": bool(matches), "files": len(matches), "size_bytes": size}
+    # Any match used to count as present, so a download cut short (a missing
+    # shard, a truncated file) read as complete and failed at load with
+    # DiffSynth's "Cannot detect the model type … Model hash".
+    from cuss.weights import weight_problems
+    problems = weight_problems(files)
+    return {"present": bool(matches) and not problems, "files": len(matches),
+            "size_bytes": size, "problems": problems}
 
 
 def _on_disk_bytes(models_root: Path, entry: dict) -> int:
@@ -383,6 +392,7 @@ def _model_status(models_root: Path, key: str, entry: dict,
             "model_id": model_id,
             "pattern": pattern,
             "present": st["present"],
+            "problems": st["problems"],
             "size_bytes": st["size_bytes"],
             "install_path": str(models_root / model_id),
         })
@@ -660,7 +670,7 @@ SAM3_REPO = "facebook/sam3"
 
 def _sam3_cached() -> Optional[str]:
     """Path of SAM 3's config in the HF cache (or the local override), else None."""
-    local = Path.home() / "ai" / "models" / "sam3"
+    local = models_root() / "sam3"
     if (local / "config.json").exists():
         return str(local)
     try:
@@ -762,6 +772,11 @@ def _unit_files(local_root: Optional[Path], repo: Optional[str],
     return files or None
 
 
+# Vendor trees ship inside release installs; only a git checkout can be
+# missing one, and there `fuk vendor sync` (or ./setup.sh) restores it.
+_REVENDOR_HINT = "Reinstall FUK, or in a git checkout run `fuk vendor sync`"
+
+
 def _tool_status(generation_backend, log) -> List[dict]:
     """Aggregate the availability checks the app already performs.
 
@@ -844,7 +859,7 @@ def _tool_status(generation_backend, log) -> List[dict]:
 
     add("trellis", "TRELLIS — single-image 3D",
         "Structured 3D latents; one image to a mesh in seconds. Runs in its own environment.",
-        _trellis, hint="bash install_trellis_env.sh",
+        _trellis,
         docs_url="https://github.com/microsoft/TRELLIS")
 
     def _vggt():
@@ -852,7 +867,7 @@ def _tool_status(generation_backend, log) -> List[dict]:
         ok = vggt_backend.vendor_available()
         return {"available": ok,
                 "missing": [] if ok else ["VGGT source (fuk/vendor/VGGT)"],
-                "hint": None if ok else "Re-run setup.sh to vendor it"}
+                "hint": None if ok else _REVENDOR_HINT}
 
     add("vggt", "VGGT — multi-view 3D",
         "Multi-view reconstruction. Weights download from HuggingFace on first use.",
@@ -860,23 +875,33 @@ def _tool_status(generation_backend, log) -> List[dict]:
 
     # Preprocessor vendor trees. These are plain source checkouts, so presence
     # of the directory is the whole check.
-    def _vendor_check(dirname, extra: Optional[Callable[[Path], List[str]]] = None):
+    def _vendor_check(dirname, extra: Optional[Callable[[Path], tuple]] = None):
         def check():
             d = _vendor_dir(dirname)
-            missing = [] if d.exists() else [f"fuk/vendor/{dirname}"]
-            if not missing and extra:
-                missing = extra(d)
-            return {"available": not missing, "missing": missing,
-                    "hint": None if not missing else "Re-run setup.sh to vendor it",
-                    "detail": str(d) if d.exists() else None}
+            if not d.exists():
+                return {"available": False, "missing": [f"fuk/vendor/{dirname}"],
+                        "hint": _REVENDOR_HINT, "detail": None}
+            # The tree is there; anything else missing (weights) brings its own
+            # hint — the reinstall advice would be wrong for it.
+            missing, hint = extra(d) if extra else ([], None)
+            return {"available": not missing, "missing": missing, "hint": hint,
+                    "detail": str(d)}
         return check
+
+    def _sam2_checkpoint(_d: Path):
+        # The preprocessor's own search (vendor checkpoints/, <models_root>/sam,
+        # <models_root>/sam2 — where `fuk setup` puts it), so the card can't
+        # disagree with what masking will actually find.
+        from core.preprocessors.crypto import SAMModel, find_sam_checkpoint
+        found, _cfg = find_sam_checkpoint(SAMModel.LARGE)
+        if found:
+            return [], None
+        return ([f"SAM2 checkpoint (sam2.1_hiera_large.pt in {models_root() / 'sam2'})"],
+                "Run `fuk setup --tools` (about 900 MB). The models folder must be writable.")
 
     add("sam2", "SAM2 — segmentation",
         "Segment Anything 2, behind the mask and cryptomatte preprocessors.",
-        _vendor_check(
-            "segment-anything-2",
-            lambda d: [] if list((d / "checkpoints").glob("*.pt")) else ["SAM2 checkpoints"],
-        ),
+        _vendor_check("segment-anything-2", _sam2_checkpoint),
         docs_url="https://github.com/facebookresearch/segment-anything-2")
 
     def _sam3():

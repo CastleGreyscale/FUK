@@ -1,0 +1,314 @@
+/* ============================================================================
+ * LoRA Training (Utilities → LoRA Training)
+ * Builds on the dataset builder's .dataset-* layout classes in tabs.css.
+ * ========================================================================== */
+
+.lt-root .lt-left {
+  width: 380px;
+}
+
+.lt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lt-row .fuk-input {
+  margin-bottom: 0;
+}
+
+.lt-row--between {
+  justify-content: space-between;
+}
+
+.lt-wrap {
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.lt-seg {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.lt-fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.lt-fieldset:disabled {
+  opacity: 0.6;
+}
+
+.lt-hint {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+  margin: 0.2rem 0 0.4rem;
+}
+
+.lt-title {
+  font-weight: 600;
+  margin-right: 0.5rem;
+}
+
+.lt-path {
+  font-family: var(--font-mono, monospace);
+  word-break: break-all;
+}
+
+.lt-check {
+  margin: 0.3rem 0;
+}
+
+.lt-prompt {
+  width: 100%;
+  font-size: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.lt-error,
+.lt-warn {
+  font-size: 0.72rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm, 4px);
+  margin-top: 0.4rem;
+  white-space: pre-wrap;
+}
+
+.lt-error {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: var(--color-error-400);
+}
+
+.lt-warn {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: var(--color-warning-400);
+}
+
+/* ── Steps ── */
+
+.lt-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+
+.lt-step {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.lt-step-n {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--color-surface-hover);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+
+.lt-step-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.lt-step-body .lt-hint {
+  margin: 0;
+}
+
+/* ── Job ── */
+
+.lt-status--running { color: var(--color-info-400); }
+.lt-status--done { color: var(--color-success-400); }
+.lt-status--error,
+.lt-status--interrupted { color: var(--color-error-400); }
+.lt-status--stopped { color: var(--color-warning-400); }
+
+.lt-detail {
+  font-size: 0.78rem;
+  margin: 0.4rem 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-progress {
+  height: 4px;
+  background: var(--color-surface-hover);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 0.5rem;
+}
+
+.lt-progress > div {
+  height: 100%;
+  background: var(--color-accent, #a855f7);
+  transition: width 0.4s ease;
+}
+
+.lt-log {
+  max-height: 260px;
+  overflow: auto;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 4px);
+  padding: 0.5rem;
+  margin: 0.5rem 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lt-chart {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 4px);
+  padding: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.lt-chart svg {
+  width: 100%;
+  height: 140px;
+  display: block;
+}
+
+.lt-chart--empty {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+  padding: 0.8rem;
+  text-align: center;
+}
+
+.lt-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.65rem;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Outputs / analysis ── */
+
+.lt-outputs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.lt-output {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.lt-output code {
+  flex: 1;
+  font-size: 0.72rem;
+}
+
+.lt-output .lt-hint {
+  margin: 0;
+}
+
+.lt-register {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.lt-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+/* ── Grids ── */
+
+.lt-grid-bar {
+  margin-bottom: 0.4rem;
+}
+
+.lt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 0.6rem;
+}
+
+.lt-item {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 4px);
+  padding: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.lt-item img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: var(--color-background);
+  cursor: pointer;
+  display: block;
+}
+
+.lt-item--selected {
+  border-color: var(--color-error-500);
+  box-shadow: 0 0 0 1px var(--color-error-500);
+}
+
+.lt-item--missing {
+  border-style: dashed;
+}
+
+.lt-item--blank {
+  border-color: var(--color-warning-500);
+}
+
+.lt-item-name {
+  font-size: 0.65rem;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.lt-caption {
+  font-size: 0.68rem;
+  min-height: 4.5rem;
+  resize: vertical;
+  width: 100%;
+}
+
+.lt-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.2rem;
+}
+
+.lt-pair-empty {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  color: var(--color-text-muted);
+  border: 1px dashed var(--color-border);
+}

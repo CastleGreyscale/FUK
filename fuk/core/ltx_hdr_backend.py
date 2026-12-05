@@ -51,6 +51,8 @@ Weights: Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR, plus the 2.5 distilled
 """
 
 from __future__ import annotations
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 
 import json
 import os
@@ -73,7 +75,7 @@ _ENGINE_SRC = [
 ]
 _RUNNER = _CORE_DIR / "ltx_hdr_runner.py"
 
-INSTALL_HINT = "Run: bash setup.sh   (clones fuk/vendor/LTX-2)"
+INSTALL_HINT = "Reinstall FUK, or in a git checkout run `fuk vendor sync` (fuk/vendor/LTX-2)"
 
 # (model_id, file) pairs, resolved under models_root the way DiffSynth's
 # ModelConfig lays out downloads — so download_models.download_model_component
@@ -170,7 +172,7 @@ def availability() -> Dict[str, Any]:
     hint = None
     if missing:
         hint = (INSTALL_HINT if any("fuk/vendor" in m or "package" in m for m in missing)
-                else "Download from Utilities → Models, or run: bash download_models.sh")
+                else "Use the download button here (about 43 GB)")
 
     return {
         "available": not missing,
@@ -212,7 +214,8 @@ def _warm_page_cache(paths: List[Path], log: Callable[[str], None],
     start = time.perf_counter()
     for path in paths:
         with open(path, "rb", buffering=0) as fh:
-            os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
+            if hasattr(os, "posix_fadvise"):  # POSIX only; a read-ahead hint
+                os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
             while n := fh.readinto(buf):
                 done += n
                 if progress and done % (2 << 30) < n:
@@ -232,7 +235,7 @@ def _exact_frame_count(path: Path) -> int:
     cuts a real frame.
     """
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
+        [_fuk_paths.ffprobe(), "-v", "error", "-select_streams", "v:0", "-count_packets",
          "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
         check=True, capture_output=True, text=True,
     )
@@ -259,7 +262,7 @@ def _pad_to_8k1(input_path: Path, frames: int, work_dir: Path,
     log(f"{frames} frames is not 8k+1 — holding the last frame {pad}x to {target}, "
         f"trimmed back after decode")
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(input_path),
+        [_fuk_paths.ffmpeg(), "-y", "-v", "error", "-i", str(input_path),
          "-vf", f"tpad=stop_mode=clone:stop={pad}",
          "-map", "0:v:0", "-c:v", "ffv1", "-level", "3", str(padded)],
         check=True,
@@ -463,8 +466,8 @@ def _make_preview(hlg_path: Path, preview_path: Path, log: Callable[[str], None]
           "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
     try:
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", str(hlg_path), "-vf", vf,
-             "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
+            [_fuk_paths.ffmpeg(), "-y", "-v", "error", "-i", str(hlg_path), "-vf", vf,
+             *h264_args(crf=18, preset="veryfast"),
              "-movflags", "+faststart", str(preview_path)],
             check=True, capture_output=True, text=True,
         )

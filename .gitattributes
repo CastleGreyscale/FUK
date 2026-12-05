@@ -1,0 +1,6 @@
+# Patches are applied byte-for-byte by `git apply`; a CRLF conversion on a
+# Windows checkout would make every one of them fail.
+*.patch -text
+# Shell scripts must keep LF to run under sh; PowerShell is happy with either.
+*.sh text eol=lf
+install/install.sh text eol=lf

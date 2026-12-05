@@ -19,7 +19,9 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-_HISTORY_PATH = Path(__file__).resolve().parent.parent / "ui" / "data" / "perf_history.json"
+from fuk.paths import DATA_DIR as _DATA_DIR
+
+_HISTORY_PATH = _DATA_DIR / "perf_history.json"
 _MAX_SAMPLES = 40      # rolling window per metric
 _MIN_BASELINE = 3      # prior samples needed before judging
 _WARN_RATIO = 1.5      # slower than 1.5x the median -> warn

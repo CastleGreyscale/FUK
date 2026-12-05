@@ -10,6 +10,7 @@ Add these endpoints to fuk_web_server.py for video support:
 Import and register these routes in the main server file.
 """
 
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -373,7 +374,7 @@ def setup_video_routes(
             # PNG, not JPEG — this feeds the EXR workflow, and a lossy
             # intermediate would throw away what SeedVR2 just restored.
             _sp.run(
-                ["ffmpeg", "-y", "-v", "error", "-i", str(video_out),
+                [_fuk_paths.ffmpeg(), "-y", "-v", "error", "-i", str(video_out),
                  "-start_number", "0", str(seq_dir / "frame_%05d.png")],
                 check=True,
             )

@@ -1,0 +1,23 @@
+{
+  "spec_tool": {
+    "ratio_idx": 6,
+    "resolution_width": 1920,
+    "guides": {
+      "thirds": true,
+      "golden": false,
+      "vp": false,
+      "actionSafe": false,
+      "titleSafe": false,
+      "center": false
+    },
+    "guide_color": "#ffffff",
+    "bg_color": "#1a1a1a",
+    "bg_alpha": 0,
+    "burn_in": true,
+    "blend_fps": 24,
+    "blend_filename": "template",
+    "_target_family_comment": "Which video family's latent grid and frame lattice a spec snaps to. Must name a defaults.json section that carries a `constraints` block — currently video (Wan), ltx2, minimax_h3. Adding a fourth video family makes it selectable here automatically.",
+    "target_family": "video",
+    "two_stage": false
+  }
+}

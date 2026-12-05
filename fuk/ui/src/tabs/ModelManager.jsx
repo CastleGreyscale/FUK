@@ -1126,7 +1126,7 @@ export default function ModelManager() {
       <div className="fuk-card mm-card">
         <span className="fuk-label">Tools</span>
         <div className="mm-sub mm-sub--card">
-          Installed by <code>setup.sh</code>, not from here. Status comes from each
+          Installed by <code>fuk setup</code>, not from here. Status comes from each
           feature&apos;s own check. Tools with weights nothing else fetches can
           download them here.
         </div>

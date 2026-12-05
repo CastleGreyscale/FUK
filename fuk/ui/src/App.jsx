@@ -15,6 +15,7 @@ import UtilitiesTab from './tabs/UtilitiesTab';
 import StoryboardTab from './tabs/StoryboardTab';
 import TagManagerModal from './components/TagManagerModal';
 import FileBrowserHost from './components/FileBrowser';
+import TabErrorBoundary from './components/TabErrorBoundary';
 import { fetchConfig } from './utils/api';
 import { useProject } from './hooks/useProject';
 import { GenerationHistory } from './components';
@@ -247,7 +248,23 @@ export default function App() {
 
       {/* Main Content */}
       <main className="fuk-main">
-        {renderTab()}
+        {/* Keyed by tab, so switching tabs also clears a caught error. */}
+        <TabErrorBoundary
+          key={activeTab}
+          tabName={activeTab}
+          onSwitchTab={setActiveTab}
+          onResetTab={() => {
+            // Drop this tab's restored result (lastPostprocessPreview, ...).
+            const last = project?.projectState?.lastState || {};
+            const cleared = Object.fromEntries(
+              Object.keys(last)
+                .filter(k => k.toLowerCase().includes(activeTab))
+                .map(k => [k, null]));
+            if (Object.keys(cleared).length) project?.updateLastState?.(cleared);
+          }}
+        >
+          {renderTab()}
+        </TabErrorBoundary>
 
       </main>
               <GenerationHistory

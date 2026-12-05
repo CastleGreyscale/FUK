@@ -10,13 +10,15 @@
  * - Thumbnail grid or list; frame sequences collapse to one entry.
  * - Folders load a page at a time as you scroll.
  *
+ * - New folder (toolbar) creates one in the current folder and opens it.
+ *
  * Keys: Enter opens/picks, Backspace goes up, Esc cancels, Ctrl+A selects
  * all; Ctrl/Shift+click multi-selects when the caller allows it.
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Folder, Film, Camera, Layers, SequenceIcon, ArrowUp, Loader2 } from './Icons';
+import { X, Folder, FolderPlus, Film, Camera, Layers, SequenceIcon, ArrowUp, Loader2 } from './Icons';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { buildImageUrl, sizedImageUrl, API_URL } from '../utils/constants';
 import { registerFileBrowser, CANCELLED } from '../utils/fileBrowser';
@@ -90,12 +92,15 @@ function FileBrowser({ request, projectFolder, onDone }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
+  const [newFolderName, setNewFolderName] = useState(null);  // null = creator closed
+  const [creatingFolder, setCreatingFolder] = useState(false);
 
   const anchorRef = useRef(null);       // shift-click range start
   const loadSeq = useRef(0);            // drops responses from superseded loads
   const listRef = useRef(null);
   const sentinelRef = useRef(null);
   const pathInputRef = useRef(null);
+  const newFolderInputRef = useRef(null);
   const currentPathRef = useRef(request.initialDir || recent[0] || projectFolder || null);
 
   const entries = listing?.entries ?? [];
@@ -231,6 +236,40 @@ function FileBrowser({ request, projectFolder, onDone }) {
     if (pickingFiles && hit && hit.kind !== 'dir') pickFiles([hit], data.path);
   };
 
+  const openNewFolder = () => {
+    setNewFolderName('');
+    setError(null);
+  };
+
+  const closeNewFolder = useCallback(() => {
+    setNewFolderName(null);
+    pathInputRef.current?.focus();
+  }, []);
+
+  // Create a folder in the current one, then open it — picking a folder
+  // straight after is "Select This Folder", picking files lands in it.
+  const handleCreateFolder = async (e) => {
+    e.preventDefault();
+    const name = newFolderName?.trim();
+    if (!name || !listing || creatingFolder) return;
+    setCreatingFolder(true);
+    try {
+      const res = await fetch(`${API_URL}/project/create-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parent: listing.path, name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.path) throw new Error(data.detail || 'Failed to create folder');
+      setNewFolderName(null);
+      await navigate(data.path);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
+
   const handleEntryClick = (entry, index, e) => {
     if (!isSelectable(entry)) return;
     const multi = multiple && pickingFiles;
@@ -263,7 +302,9 @@ function FileBrowser({ request, projectFolder, onDone }) {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        cancel();
+        // Esc in the new-folder box closes the box, not the browser
+        if (document.activeElement === newFolderInputRef.current) closeNewFolder();
+        else cancel();
         return;
       }
       if (INPUT_TAGS.has(document.activeElement?.tagName)) return;
@@ -283,7 +324,7 @@ function FileBrowser({ request, projectFolder, onDone }) {
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [cancel, confirm, goUp, selectAllFiles, multiple, pickingFiles]);
+  }, [cancel, closeNewFolder, confirm, goUp, selectAllFiles, multiple, pickingFiles]);
 
   const isFavorite = listing && favorites.includes(listing.path);
   const toggleFavorite = () => {
@@ -342,6 +383,14 @@ function FileBrowser({ request, projectFolder, onDone }) {
             />
           </form>
           <button
+            className="fb-tool-btn"
+            onClick={newFolderName === null ? openNewFolder : closeNewFolder}
+            disabled={!listing}
+            title="New folder"
+          >
+            <FolderPlus />
+          </button>
+          <button
             className={`fb-tool-btn fb-fav-btn ${isFavorite ? 'fb-fav-btn--on' : ''}`}
             onClick={toggleFavorite}
             disabled={!listing}
@@ -354,6 +403,26 @@ function FileBrowser({ request, projectFolder, onDone }) {
             <button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')} title="Details">List</button>
           </div>
         </div>
+
+        {newFolderName !== null && (
+          <form className="fb-new-folder" onSubmit={handleCreateFolder}>
+            <FolderPlus className="fb-new-folder-icon" />
+            <input
+              ref={newFolderInputRef}
+              className="fuk-input fb-new-folder-input"
+              value={newFolderName}
+              onChange={e => setNewFolderName(e.target.value)}
+              placeholder={`New folder in ${listing ? baseName(listing.path) : '…'}`}
+              spellCheck={false}
+              autoFocus
+              disabled={creatingFolder}
+            />
+            <button type="submit" className="fuk-btn fuk-btn-primary" disabled={!newFolderName.trim() || creatingFolder}>
+              Create
+            </button>
+            <button type="button" className="fuk-btn fuk-btn-secondary" onClick={closeNewFolder}>Cancel</button>
+          </form>
+        )}
 
         <div className="fb-body">
           <aside className="fb-sidebar">

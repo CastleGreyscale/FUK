@@ -10,6 +10,7 @@ from __future__ import annotations  # Makes type hints lazy (Python 3.7+)
 
 import sys
 from pathlib import Path
+from fuk.paths import models_root as _fuk_models_root
 # Ensure NVRTC can find JIT compilation builtins (pip-installed CUDA libs)
 import os, site
 _site_packages = site.getsitepackages()[0] if site.getsitepackages() else ""
@@ -321,7 +322,7 @@ class DiffSynthBackend:
         # Try top-level first (FUK convention), then nested paths.models_root
         models_root = self.defaults_config.get("models_root")
         if not models_root:
-            models_root = self.defaults_config.get("paths", {}).get("models_root", "/home/brad/ai/models")
+            models_root = self.defaults_config.get("paths", {}).get("models_root") or str(_fuk_models_root())
         
         # Store for constructing local model paths
         self.models_root = Path(models_root)
@@ -1507,7 +1508,7 @@ class DiffSynthBackend:
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     print("Testing DiffSynth Backend...\n")
-    config_dir = Path(__file__).resolve().parent.parent / "config"
+    from fuk.paths import CONFIG_DIR as config_dir
 
     try:
         backend = DiffSynthBackend(config_dir)
