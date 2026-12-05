@@ -4,7 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Wiki - FUK | Framework for Unified Kreation</title>
     <meta name="description" content="Documentation, guides, and reference for FUK — the local-first AI rendering pipeline.">
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="icon" href="./favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link rel="stylesheet" href="./css/header.css">
     <link rel="stylesheet" href="./css/styles.css">
 </head>
@@ -24,6 +25,26 @@
             <a href="./demos.html">Demos</a>
             <a href="./wiki.html" aria-current="page">Wiki</a>
         </nav>
+        <div class="sisters">
+            <button type="button" class="sisters-btn" aria-expanded="false" aria-controls="sisters-menu">
+                Sisters
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="sisters-menu" id="sisters-menu">
+                <div class="sisters-panel">
+                    <div class="sisters-head">The family</div>
+                    <a class="sister" href="https://dammit-ai.io/" target="_blank" rel="noopener">
+                        <span class="sister-logo"><img src="./images/sisters/dammit_mark.svg" alt=""></span>
+                        <span>
+                            <b>DAMMIT</b>
+                            <small>Diffusion Audio Matching, Mixing &amp; Indexing Toolkit</small>
+                            <em>Makes it sound right: swaps the scratch audio on your FUK clips for your own SFX library, then mixes it.</em>
+                        </span>
+                        <span class="sister-url">dammit-ai.io &#8599;</span>
+                    </a>
+                </div>
+            </div>
+        </div>
         <div class="nav-icons">
             <a class="opt" href="https://bradwalter.substack.com/" target="_blank" rel="noopener" aria-label="Substack">
                 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.539 8.242H1.46V5.406h21.08v2.836zM1.46 10.812V24L12 18.11 22.54 24V10.812H1.46zM22.54 0H1.46v2.836h21.08V0z"/></svg>
@@ -3198,6 +3219,7 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
         <p>Get FUKed. Render locally.</p>
     </footer>
 
+    <script src="./js/header.js" defer></script>
     <script>
         // Learn-more blocks: open any collapsed block that holds a link target,
         // so #anchors into technical detail still land on visible text.
