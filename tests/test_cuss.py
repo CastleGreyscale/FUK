@@ -320,3 +320,17 @@ def test_weight_problems_detects_truncation_and_missing_shards(tmp_path):
     junk = tmp_path / "junk.safetensors"
     junk.write_bytes(b"\x01")
     assert safetensors_problem(junk) is not None
+
+
+def test_lockfile_hashes_are_all_or_nothing():
+    """The PyTorch index publishes hashes for some wheels and not others. uv
+    then checked the Windows torchvision wheel against the *Linux* wheels'
+    hashes and failed ("Hash mismatch"). Every wheel of a package version
+    needs a hash, or none may have one."""
+    import tomllib
+    from pathlib import Path
+
+    lock = tomllib.loads((Path(__file__).resolve().parent.parent / "uv.lock").read_text())
+    partial = [f"{p['name']} {p.get('version')}" for p in lock["package"]
+               if p.get("wheels") and 0 < sum("hash" in w for w in p["wheels"]) < len(p["wheels"])]
+    assert not partial, f"fill in the missing wheel hashes: {partial}"
