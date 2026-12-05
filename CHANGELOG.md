@@ -3,7 +3,7 @@
 All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
 publishes the section for that version as the GitHub release notes.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-05
 
 ### Added
 - **Config updates.** `fuk setup` (and so every update) merges the new version's templates into your existing config with a three-way merge: new settings and models are added, defaults you never changed follow the new version, your changes stay, and the previous file is backed up. `fuk config update [--dry-run]` runs it by hand, and `fuk doctor` warns when a config is behind.
