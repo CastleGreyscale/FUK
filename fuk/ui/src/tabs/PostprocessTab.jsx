@@ -871,7 +871,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                     ? 'Restores the sequence as a sequence, so detail stays put between frames'
                     : 'Enhances each frame in isolation — expect detail to crawl between frames'}
                 </p>
-                {!seedvr2Available && capabilities.video_restoration?.hint && (
+                {/* capabilities is null until its fetch lands; a project that
+                    reopens straight into video upscale renders this first. */}
+                {!seedvr2Available && capabilities?.video_restoration?.hint && (
                   <p className="fuk-help-text">
                     SeedVR2 unavailable: {(capabilities.video_restoration.missing || []).join(', ')}.
                     {' '}{capabilities.video_restoration.hint}

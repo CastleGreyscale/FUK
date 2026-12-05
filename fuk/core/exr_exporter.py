@@ -20,6 +20,7 @@ LATENT WORKFLOW:
 - export_multilayer() works from PNG/image files (standard path)
 """
 
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Literal, Callable
 import numpy as np
@@ -201,7 +202,7 @@ class EXRExporter:
     def _get_video_info(self, video_path: Path) -> Dict[str, Any]:
         """Get video metadata using ffprobe"""
         cmd = [
-            'ffprobe', '-v', 'quiet',
+            _fuk_paths.ffprobe(), '-v', 'quiet',
             '-print_format', 'json',
             '-show_streams', '-show_format',
             str(video_path)
@@ -252,7 +253,7 @@ class EXRExporter:
         output_pattern = output_dir / frame_pattern
         
         cmd = [
-            'ffmpeg', '-y', '-i', str(video_path),
+            _fuk_paths.ffmpeg(), '-y', '-i', str(video_path),
             '-fps_mode', 'passthrough',
             str(output_pattern)
         ]

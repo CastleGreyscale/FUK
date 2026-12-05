@@ -131,109 +131,73 @@ FUK treats AI generation as source material that enters a professional pipeline,
 
 ## Installation
 
-> **Planned:** A simpler install is in the works. It will be a single `fuk` command built on `uv`, which manages Python and picks the right CUDA build of PyTorch for you, plus `fuk doctor` to point out exactly what's broken. Native Windows will work without WSL or admin rights.
-
 ### System Requirements
 
-- **OS:** Linux (primary), Windows with WSL2
-- **Python:** 3.12 (setup.sh fetches it with uv if the system lacks it)
-- **GPU:** NVIDIA GPU with 12GB+ VRAM (24GB recommended for video). FP8 compute needs an RTX 40-series (Ada) or newer. AMD (ROCm) and Apple Silicon support are planned.
-- **NVIDIA driver:** CUDA 13 capable (580 or newer). setup.sh installs PyTorch 2.13 built for CUDA 13.2; the CUDA runtime ships inside the wheel, so no system CUDA toolkit is needed. For an older driver, run `FUK_TORCH_INDEX=cu126 ./setup.sh`.
-- **Storage:** 500GB max depending on model selection
-- **Software:** Git, Node.js 18+ (for frontend)
+- **OS:** Linux (x86_64) or Windows 10/11 (64-bit). Native Windows needs no WSL and no admin rights.
+- **GPU:** NVIDIA GPU with 12GB+ VRAM (24GB recommended for video). FP8 compute needs an RTX 40-series (Ada) or newer. AMD (ROCm) and Apple Silicon are planned.
+- **NVIDIA driver:** 580 or newer gets PyTorch built for CUDA 13.2; older drivers get the CUDA 12.6 build automatically. The CUDA runtime ships inside the wheel, so no CUDA toolkit is needed.
+- **Storage:** about 10GB for FUK itself, plus 15–40GB per model.
+- **Nothing else.** The installer brings its own Python (via [uv](https://docs.astral.sh/uv/)) and downloads ffmpeg if you don't have it.
 
-### Quick Install
+### Install
 
-#### Linux
+**Linux:**
 
 ```bash
-# Clone repository
+curl -LsSf https://github.com/CastleGreyscale/fuk/releases/latest/download/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://github.com/CastleGreyscale/fuk/releases/latest/download/install.ps1 | iex
+```
+
+The installer puts FUK under your user folder, adds a `fuk` command and a menu / Start Menu entry, then runs `fuk setup`. Setup asks where model weights should go, writes your config, downloads the helper tools (ffmpeg, Real-ESRGAN, RIFE, the SAM2 mask model), and finishes with `fuk doctor`. Then start FUK:
+
+```bash
+fuk run
+```
+
+It opens in your browser. Every model starts disabled: in **Utilities → Models**, enable the ones you want and download them (see the [Model Manager](https://fuk-ai.io/wiki.html#model-manager) wiki page), or run `fuk models get <key>`, which enables what it downloads.
+
+To **update**, run `fuk update` (or the install command again). Your settings, outputs and models live outside the install folder and are kept.
+
+### The `fuk` command
+
+| Command | What it does |
+|---|---|
+| `fuk run` | Start FUK on one port (default 8000) and open the browser. `--port`, `--lan`, `--no-browser` |
+| `fuk doctor` | Check every layer (GPU, driver, PyTorch build, config, models, ffmpeg, port…) and say how to fix what's broken |
+| `fuk setup` | First-run setup. Safe to re-run; it never overwrites your config |
+| `fuk models list` / `get <key>` | See what's downloaded (with sizes and licences) and download more |
+| `fuk config show` / `set` | Where everything lives; change the models folder, port, ffmpeg path |
+| `fuk update` | Update a release install |
+| `fuk dev` | Backend + Vite dev server with hot reload (contributors) |
+
+Every status command takes `--json`.
+
+### Where things live
+
+| | Linux | Windows |
+|---|---|---|
+| Settings (`models.json`, `defaults.json`…) | `~/.config/cuss/fuk/` | `%APPDATA%\cuss\fuk\` |
+| Shared CUSS settings (`cuss.toml`: models folder, ffmpeg, ports) | `~/.config/cuss/` | `%APPDATA%\cuss\` |
+| Outputs, cache, UI data | `~/.local/share/cuss/fuk/` | `%LOCALAPPDATA%\cuss\fuk\` |
+| The app itself | `~/.local/share/cuss/apps/fuk/` | `%LOCALAPPDATA%\cuss\apps\fuk\` |
+
+`fuk config show` prints the actual folders. `FUK_CONFIG_DIR`, `FUK_DATA_DIR`, `FUK_OUTPUTS_DIR` and `FUK_CACHE_DIR` override them. The models folder is shared with [DAMMIT](https://dammit-ai.io/), so the two never download the same weights twice.
+
+### From a git checkout (contributors)
+
+```bash
 git clone https://github.com/CastleGreyscale/FUK.git
 cd FUK
-
-# Run setup (installs dependencies, vendor packages, configs)
-./setup.sh
-
-# Edit configuration in a code editor
-fuk/config/defaults.json   # Set models_root
-
-# Start the server
-./start.sh
+./setup.sh          # uv, pinned + patched vendor trees, locked environment, config
+venv/bin/fuk dev    # or ./start.sh
 ```
 
-Then download models from **Utilities → Models** in the UI. See the [Model Manager](https://fuk-ai.io/wiki.html#model-manager) wiki page. It downloads one model at a time, shows the size before fetching, and resumes interrupted downloads.
-
-The setup script handles:
-- A Python 3.12 virtual environment in `./venv` (set `FUK_VENV=name` to build a second one beside it)
-- PyTorch 2.13 for CUDA 13.2 (`FUK_TORCH_INDEX` picks another CUDA build)
-- Python dependencies from pyproject.toml
-- Vendor repository cloning (DiffSynth-Studio, Depth-Anything-3, SAM2) at pinned commits, plus FUK's patches to DiffSynth-Studio and Depth-Anything-3
-- Vendor package installation
-- SAM2 checkpoint downloads
-- Frontend dependencies (npm/bun)
-- Configuration file initialization
-
-For headless installs, `./download_models.sh` still works. It downloads everything listed in `fuk/config/models.json`, so remove unwanted entries first.
-
-#### Windows
-
-```bash
-git clone https://github.com/CastleGreyscale/FUK.git
-cd FUK
-
-# Install core package
-pip install -e .
-
-# Clone vendor dependencies
-mkdir fuk\vendor
-git clone https://github.com/modelscope/DiffSynth-Studio.git fuk/vendor/DiffSynth-Studio
-git clone https://github.com/ByteDance-Seed/Depth-Anything-3.git fuk/vendor/Depth-Anything-3
-git clone https://github.com/facebookresearch/segment-anything-2 fuk/vendor/segment-anything-2
-
-# Install vendor packages
-pip install -e ./fuk/vendor/DiffSynth-Studio
-pip install -e ./fuk/vendor/Depth-Anything-3
-pip install -e ./fuk/vendor/segment-anything-2
-
-# Install Depth Anything V3 dependencies
-pip install -e ".[depth]"
-
-# Download SAM2 checkpoints
-cd fuk/vendor/segment-anything-2/checkpoints
-bash download_ckpts.sh
-cd ../../../..
-
-# Frontend
-cd fuk/ui
-npm install  # or: bun install
-cd ../..
-
-# Edit config (set models_root)
-notepad fuk\config\defaults.json
-
-# Start server
-python fuk\ui\fuk_web_server.py
-```
-
-Then download models from **Utilities → Models**, as on Linux.
-
-### Optional: Real-ESRGAN Upscaling Binary
-
-For upscaling, download the pre-built binary:
-
-**Real-ESRGAN:**
-
-Linux:
-```bash
-wget https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip
-unzip realesrgan-ncnn-vulkan-20220424-ubuntu.zip -d fuk/vendor/realesrgan-ncnn/
-```
-
-Windows:
-1. Download: https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip
-2. Extract to: `fuk\vendor\realesrgan-ncnn\`
-
-Frame interpolation (FILM) downloads automatically on first use — no binary required.
+`setup.sh` keeps a checkout's config in the repo (`fuk/config`, `fuk/ui/data`), which is also what the RunPod image uses. Vendor pins live in `fuk/vendor_manifest.toml`; `fuk vendor status` checks them. `FUK_CUDA=cu126` picks the older CUDA build. The single-image 3D backend (TRELLIS, Linux only, about 18GB) is opt-in: `FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh`.
 
 ---
 
@@ -243,15 +207,16 @@ FUK uses DiffSynth-Studio for direct model access. Models are downloaded via Hug
 
 ### Model Manager (Recommended)
 
-After setting `models_root` in `fuk/config/defaults.json`, start FUK and open **Utilities → Models**. See the [Model Manager](https://fuk-ai.io/wiki.html#model-manager) wiki page.
+Start FUK and open **Utilities → Models**. See the [Model Manager](https://fuk-ai.io/wiki.html#model-manager) wiki page.
 
 ### Headless Download
 
 ```bash
-./download_models.sh
+fuk models list            # what's available, downloaded, sizes, licences
+fuk models get qwen_image  # one or more keys
 ```
 
-This downloads every model listed in `fuk/config/models.json` to your `models_root`.
+Licences differ per model, and some forbid commercial use or are limited by territory. Check `fuk models list` and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) before downloading for paid work. Gated repos (FLUX.2-dev, SAM 3) need a Hugging Face token, set in Utilities → Models.
 
 ### Manual Download
 
@@ -276,7 +241,7 @@ huggingface-cli download Qwen/Qwen-Image --local-dir /your/models/path/Qwen/Qwen
 ### Auto-Downloaded Models
 
 These download automatically on first use:
-- SAM2 segmentation checkpoints (via setup.sh)
+- SAM2 segmentation checkpoint (via `fuk setup`)
 - Depth-Anything-V3 weights (on first depth generation)
 - Real-ESRGAN models (on first upscale operation)
 - FILM weights (on first interpolation, via `dajes/frame-interpolation-pytorch`)
@@ -352,12 +317,12 @@ Defaults live in `config/defaults_vram.json`: `vram.preset` for placement and `v
 ## First Run
 
 ```bash
-./start.sh
+fuk run
 ```
 
-- **Frontend:** http://localhost:5173
-- **Backend API:** http://localhost:8000
-- **API Docs:** http://localhost:8000/docs
+- **FUK:** http://127.0.0.1:8000 (UI and API on one port; `fuk run --port` changes it)
+- **API Docs:** http://127.0.0.1:8000/docs
+- Contributors running `fuk dev` get the Vite dev server on http://127.0.0.1:3000.
 
 ### UI Workflow
 
@@ -377,49 +342,21 @@ Projects auto-version using date-based identifiers (`YYMMDD_NN`).
 
 ## Troubleshooting
 
-### Python Dependencies
-
-If you see import errors:
+### Start with `fuk doctor`
 
 ```bash
-# Verify installation
-pip list | grep fuk
-pip list | grep diffsynth
-
-# Reinstall if needed
-pip install -e . --force-reinstall
+fuk doctor
 ```
 
-### Depth-Anything-V3 Not Found
+It checks the OS, GPU and driver, whether PyTorch is a CUDA build that can see the GPU, SageAttention, your config, the models folder and free space, downloaded models, vendor packages, the built UI, ffmpeg/ffprobe, the upscaler, the port and Ollama. Each problem comes with the fix. `fuk doctor --json` gives the same thing to scripts.
 
-```bash
-cd fuk/vendor/Depth-Anything-3
-pip install -e .
+### Broken environment / import errors
 
-# Verify
-python -c "import depth_anything_3; print('✓ DA3 installed')"
-```
-
-Common causes:
-- Missing `[depth]` optional dependencies
-- Virtual environment not activated
-- Installed with `--no-deps` flag
+Run the installer again. It rebuilds the environment from the lockfile in a minute or two, because downloads are cached. In a git checkout: `./setup.sh`.
 
 ### CUDA/GPU Issues
 
-```bash
-# Check CUDA availability
-python -c "import torch; print(f'CUDA: {torch.cuda.is_available()}')"
-python -c "import torch; print(f'Device: {torch.cuda.get_device_name(0)}')"
-
-# Should return True and your GPU name
-```
-
-If False, check `nvidia-smi` first: the CUDA 13.2 build of PyTorch needs a driver of 580 or newer. Then reinstall PyTorch with CUDA support (versions as pinned in `pyproject.toml`):
-```bash
-pip install torch==2.13.0 torchvision==0.28.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cu132
-```
-On an older driver use `cu126` in place of `cu132`. `FUK_DEVICE=cpu ./start.sh` forces CPU, which is useful to rule out the GPU stack while debugging.
+If doctor says the driver is too old for CUDA 13.2, update the NVIDIA driver to 580+, or reinstall with the CUDA 12.6 build: `FUK_CUDA=cu126` before the install command (`$env:FUK_CUDA='cu126'` in PowerShell). `FUK_DEVICE=cpu fuk run` forces CPU, which is useful to rule out the GPU stack while debugging.
 
 ### VRAM Issues
 
@@ -465,16 +402,15 @@ Common fixes:
 
 ### Development Install
 
-For hot-reload during development:
+From a git checkout (see [From a git checkout](#from-a-git-checkout-contributors)):
 
 ```bash
-# Backend (auto-reloads on code changes)
-uvicorn fuk.fuk_web_server:app --reload --host 0.0.0.0 --port 8000
-
-# Frontend (Vite dev server with HMR)
-cd fuk/ui
-bun run dev  # or: npm run dev
+./setup.sh
+venv/bin/fuk dev          # backend + Vite with hot reload on http://127.0.0.1:3000
+venv/bin/pytest tests     # installer / CUSS layer tests (no GPU)
 ```
+
+Releases: bump `fuk/__init__.py`, add a `CHANGELOG.md` entry, tag `vX.Y.Z`. CI builds the archives, test-installs them on Linux and Windows, and publishes the release.
 
 ### Adding New Models
 

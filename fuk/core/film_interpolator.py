@@ -52,6 +52,8 @@ Usage:
     )
 """
 
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 import sys
 import os
 import subprocess
@@ -60,6 +62,7 @@ import time
 import json
 import math
 from pathlib import Path
+from fuk.paths import models_root
 from typing import Optional, Dict, Any, Callable, List, Tuple
 
 import cv2
@@ -77,7 +80,7 @@ FILM_MODEL_URL = "https://github.com/dajes/frame-interpolation-pytorch/releases/
 FILM_MODEL_FILENAME = "film_net_fp32.pt"
 
 # Default cache location for the model
-DEFAULT_MODEL_DIR = Path.home() / "ai" / "models" / "film"
+DEFAULT_MODEL_DIR = models_root() / "film"
 
 
 # ============================================================================
@@ -467,7 +470,7 @@ class FILMInterpolator:
         # Use PNG for lossless extraction
         frame_pattern = output_dir / "%08d.png"
         cmd = [
-            "ffmpeg", "-y",
+            _fuk_paths.ffmpeg(), "-y",
             "-i", str(video_path),
             "-fps_mode", "passthrough",
             "-start_number", "0",
@@ -516,14 +519,11 @@ class FILMInterpolator:
         print(f"[FILM]   Expected duration: {expected_duration:.2f}s")
         
         cmd = [
-            "ffmpeg", "-y",
+            _fuk_paths.ffmpeg(), "-y",
             "-framerate", str(input_fps),
             "-i", str(frame_pattern),
             "-r", str(output_fps),
-            "-c:v", "libx264",
-            "-preset", "slow",
-            "-crf", "14",
-            "-pix_fmt", "yuv444p",
+            *h264_args(crf=14, preset="slow", pix_fmt="yuv444p"),
             str(output_path),
         ]
         
@@ -538,7 +538,7 @@ class FILMInterpolator:
     def get_video_info(self, video_path: Path) -> Dict[str, Any]:
         """Get video FPS, frame count, and duration via ffprobe."""
         cmd = [
-            "ffprobe", "-v", "error",
+            _fuk_paths.ffprobe(), "-v", "error",
             "-select_streams", "v:0",
             "-show_entries", "stream=nb_frames,r_frame_rate,duration",
             "-of", "json",

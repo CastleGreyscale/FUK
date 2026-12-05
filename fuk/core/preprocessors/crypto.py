@@ -27,6 +27,7 @@ Good for:
 import tempfile
 import shutil
 from pathlib import Path
+from fuk.paths import models_root
 from typing import Dict, Any, Optional, List, Tuple, Callable
 from enum import Enum
 import cv2
@@ -101,10 +102,10 @@ VIDEO_TRACK_DEFAULTS = {
 
 # SAM 3 (concepts mode). Gated on Hugging Face: accept the SAM License on the
 # model page and add a token in Utilities → Models (stored by huggingface_hub,
-# so from_pretrained picks it up). A local copy at ~/ai/models/sam3 is used if
+# so from_pretrained picks it up). A local copy at <models_root>/sam3 is used if
 # present.
 SAM3_MODEL_ID = "facebook/sam3"
-SAM3_LOCAL_PATH = Path.home() / "ai" / "models" / "sam3"
+SAM3_LOCAL_PATH = models_root() / "sam3"
 
 # Standard mask generator settings (shared between image and video paths)
 MASK_GENERATOR_DEFAULTS = {
@@ -145,7 +146,7 @@ def find_sam_checkpoint(
     Find SAM2 checkpoint file and config name.
     
     Searches in order:
-    1. User's ~/ai/models/sam/ directory
+    1. <models_root>/sam/
     2. Vendor segment-anything-2/checkpoints/
     3. General model directories
     
@@ -157,7 +158,7 @@ def find_sam_checkpoint(
     
     # Build search directories
     search_dirs = [
-        Path.home() / "ai" / "models" / "sam",
+        models_root() / "sam",
     ]
     
     if vendor_path and vendor_path.exists():
@@ -171,8 +172,8 @@ def find_sam_checkpoint(
             search_dirs.append(default_vendor)
     
     search_dirs.extend([
-        Path.home() / "ai" / "models" / "sam2",
-        Path.home() / "ai" / "models" / "checkpoints",
+        models_root() / "sam2",
+        models_root() / "checkpoints",
     ])
     
     for search_dir in search_dirs:

@@ -206,10 +206,12 @@ class DescribeRequest(BaseModel):
 # storyboard / prompt-construction features without migration.
 # ---------------------------------------------------------------------------
 
-TAGS_FILE = Path(__file__).parent / "data" / "prompt_tags.json"
+from fuk.paths import CONFIG_DIR as _CONFIG_DIR, DATA_DIR as _DATA_DIR
+
+TAGS_FILE = _DATA_DIR / "prompt_tags.json"
 # Superseded and deleted tag versions, `{tag_id: [version, ...]}` — see tag_history.py.
-TAG_HISTORY_FILE = Path(__file__).parent / "data" / "prompt_tag_history.json"
-CATEGORIES_FILE = Path(__file__).parent / "data" / "prompt_tag_categories.json"
+TAG_HISTORY_FILE = _DATA_DIR / "prompt_tag_history.json"
+CATEGORIES_FILE = _DATA_DIR / "prompt_tag_categories.json"
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-]{0,63}$")
 _SUBCATEGORY_RE = re.compile(r"^[a-z0-9][a-z0-9 _\-]{0,31}$")
 
@@ -544,7 +546,7 @@ def _ollama_health() -> dict:
 # autocomplete and slot picker only need to know one shape.
 # ---------------------------------------------------------------------------
 
-CAPTIONS_DIR = Path(__file__).parent / "data" / "lora_captions"
+CAPTIONS_DIR = _DATA_DIR / "lora_captions"
 
 # Markers must be safe in a prompt textarea. Underscores, digits, hyphen.
 _MARKER_CHAR_RE = re.compile(r"[^A-Za-z0-9_\-]+")
@@ -1365,8 +1367,7 @@ def _parse_expand_response(content: str) -> dict:
 
 def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, config_dir: Optional[Path] = None):
     """Register /api/llm/* and /api/prompt/* endpoints."""
-    # Fall back to fuk/config relative to this module if not provided.
-    cfg_dir = config_dir or (Path(__file__).resolve().parent.parent / "config")
+    cfg_dir = config_dir or _CONFIG_DIR
 
     @app.get("/api/llm/health")
     async def llm_health():

@@ -51,7 +51,11 @@ KNOWN_HOSTS = STATE / "known_hosts"
 KEY_FILE = STATE / "id_ed25519"
 # ControlMaster sockets: unix socket paths are capped at 108 bytes, so they go
 # in the short per-user runtime dir rather than under a possibly deep $HOME.
-SOCKETS = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/fukpod-{os.getuid()}") / "fukpod"
+# os.getuid() doesn't exist on Windows, and this module is imported at server
+# start, so calling it unguarded crashed FUK there before any pod was involved.
+SOCKETS = Path(os.environ.get("XDG_RUNTIME_DIR")
+               or (f"/tmp/fukpod-{os.getuid()}" if hasattr(os, "getuid")
+                   else str(Path(os.environ.get("TEMP", Path.home())) / "fukpod"))) / "fukpod"
 
 W = "/workspace/fuk"                       # pod workspace (deploy/runpod/entrypoint.sh)
 POD_HERE = "/opt/fuk/deploy/runpod"

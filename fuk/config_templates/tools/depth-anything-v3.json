@@ -1,0 +1,51 @@
+{
+  "_comment": "Depth Anything V3 - Repo-specific settings",
+  "_repo": "https://github.com/DepthAnything/Depth-Anything-3",
+  "models": {
+    "da3_mono_large": {
+      "model_id": "depth-anything/DA3MONO-LARGE",
+      "description": "Monocular depth, best for single images"
+    },
+    "da3_metric_large": {
+      "model_id": "depth-anything/DA3METRIC-LARGE",
+      "description": "Metric depth in meters"
+    },
+    "da3_large": {
+      "model_id": "depth-anything/DA3-LARGE-1.1",
+      "description": "Multi-view capable"
+    },
+    "da3_giant": {
+      "model_id": "depth-anything/DA3-GIANT-1.1",
+      "description": "Largest model, highest quality"
+    }
+  },
+  "inference_defaults": {
+    "process_res": 1008,
+    "process_res_method": "upper_bound_resize",
+    "_chunk_comment": "Video frames per inference call. 0 = auto-size from free VRAM. Raising this raises peak VRAM and RAM linearly; an OOM halves it and retries.",
+    "chunk_size": 0,
+    "_overlap_comment": "Frames re-inferred per chunk and affine-aligned to the previous chunk, so depth scale stays continuous across chunk boundaries. Only used by da3_large / da3_giant (cross-view attention) and da3_metric_large (batch-global metric scale); the mono presets use local attention only, so their chunks are exact and this is forced to 0.",
+    "chunk_overlap": 2
+  },
+  "process_res_methods": {
+    "_comment": "Available resize methods for inference. NOTE: the vendor InputProcessor only implements the bound methods - 'exact_resize' raises ValueError.",
+    "available": [
+      "lower_bound_resize",
+      "upper_bound_resize"
+    ],
+    "recommended": "upper_bound_resize"
+  },
+  "output": {
+    "dtype": "float32",
+    "range": [
+      0,
+      1
+    ],
+    "normalized": true
+  },
+  "fallback": {
+    "_comment": "What to use if DA3 fails to load",
+    "model": "depth_anything_v2",
+    "reason": "DA3 requires separate installation"
+  }
+}

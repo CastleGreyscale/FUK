@@ -9,7 +9,7 @@ the FastAPI event loop. See file_browser.py for the subprocess handler.
 from fastapi import APIRouter, HTTPException, Body, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional, Dict, Any, List
 from pydantic import BaseModel
 import json
@@ -53,7 +53,27 @@ _cache_root = None
 _default_cache_root = None  # Original cache root before any project is opened
 _last_export_dir = None  # Remembers the last "Save generation as…" destination folder
 
-_CONFIG_DIR = Path(__file__).parent.parent / "config"
+_DRIVE_RE = re.compile(r"^[A-Za-z]:[/\\]")
+
+
+def url_path_to_abs(rest: str) -> Path:
+    """Absolute path from the tail of an /api/project/files/ URL.
+
+    The frontend drops the leading slash (externalFileUrl in utils/constants.js),
+    so a POSIX path comes back as `home/me/x.png` and a Windows one as
+    `C:/Users/me/x.png` — the drive letter is what tells them apart.
+    """
+    if _DRIVE_RE.match(rest):
+        return Path(rest)
+    return Path("/" + rest.lstrip("/"))
+
+
+def _temp_root() -> Path:
+    """/tmp on Linux, %TEMP% on Windows — the scratch folder imports may come from."""
+    import tempfile
+    return Path(tempfile.gettempdir())
+
+from fuk.paths import CONFIG_DIR as _CONFIG_DIR, DATA_DIR as _DATA_DIR
 _defaults_cache = None
 
 
@@ -355,6 +375,17 @@ def cleanup_failed_generation(gen_dir: Path, reason: str = "generation failed") 
         print(f"[CLEANUP] Failed to clean up {gen_dir}: {e}", flush=True)
         return False
 
+def _url_path(rel: Path) -> PurePosixPath:
+    """A cache-relative path for URLs and generation ids: always `/`.
+
+    On Windows str(Path) uses backslashes, which leaked into every
+    api/project/cache/... URL and history id the frontend sees. Browsers
+    happen to tolerate them in URLs; code that splits on '/' does not.
+    PurePosixPath still joins onto a real path (`_cache_root / rel_path`).
+    """
+    return PurePosixPath(rel.as_posix())
+
+
 def get_project_relative_url(file_path: Path) -> str:
     """
     Convert absolute file path to URL for serving via /api/project/cache/
@@ -374,7 +405,7 @@ def get_project_relative_url(file_path: Path) -> str:
     
     try:
         # Get path relative to cache root
-        rel_path = Path(file_path).relative_to(_cache_root)
+        rel_path = _url_path(Path(file_path).relative_to(_cache_root))
         return f"api/project/cache/{rel_path}"
     except ValueError:
         # If file is not in cache, return as-is (might be in outputs/)
@@ -881,9 +912,9 @@ async def list_generations(
         
         # Get path relative to cache root for URL building
         try:
-            rel_path = gen_dir.relative_to(_cache_root)
+            rel_path = _url_path(gen_dir.relative_to(_cache_root))
         except ValueError:
-            rel_path = Path(gen_dir.name)
+            rel_path = _url_path(Path(gen_dir.name))
         
         # Check if pinned (check both full path and just dir name for backwards compat)
         is_pinned = str(rel_path) in pinned_ids or gen_dir.name in pinned_ids
@@ -1283,9 +1314,9 @@ async def list_layer_generations(
         
         # Get path relative to cache root for URL building
         try:
-            rel_path = gen_dir.relative_to(_cache_root)
+            rel_path = _url_path(gen_dir.relative_to(_cache_root))
         except ValueError:
-            rel_path = Path(gen_dir.name)
+            rel_path = _url_path(Path(gen_dir.name))
         
         # Check for layer files
         for filename, (layer_type, label) in layer_types.items():
@@ -1477,7 +1508,7 @@ async def register_import(data: dict = Body(...)):
     
     # Build the import ID (relative path from cache root)
     try:
-        rel_path = import_dir.relative_to(_cache_root)
+        rel_path = _url_path(import_dir.relative_to(_cache_root))
         import_id = str(rel_path)
     except ValueError:
         import_id = import_dir.name
@@ -1567,8 +1598,8 @@ def _resolve_media_url_to_path(url: str) -> Optional[Path]:
             return None
     for prefix in ("api/project/files/", "project/files/"):
         if u.startswith(prefix):
-            abs_path = Path("/" + u[len(prefix):])
-            allowed = [Path.home(), Path("/tmp")]
+            abs_path = url_path_to_abs(u[len(prefix):])
+            allowed = [Path.home(), _temp_root()]
             if _project_folder:
                 allowed.append(Path(_project_folder))
             resolved = abs_path.resolve()
@@ -1700,7 +1731,7 @@ async def delete_generation(gen_id: str):
 # Re-voting moves the file between folders atomically via rename.
 # ============================================================================
 
-_VOTES_ROOT = Path(__file__).parent / "data" / "votes"
+_VOTES_ROOT = _DATA_DIR / "votes"
 
 
 def _vote_dirs() -> tuple:
@@ -2058,7 +2089,7 @@ async def serve_external_file(
     Security: Only serves files from allowed directories (project assets, common media paths)
     """
     # Reconstruct absolute path
-    full_path = Path("/" + file_path)
+    full_path = url_path_to_abs(file_path)
     
     if not full_path.exists():
         raise HTTPException(status_code=404, detail=f"File not found: {full_path}")
@@ -2069,7 +2100,7 @@ async def serve_external_file(
     # Security: Check if file is in an allowed location
     allowed_roots = [
         Path.home(),  # User's home directory
-        Path("/tmp"),  # Temp files
+        _temp_root(),  # Temp files
     ]
     
     # Add project folder if loaded

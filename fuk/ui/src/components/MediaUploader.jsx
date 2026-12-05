@@ -11,6 +11,7 @@
  */
 
 import { useState, useId, useCallback } from 'react';
+import { isAbsolutePath, externalFileUrl } from '../utils/constants';
 import { X, Film, Layers, Image, FolderOpen } from './Icons';
 import { registerImport } from '../utils/historyApi';
 import { sizedImageUrl } from '../utils/constants';
@@ -47,7 +48,7 @@ function buildMediaUrl(path) {
   if (path.startsWith('api/project/')) return `/${path}`;
   if (path.startsWith('api/')) return `/${path}`;
   // Handle absolute paths that need to go through file serving
-  if (path.startsWith('/')) return `/api/project/files${path}`;
+  if (isAbsolutePath(path)) return externalFileUrl(path);
   return `/${path}`;
 }
 

@@ -32,7 +32,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 _CORE_DIR = Path(__file__).resolve().parent
-_CONFIG_DIR = _CORE_DIR.parent / "config"
+from fuk.paths import CONFIG_DIR as _CONFIG_DIR
 
 try:
     import PyOpenColorIO as ocio

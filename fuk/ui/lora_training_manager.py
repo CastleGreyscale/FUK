@@ -32,6 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
+import psutil
+
 import gpu_lease
 from core.lora_training import projects as proj_mod
 from core.lora_training.captions import analyze_and_write
@@ -51,17 +53,78 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+WINDOWS = sys.platform == "win32"
+
+
 def _pid_alive(pid: int, needle: str) -> bool:
     """pid is running and its command line contains `needle` (guards pid reuse)."""
     try:
-        os.kill(pid, 0)
+        cmdline = " ".join(psutil.Process(pid).cmdline())
+    except psutil.NoSuchProcess:
+        return False
+    except (psutil.AccessDenied, psutil.ZombieProcess, OSError):
+        return True  # exists but unreadable: trust that it's ours
+    return needle in cmdline
+
+
+# Process groups. On POSIX the trainer starts in its own session, and the group
+# id (= the leader's pid) reaches every descendant even after the launcher
+# itself has exited — the accelerate launcher can go first while train.py
+# still holds ~20GB. Windows has no killpg; there a child keeps its recorded
+# parent pid after the parent exits, so the tree is found by walking ppids
+# from the leader, filtered by start time against pid reuse.
+
+def _win_tree(root_pid: int, since: float) -> List[psutil.Process]:
+    children: dict = {}
+    procs: dict = {}
+    for p in psutil.process_iter(["pid", "ppid", "create_time"]):
+        info = p.info
+        if info["create_time"] is None or info["create_time"] < since - 1:
+            continue
+        procs[info["pid"]] = p
+        children.setdefault(info["ppid"], []).append(info["pid"])
+    found, stack = [], [root_pid]
+    while stack:
+        pid = stack.pop()
+        if pid in procs:
+            found.append(procs[pid])
+        stack.extend(children.get(pid, []))
+    return found
+
+
+def _group_alive(job) -> bool:
+    if WINDOWS:
+        return any(p.is_running() for p in _win_tree(job.pid, job.spawned_at))
+    try:
+        os.killpg(job.pid, 0)
     except (ProcessLookupError, PermissionError):
         return False
+    return True
+
+
+def _signal_group(job, stage: str) -> None:
+    """stage: interrupt (let it save) → terminate → kill."""
+    if WINDOWS:
+        tree = _win_tree(job.pid, job.spawned_at)
+        if stage == "interrupt":
+            # The trainer runs in its own process group (CREATE_NEW_PROCESS_GROUP),
+            # so CTRL_BREAK reaches it without touching our console.
+            try:
+                os.kill(job.pid, signal.CTRL_BREAK_EVENT)
+            except OSError:
+                pass
+            return
+        for p in tree:
+            try:
+                p.terminate() if stage == "terminate" else p.kill()
+            except psutil.Error:
+                pass
+        return
+    sig = {"interrupt": signal.SIGINT, "terminate": signal.SIGTERM, "kill": signal.SIGKILL}[stage]
     try:
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-        return needle in cmdline
-    except OSError:
-        return True  # no /proc (macOS): trust the signal check
+        os.killpg(job.pid, sig)
+    except ProcessLookupError:
+        pass
 
 
 class Job:
@@ -83,6 +146,7 @@ class Job:
         self.stop_requested = False
         self.proc: Optional[subprocess.Popen] = None
         self.pid: Optional[int] = None
+        self.spawned_at = 0.0               # epoch secs; scopes the Windows tree walk
         self.reaped_code: Optional[int] = None
         self.lock = threading.Lock()
 
@@ -263,10 +327,13 @@ class TrainingManager:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_file = open(log_path, "w", encoding="utf-8")
         job.add_log("$ " + " ".join(argv[:6]) + (" ..." if len(argv) > 6 else ""))
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS
+                 else {"start_new_session": True})
+        job.spawned_at = time.time()
         job.proc = subprocess.Popen(
             argv, cwd=cwd, env={**os.environ, **env},
             stdout=log_file, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            start_new_session=True,
+            **group,
         )
         log_file.close()  # the child holds its own descriptor
         job.pid = job.proc.pid
@@ -341,21 +408,13 @@ class TrainingManager:
         a generation start into a card that is still full."""
         if not job.pid:
             return
-        pgid = job.pid   # start_new_session: the leader's pid is the group id
         deadline = time.time() + timeout
         while time.time() < deadline:
-            try:
-                os.killpg(pgid, 0)
-            except ProcessLookupError:
-                return
-            except PermissionError:
+            if not _group_alive(job):
                 return
             time.sleep(0.5)
         job.add_log("⚠️  Trainer processes still running after the launcher exited; killing them")
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        _signal_group(job, "kill")
 
     def stop(self) -> bool:
         job = self.job
@@ -373,17 +432,13 @@ class TrainingManager:
         The group id is the leader's pid (start_new_session), which stays valid
         for signalling the children even after the leader itself has exited.
         """
-        pgid = job.pid
-        for sig, wait in ((signal.SIGINT, 10), (signal.SIGTERM, 5), (signal.SIGKILL, 5)):
-            try:
-                os.killpg(pgid, sig)
-            except ProcessLookupError:
+        for stage, wait in (("interrupt", 10), ("terminate", 5), ("kill", 5)):
+            if not _group_alive(job):
                 return
+            _signal_group(job, stage)
             deadline = time.time() + wait
             while time.time() < deadline:
-                try:
-                    os.killpg(pgid, 0)
-                except ProcessLookupError:
+                if not _group_alive(job):
                     return
                 time.sleep(0.5)
 
@@ -559,7 +614,7 @@ class TrainingManager:
                 continue
             pid = run.get("pid")
             needle = "train.py" if run.get("kind") == "train" else "lora_training.annotate"
-            if pid:
+            if pid and not WINDOWS:  # no WNOHANG/zombies on Windows
                 try:
                     os.waitpid(pid, os.WNOHANG)   # reap if it died as our child mid-restart
                 except ChildProcessError:
@@ -571,6 +626,10 @@ class TrainingManager:
 
             job = Job(run["kind"], project)
             job.pid = pid
+            try:
+                job.spawned_at = psutil.Process(pid).create_time()
+            except psutil.Error:
+                pass
             job.reattached = True
             job.started_at = run.get("started_at", job.started_at)
             job.detail = "Reattached after server restart"

@@ -33,17 +33,18 @@ WORKDIR /opt/fuk
 # than FUK does, and an edit to them shouldn't re-run a 10-minute install.
 COPY --exclude=deploy . .
 
-# fuk/config and fuk/ui/data are committed as symlinks into the author's data
-# directory, which does not exist here. setup.sh needs real directories to write
-# templates and first-run configs into; entrypoint.sh later swaps them for links
-# onto the volume.
+# setup.sh writes first-run configs into the in-repo fuk/config and fuk/ui/data
+# (from fuk/config_templates/); entrypoint.sh later swaps them for links onto
+# the volume. The rm covers build contexts from before those stopped being
+# committed symlinks.
 RUN rm -f fuk/config fuk/ui/data && mkdir -p fuk/config/tools fuk/ui/data
 
 # The torch wheel index follows the host *driver*: cu132 needs a driver that
 # supports CUDA 13.2. Filter for that when deploying, or build with an older
 # index (e.g. --build-arg FUK_TORCH_INDEX=cu126) for older hosts.
 ARG FUK_TORCH_INDEX=cu132
-RUN FUK_TORCH_INDEX="$FUK_TORCH_INDEX" bash setup.sh
+# --no-models: weights live on the volume (prefetch.sh), never in the image.
+RUN FUK_TORCH_INDEX="$FUK_TORCH_INDEX" bash setup.sh --no-models
 
 # Keep what setup.sh produced as the seed for a fresh volume, then clear the
 # directories so nothing at runtime reads the baked-in copies by mistake.

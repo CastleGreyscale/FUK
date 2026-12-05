@@ -25,15 +25,17 @@ BASE_DIR = Path(__file__).parent
 ## Paths
 UI_DIR = Path(__file__).parent          # fuk/ui/
 ROOT_DIR = UI_DIR.parent                 # fuk/
-CONFIG_DIR = ROOT_DIR / "config"         # fuk/config/
 VENDOR_DIR = ROOT_DIR / "vendor"         # fuk/vendor/
-sys.path.insert(0, str(ROOT_DIR))   # Add fuk/ to path
+sys.path.insert(0, str(ROOT_DIR))   # Add fuk/ to path (bare `core.*` imports)
+# Repo root too, so `fuk.paths` / `cuss` import when run as a script without an
+# editable install. Appended, not inserted: an installed copy should still win.
+if str(ROOT_DIR.parent) not in sys.path:
+    sys.path.append(str(ROOT_DIR.parent))
 
-OUTPUT_ROOTS = [
-    ROOT_DIR / "outputs",
-    ROOT_DIR.parent / "outputs",
-    Path("outputs"),
-]
+# Config, UI data, outputs and cache resolve through fuk.paths (env →
+# cuss.toml → legacy in-repo folder → platform default). See cuss/paths.py.
+from fuk.paths import CONFIG_DIR, DATA_DIR, OUTPUTS_DIR, CACHE_DIR as _CACHE_DIR, ensure_dirs
+ensure_dirs()
 
 
 
@@ -404,16 +406,14 @@ try:
     print(f"[STARTUP] Vendor directory: {VENDOR_DIR}", flush=True)
     
     # Output directory (use first option, create if needed)
-    OUTPUT_ROOT = OUTPUT_ROOTS[0]
+    OUTPUT_ROOT = OUTPUTS_DIR
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     print(f"[STARTUP] Output directory: {OUTPUT_ROOT}", flush=True)
     
 except FileNotFoundError as e:
     print(f"\nError: {e}", flush=True)
-    print("\nPlease ensure your project has the following structure:", flush=True)
-    print("  config/models.json", flush=True)
-    print("  config/defaults.json", flush=True)
-    print("  vendor/DiffSynth-Studio/", flush=True)
+    print("\nRun `fuk setup` to create the config, or point FUK_CONFIG_DIR at an", flush=True)
+    print("existing one (it needs models.json and defaults.json).", flush=True)
     sys.exit(1)
 
 # Ensure output subdirs exist
@@ -423,8 +423,8 @@ except FileNotFoundError as e:
 
 
 # Cache directory for project-aware outputs
-CACHE_ROOT = ROOT_DIR / "cache"
-CACHE_ROOT.mkdir(exist_ok=True)
+CACHE_ROOT = _CACHE_DIR
+CACHE_ROOT.mkdir(parents=True, exist_ok=True)
 
 # ============================================================================
 # Initialize Generators
@@ -2198,8 +2198,8 @@ async def health_check():
 # Saved Seeds Storage
 # ============================================================================
 
-# Seeds are stored in data/saved_seeds.json at project root (alongside config/, core/, etc.)
-SEEDS_FILE = BASE_DIR / "data" / "saved_seeds.json"
+# Seeds live in the UI data dir (fuk.paths.DATA_DIR)
+SEEDS_FILE = DATA_DIR / "saved_seeds.json"
 
 def _load_seeds() -> Dict[str, list]:
     """Load saved seeds from file"""
@@ -4367,7 +4367,7 @@ from pod_endpoints import setup_pod_routes
 pod_bridge.configure(
     repo_root=ROOT_DIR.parent,
     config_dir=CONFIG_DIR,
-    data_dir=UI_DIR / "data",
+    data_dir=DATA_DIR,
     active_generations=active_generations,
     resolve_input_path=resolve_input_path,
     generation_backend=generation_backend,
@@ -4398,11 +4398,51 @@ async def _forward_to_endpoint(path: str, payload: dict) -> dict:
     return await asyncio.to_thread(_call)
 
 # ============================================================================
+# Built frontend (production)
+# ============================================================================
+# `fuk run` serves fuk/ui/dist from this process, so users need no Node and
+# only one port. Registered last on purpose: it adds a catch-all route, and
+# Starlette matches routes in registration order. `fuk dev` sets
+# FUK_SERVE_UI=0 and lets Vite serve the UI instead.
+if os.environ.get("FUK_SERVE_UI", "1") != "0":
+    from fuk.paths import DIST_DIR as _DIST_DIR
+    if (_DIST_DIR / "index.html").is_file():
+        from cuss.serve import mount_spa
+        mount_spa(app, _DIST_DIR)
+        print(f"[STARTUP] Serving UI from {_DIST_DIR}", flush=True)
+
+# ============================================================================
 # Main
 # ============================================================================
 
+def _watch_parent() -> None:
+    """Exit when the `fuk run` / `fuk dev` process that started us is gone.
+
+    It normally stops us in order; this covers the cases where it can't (it
+    was SIGKILLed, its terminal closed). Without it the server lingers as an
+    orphan holding the GPU and the port. psutil, not os.getppid(), so it
+    behaves the same on Windows, which doesn't reparent to pid 1.
+    """
+    parent = os.environ.get("FUK_PARENT_PID")
+    if not parent:
+        return
+    import threading
+    import psutil
+
+    def _loop():
+        import time as _t
+        while psutil.pid_exists(int(parent)):
+            _t.sleep(2)
+        print("[SHUTDOWN] Parent process gone — exiting.", flush=True)
+        os._exit(0)
+
+    threading.Thread(target=_loop, name="parent-watch", daemon=True).start()
+
+
 if __name__ == "__main__":
     import uvicorn
+
+    _watch_parent()
     
     print("\n" + "="*60)
     print("FUK Generation Web Server")
@@ -4417,4 +4457,8 @@ if __name__ == "__main__":
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(f"[STARTUP] WARNING: listening on {host} — anyone who can reach this machine "
               f"can use FUK, including starting pods on your RunPod account.", flush=True)
-    uvicorn.run(app, host=host, port=8000, log_level="info")
+    # FUK_PORT is set by `fuk run` / `fuk dev`; cuss.toml [apps.fuk] port is
+    # the persistent setting; 8000 is the historical default.
+    from cuss import config as _cuss_config
+    port = int(os.environ.get("FUK_PORT") or _cuss_config.get("apps.fuk.port", 8000))
+    uvicorn.run(app, host=host, port=port, log_level="info")

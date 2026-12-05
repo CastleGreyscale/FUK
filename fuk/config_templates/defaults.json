@@ -1,0 +1,372 @@
+{
+  "models_root": "/path/to/your/models",
+  "aspect_ratios": [
+    {
+      "label": "1:1 (Square)",
+      "value": "1:1",
+      "ratio": 1.0
+    },
+    {
+      "label": "1.33:1 (Fullscreen)",
+      "value": "1.33:1",
+      "ratio": 1.3333
+    },
+    {
+      "label": "1.78:1 (Widescreen)",
+      "value": "1.78:1",
+      "ratio": 1.7778
+    },
+    {
+      "label": "1.85:1 (Academy)",
+      "value": "1.85:1",
+      "ratio": 1.85
+    },
+    {
+      "label": "2.39:1 (Anamorphic)",
+      "value": "2.39:1",
+      "ratio": 2.39
+    },
+    {
+      "label": "2.75:1 (Panavision)",
+      "value": "2.75:1",
+      "ratio": 2.76
+    }
+  ],
+  "_resolution_presets_comment": "Output resolution presets for the video tab, replacing the old 25/50/75/100% scale factors. `value` is the LONG EDGE in pixels — aspect comes from the source media, so 1920 gives 1920x1080 on a landscape clip and 1080x1920 on a portrait one. The result is snapped up to the selected model's latent grid (/16 Wan and Qwen-Video-Edit, /32 LTX-2 and MiniMax-H3), so the number shown is a target rather than a guarantee. A null value means keep the source resolution. Percentages were the wrong unit here: they say nothing about whether the result is a size the model was trained to produce, and the same 50% means something different for every source clip. Each video family picks its own default from this list via `resolution_preset` in its defaults block.",
+  "resolution_presets": [
+    {
+      "label": "Source (native)",
+      "value": null
+    },
+    {
+      "label": "3840 (UHD)",
+      "value": 3840
+    },
+    {
+      "label": "2048",
+      "value": 2048
+    },
+    {
+      "label": "1920 (HD)",
+      "value": 1920
+    },
+    {
+      "label": "1536",
+      "value": 1536
+    },
+    {
+      "label": "1328 (Qwen native)",
+      "value": 1328
+    },
+    {
+      "label": "1280 (720p)",
+      "value": 1280
+    },
+    {
+      "label": "1024",
+      "value": 1024
+    },
+    {
+      "label": "832 (Wan native)",
+      "value": 832
+    },
+    {
+      "label": "640 (360p)",
+      "value": 640
+    },
+    {
+      "label": "512",
+      "value": 512
+    }
+  ],
+  "image": {
+    "prompt": "",
+    "negative_prompt": "low resolution, low quality, limb deformities, finger deformities, over-saturated image, wax figure appearance, lack of facial detail, overly smooth, AI-generated look. Chaotic composition. Blurry, text",
+    "model": "qwen_image",
+    "width": 1280,
+    "aspectRatio": "2.39:1",
+    "steps": 20,
+    "stepsMode": "preset",
+    "guidance_scale": 2.5,
+    "cfg_scale": 5.0,
+    "denoising_strength": 1,
+    "lora": null,
+    "lora_multiplier": 1.0,
+    "seed": null,
+    "seedMode": "random",
+    "lastUsedSeed": null,
+    "output_format": "png",
+    "edit_strength": 1,
+    "detail_bias": 0.9,
+    "exponential_shift_mu": null,
+    "save_latent": true,
+    "control_image_paths": [],
+    "control_two_stage": true,
+    "control_refine_denoise": 0.4
+  },
+  "video": {
+    "model": "wan_i2v_a14b",
+    "prompt": "",
+    "negative_prompt": "bright colors, overexposed, blurred details, subtitles, style, artwork, painting, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, malformed limbs, fused fingers, cluttered background, three legs, many people in the background, walking backwards, talking, speaking, singing, lip flap",
+    "task": "wan_i2v_a14b",
+    "video_length": 41,
+    "resolution_preset": 832,
+    "steps": 40,
+    "stepsMode": "preset",
+    "guidance_scale": 4,
+    "cfg_scale": 4,
+    "denoising_strength": 1.0,
+    "sigma_shift": 5.0,
+    "switch_dit_boundary": 0.875,
+    "sliding_window_size": null,
+    "sliding_window_stride": null,
+    "tea_cache_l1_thresh": null,
+    "tea_cache_model_id": null,
+    "lora": null,
+    "lora_multiplier": 1.0,
+    "seed": null,
+    "save_latent": true,
+    "seedMode": "random",
+    "lastUsedSeed": null,
+    "image_path": null,
+    "end_image_path": null,
+    "width": null,
+    "height": null,
+    "source_width": null,
+    "source_height": null,
+    "constraints": {
+      "family_label": "Wan",
+      "spatial_multiple": 16,
+      "frame_factor": 4,
+      "frame_remainder": 1,
+      "min_frames": 5,
+      "fps": 24,
+      "shift_param": "sigma_shift",
+      "shift_label": "Sigma Shift",
+      "shift_default": 5.0,
+      "shift_min": 1.0,
+      "shift_max": 10.0,
+      "shift_step": 0.5,
+      "shift_help": "Controls sampling timestep distribution. Default: 5.0",
+      "cfg_min": 1.0,
+      "cfg_max": 15.0,
+      "supports_denoise": true,
+      "supports_lora": true,
+      "hidden_controls": []
+    }
+  },
+  "flux2": {
+    "width": 1024,
+    "steps": 30,
+    "cfg_scale": 1.0,
+    "embedded_guidance": 4.0,
+    "denoising_strength": 1.0,
+    "negative_prompt": ""
+  },
+  "export": {
+    "prefer_latent": true,
+    "exr_compression": "ZIP",
+    "exr_precision": "float32"
+  },
+  "_color_comment": "Output colour management for EXR export. ocio_config_path is the explicit override; $OCIO wins over it, and both fall back to the OCIO v2 built-in studio config. Leave blank to inherit the seat's own config. See docs/ACES_COLOR_PIPELINE.md.",
+  "color": {
+    "ocio_config_path": ""
+  },
+  "preprocess": {
+    "depth": {
+      "model": "da3_mono_large",
+      "invert": false,
+      "normalize": true,
+      "colormap": "greyscale"
+    },
+    "normals": {
+      "method": "depth_gradient",
+      "depth_model": "da3_mono_large",
+      "blur_radius": 3,
+      "normalize": true,
+      "fov_deg": 60.0
+    },
+    "canny": {
+      "low_threshold": 1,
+      "high_threshold": 20,
+      "blur_kernel": 3,
+      "invert": false
+    },
+    "openpose": {
+      "include_hands": true,
+      "include_face": true
+    },
+    "crypto": {
+      "model": "sam2",
+      "mode": "auto",
+      "points_per_side": 32,
+      "pred_iou_thresh": 0.86,
+      "stability_score_thresh": 0.92
+    }
+  },
+  "_postprocess_comment": "Seeds tabs.postprocess for new projects. Keys must match PostprocessTab.jsx DEFAULT_SETTINGS exactly — the tab spreads this over its own defaults, so a key spelled differently here is silently ignored rather than reported.",
+  "postprocess": {
+    "upscaleMethod": "realesrgan",
+    "upscaleFactor": 4,
+    "videoUpscaleMethod": "seedvr2",
+    "videoUpscaleFactor": 2,
+    "seedvr2Variant": "seedvr2_7b_fp8",
+    "seedvr2FrameWindow": 13,
+    "seedvr2ResolutionCap": 1920,
+    "seedvr2MemoryMode": "auto",
+    "seedvr2TemporalOverlap": -1,
+    "seedvr2MotionProtection": 0.7,
+    "interpolationMethod": "film",
+    "targetFramerate": 24,
+    "sourceFramerate": 16,
+    "videoOutputMode": "mp4"
+  },
+  "project": {
+    "shot_label": "shot",
+    "versioning": "DATE",
+    "autosave_interval": 30,
+    "cache_cleanup_days": 7
+  },
+  "tools": {
+    "blender": "/usr/bin/blender",
+    "blender_template": "/path/to/your/template.blend",
+    "photocraft": {
+      "port": 47823,
+      "root": "",
+      "app_id": "ai.storyteller.photocraft",
+      "max_pull_side": 2048
+    }
+  },
+  "ltx2": {
+    "task": "ltx2",
+    "resolution_preset": 1536,
+    "width": 1536,
+    "height": 1024,
+    "video_length": 121,
+    "frame_rate": 24,
+    "steps": 30,
+    "cfg_scale": 3.0,
+    "denoising_strength": 1.0,
+    "negative_prompt": "has_subtitles, has_blurbox, transition from black, transition to black, speech_ending_short, blurry, out of focus, overexposed, underexposed, low contrast, washed out colors, excessive noise, grainy texture, poor lighting, flickering, motion blur, distorted proportions, unnatural skin tones, deformed facial features, extra limbs, disfigured hands, inconsistent perspective, camera shake, color banding, cartoonish rendering, 3D CGI look, unrealistic materials, uncanny valley effect, jittery movement, unnatural transitions, tilted camera, flat lighting, stylized filters, AI artifacts, silent or muted audio, distorted voice, robotic voice, echo, background noise, off-sync audio, mismatched lip sync",
+    "constraints": {
+      "family_label": "LTX-2.5",
+      "spatial_multiple": 32,
+      "spatial_multiple_two_stage": 64,
+      "frame_factor": 8,
+      "frame_remainder": 1,
+      "min_frames": 9,
+      "fps": 24,
+      "shift_param": null,
+      "cfg_min": 1.0,
+      "cfg_max": 10.0,
+      "supports_denoise": true,
+      "supports_lora": true,
+      "supports_two_stage": true,
+      "hidden_controls": [
+        "switch_dit_boundary",
+        "sliding_window",
+        "tea_cache"
+      ]
+    }
+  },
+  "_minimax_h3_comment": "MiniMax-H3 defaults. Sizes snap up to a 32px spatial grid and 17n+5 frames; 124 frames at 24fps is roughly 5 seconds. cfg_scale 1.0 means CFG is off, which is what the upstream examples use — the negative prompt is a single space rather than empty, because an empty string disables the negative branch entirely.",
+  "minimax_h3": {
+    "task": "minimax_h3_fl2va",
+    "resolution_preset": 832,
+    "width": 832,
+    "height": 480,
+    "video_length": 124,
+    "steps": 50,
+    "cfg_scale": 1.0,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "negative_prompt": " ",
+    "control_scale": 1.0,
+    "constraints": {
+      "family_label": "MiniMax-H3",
+      "spatial_multiple": 32,
+      "frame_factor": 17,
+      "frame_remainder": 5,
+      "min_frames": 22,
+      "fps": 24,
+      "shift_param": "flow_shift",
+      "shift_label": "Flow Shift",
+      "shift_default": 12.0,
+      "shift_min": 1.0,
+      "shift_max": 20.0,
+      "shift_step": 0.5,
+      "shift_help": "Noise-schedule shift for the video branch. Default: 12.0 (Turbo variants use 6.0)",
+      "audio_shift_param": "audio_flow_shift",
+      "audio_shift_label": "Audio Shift",
+      "audio_shift_default": 3.0,
+      "audio_shift_min": 1.0,
+      "audio_shift_max": 10.0,
+      "audio_shift_step": 0.5,
+      "audio_shift_help": "Noise-schedule shift for the audio branch. Default: 3.0",
+      "cfg_min": 1.0,
+      "cfg_max": 10.0,
+      "supports_denoise": false,
+      "supports_lora": false,
+      "hidden_controls": [
+        "switch_dit_boundary",
+        "sliding_window",
+        "tea_cache",
+        "denoising_strength"
+      ]
+    }
+  },
+  "_qwen_video_edit_comment": "Qwen-Video-Edit defaults. video_length here is how much of the SOURCE clip gets edited, not a duration to generate — the model cannot generate, and an unset value means edit the whole thing. chunk_frames is separate and is the model's trained 45-frame window; it is not a user-facing duration and should not be raised to make longer clips, since length comes from the source. 640x384 is the authors' own demonstrated size (trained at 360P) and going much larger degrades rather than sharpens. fps 16 matches the checkpoint's training rate, unlike every other video family here at 24. No shift knob: the scheduler derives its shift from the latent sequence length via dynamic_shift_len, so there is nothing to expose. Denoising strength is hidden because the source clip is the conditioning, not an init latent — partial denoise is not how this model takes it.",
+  "qwen_video_edit": {
+    "task": "qwen_video_edit",
+    "resolution_preset": 640,
+    "width": 640,
+    "height": 384,
+    "chunk_frames": 45,
+    "frame_rate": 16,
+    "steps": 40,
+    "cfg_scale": 4.0,
+    "negative_prompt": " ",
+    "constraints": {
+      "family_label": "Qwen-Video-Edit",
+      "spatial_multiple": 16,
+      "frame_factor": 4,
+      "frame_remainder": 1,
+      "min_frames": 5,
+      "fps": 16,
+      "shift_param": null,
+      "cfg_min": 1.0,
+      "cfg_max": 10.0,
+      "supports_denoise": false,
+      "supports_lora": true,
+      "hidden_controls": [
+        "switch_dit_boundary",
+        "sliding_window",
+        "tea_cache",
+        "denoising_strength"
+      ]
+    }
+  },
+  "_krea2_comment": "Krea-2 defaults. Steps and cfg are deliberately absent per-variant here — raw and turbo differ so sharply (52/4.5 vs 8/1.0) that a shared default would be wrong for one of them, so each carries its own in models.json pipeline_kwargs. These are the fallbacks used only if a variant declares none. Krea-2 needs ~24GB VRAM; the 'high' disk-offload preset is what upstream documents for a 24GB card.",
+  "krea2": {
+    "model": "krea2_raw",
+    "width": 1024,
+    "height": 1024,
+    "steps": 52,
+    "cfg_scale": 4.5,
+    "negative_prompt": ""
+  },
+  "_qwen21_comment": "Qwen-Image-2.1 fallbacks, used when the caller sends nothing — the Image tab always sends its own width/height/steps from the `image` block above, so in practice these apply to API and chained calls. Two of them are not arbitrary. cfg_scale 1.0 is the operating point: every upstream example runs this model CFG-free, and anything above 1.0 turns on the negative branch and doubles cost per step — this is the one place to change it if you want to experiment, because the tab's guidance_scale slider is ignored for this model on purpose (see qwen21_pipeline.py). 2048x2048 is near native, not a conservative default; the model card's own aspect table runs 2048x2048 to 2752x1536, so when driving this from the tab pick the 2048 preset or above rather than the 1328 'Qwen native' one, which belongs to the older DiT. `tiled` is the fallback for a VAE decode that will not fit: install_vae_decode_guard does not apply here — its estimate is calibrated to QwenImageVAE and 2.1's decoder works over a 64-channel latent — so there is no automatic tiling rescue, and this is the switch to throw if a large decode OOMs. use_kv_cache false is a debugging switch only; it costs speed and changes nothing else. control_scale applies to qwen_image_21_control only: it multiplies every ControlNet hint, 1.0 is what the adapter was trained and demoed at and is the strongest, and the Image tab's Control Strength slider overrides it per generation.",
+  "qwen21": {
+    "model": "qwen_image_21",
+    "width": 2048,
+    "height": 2048,
+    "steps": 40,
+    "cfg_scale": 1.0,
+    "negative_prompt": "",
+    "use_kv_cache": true,
+    "tiled": false,
+    "tile_size": 256,
+    "tile_stride": 192,
+    "control_scale": 1.0
+  }
+}

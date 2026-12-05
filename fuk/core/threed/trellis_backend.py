@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import subprocess
 import threading
 import tempfile
@@ -62,8 +63,19 @@ def availability() -> Dict[str, Any]:
     return {
         "available": not missing,
         "missing": missing,
-        "hint": INSTALL_HINT if missing else None,
+        "hint": _install_hint() if missing else None,
     }
+
+
+def _install_hint() -> str:
+    # Release installs don't ship the TRELLIS tree (Linux-only, optional, and
+    # its env is ~18 GB), so the script alone can't help there.
+    if sys.platform == "win32":
+        return "Linux only. Multi-view 3D (VGGT) works on Windows."
+    if not (_TRELLIS_SRC / "trellis" / "pipelines").exists():
+        return ("Optional, Linux only (~18 GB). Needs a git checkout: "
+                "FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh")
+    return INSTALL_HINT
 
 
 def resolve_weights(entry: dict) -> str:

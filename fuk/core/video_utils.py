@@ -14,6 +14,10 @@ No more per-class reimplementations.
 """
 
 import shutil
+
+# Configured / downloaded (fuk setup) / PATH — see cuss/paths.py find_tool.
+from fuk.paths import find_tool
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple, Callable, Union
@@ -70,10 +74,10 @@ def _discover_tools():
     """One-time discovery of ffmpeg/ffprobe"""
     global _ffmpeg_path, _ffprobe_path, _searched
     
-    result = shutil.which("ffmpeg")
+    result = find_tool("ffmpeg")
     _ffmpeg_path = Path(result) if result else None
     
-    result = shutil.which("ffprobe")
+    result = find_tool("ffprobe")
     _ffprobe_path = Path(result) if result else None
     
     _searched = True
@@ -340,10 +344,7 @@ def _assemble_video_ffmpeg(
         "-y",
         "-framerate", str(fps),
         "-i", str(frames_dir / frame_pattern),
-        "-c:v", "libx264",
-        "-preset", "medium",
-        "-crf", str(crf),
-        "-pix_fmt", "yuv420p",
+        *h264_args(crf=crf, preset="medium", ffmpeg=str(ffmpeg)),
         str(output_path)
     ]
     

@@ -1,6 +1,7 @@
 [project]
 name = "fuk"
-version = "0.2.0"
+# Single source: fuk/__init__.py __version__ (see [tool.setuptools.dynamic]).
+dynamic = ["version"]
 description = "Framework for Unified Kreation - Professional VFX AI Pipeline"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -18,13 +19,19 @@ dependencies = [
     # import, and nothing here needs it — DiffSynth runs sage-attn, DA3 has its
     # own SwiGLU fallback (its dep on xformers is patched out), and TRELLIS
     # brings xformers in its own env.
-    "triton>=3.1.0",
+    # Linux only here. On Windows, Triton is the unofficial triton-windows
+    # build and lags torch releases, so it (and sage-attn) sit in the `sage`
+    # extra; without them DiffSynth falls back to standard attention and
+    # `fuk doctor` reports a WARN.
+    "triton>=3.1.0; sys_platform == 'linux'",
     # torchaudio is in maintenance: 2.11.1 is the last release, torch>=2.11.
-    "torchaudio==2.11.1",
+    # The exact build is pinned per CUDA extra below: 2.11.1 exists only on the
+    # cu132 index; cu126 stops at 2.11.0. Same API, both accept torch>=2.11.
+    "torchaudio>=2.11.0,<2.12",
     # INT8 attention for the Wan DiT. Deliberately NOT accompanied by
     # flash-attn: FA2 outranks sage-attn in DiffSynth's backend chain, so
     # installing it would silently take sage-attn out of play.
-    "sageattention>=1.0.6",
+    "sageattention>=1.0.6; sys_platform == 'linux'",
 
     # Hugging Face Ecosystem
     # Floor: LTX-2.5's Gemma-4 text encoder needs Gemma4Unified, which first
@@ -93,9 +100,13 @@ dependencies = [
     "av>=14.0.0",
     "scikit-image>=0.25.0",
     
-    # Upscaling
-    "basicsr>=1.4.2",
-    
+    # basicsr is deliberately absent. 1.4.2 (the last release) imports
+    # torchvision.transforms.functional_tensor, removed in torchvision 0.17, so
+    # it cannot import on this torch; the only user was the Real-ESRGAN torch
+    # fallback in postprocessors.py, which already reports that and points at
+    # the NCNN binary. It was also the one sdist that needed
+    # --no-build-isolation, which broke unattended installs.
+
     # Scientific Computing
     "numpy>=1.26.0,<2.0.0",
     "scipy>=1.15.0",
@@ -116,9 +127,43 @@ dependencies = [
     # The RunPod bridge (fuk/ui/pod_bridge.py, runpod_api.py): pod API calls and
     # the progress stream. Was only present transitively before.
     "httpx>=0.27",
+
+    # CUSS shared layer (cuss/): platform config/data dirs, process trees for
+    # LoRA training on Windows (no /proc, no killpg).
+    "platformdirs>=4.0",
+    "psutil>=5.9",
+
+    # Depth-Anything-3 imports addict (model/dpt.py) without declaring it. It
+    # used to arrive only through basicsr; with basicsr gone, DA3 fell back to
+    # V2 on clean installs ("No module named 'addict'").
+    "addict>=2.4",
+
+    # Vendored trees (fuk/vendor/, pinned + patched by `fuk vendor sync`, or
+    # shipped pre-patched in the release tarball). Resolved from local paths by
+    # [tool.uv.sources] below — never from PyPI, where `diffsynth` is an
+    # unpatched, differently-versioned upstream build.
+    "diffsynth",
+    "depth-anything-3",
+    "sam-2",
 ]
 
+[project.scripts]
+fuk = "fuk.cli:main"
+
 [project.optional-dependencies]
+# CUDA builds of torch. Exactly one is chosen at install time (the installer
+# passes --extra cu132; `fuk doctor` names cu126 when the driver is < 580).
+# PyPI's torch is CPU-only on Windows, so installing with neither is wrong
+# there — doctor reports it as a FAIL.
+cu132 = ["torch==2.13.0", "torchvision==0.28.0", "torchaudio==2.11.1"]
+cu126 = ["torch==2.13.0", "torchvision==0.28.0", "torchaudio==2.11.0"]
+# SageAttention on Windows (Linux gets it in the base set).
+sage = [
+    # Match the Triton line torch 2.13 is built against (3.7, as on Linux);
+    # newer triton-windows builds target newer torch.
+    "triton-windows>=3.7,<3.8; sys_platform == 'win32'",
+    "sageattention>=1.0.6; sys_platform == 'win32'",
+]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.14.0",
@@ -150,8 +195,55 @@ depth = [
 requires = ["setuptools>=68.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["fuk"]
+[tool.setuptools.dynamic]
+version = { attr = "fuk.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["fuk*", "cuss*"]
+# Vendored trees are installed (or sys.path'd) on their own; outputs, caches
+# and local test scratch are not code.
+exclude = ["fuk.vendor*", "fuk.testing*", "fuk.outputs*", "fuk.cache*", "fuk.config*"]
+
+[tool.uv]
+# Supported targets. Locking for exactly these keeps the resolution honest
+# about Windows wheels instead of silently assuming Linux.
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+conflicts = [[{ extra = "cu132" }, { extra = "cu126" }]]
+# SAM2's setup.py builds an optional CUDA extension (hole filling); skip it so
+# installs need no nvcc or compiler. Our vendor patch also drops torch from its
+# build requirements, so its build env is just setuptools (see
+# fuk/vendor/patches/README.md — uv's match-runtime alternative broke fresh installs).
+extra-build-variables = { sam-2 = { SAM2_BUILD_CUDA = "0" } }
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu132", extra = "cu132" },
+    { index = "pytorch-cu126", extra = "cu126" },
+]
+torchvision = [
+    { index = "pytorch-cu132", extra = "cu132" },
+    { index = "pytorch-cu126", extra = "cu126" },
+]
+torchaudio = [
+    { index = "pytorch-cu132", extra = "cu132" },
+    { index = "pytorch-cu126", extra = "cu126" },
+]
+diffsynth = { path = "fuk/vendor/DiffSynth-Studio", editable = true }
+depth-anything-3 = { path = "fuk/vendor/Depth-Anything-3", editable = true }
+sam-2 = { path = "fuk/vendor/segment-anything-2", editable = true }
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [tool.ruff]
 line-length = 100

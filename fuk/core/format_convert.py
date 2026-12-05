@@ -1,4 +1,6 @@
 # utils/format_convert.py
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -166,7 +168,7 @@ class FormatConverter:
         
         output_pattern = output_dir / frame_pattern
         
-        cmd = ["ffmpeg", "-y", "-i", str(video_path)]  # Added -y to overwrite
+        cmd = [_fuk_paths.ffmpeg(), "-y", "-i", str(video_path)]  # Added -y to overwrite
         
         if fps:
             cmd.extend(["-r", str(fps)])
@@ -305,12 +307,13 @@ class FormatConverter:
         input_pattern = png_dir / frame_pattern
         
         cmd = [
-            "ffmpeg", "-y",  # Overwrite output
+            _fuk_paths.ffmpeg(), "-y",  # Overwrite output
             "-framerate", str(fps),
             "-i", str(input_pattern),
-            "-c:v", codec,
-            "-crf", str(crf),
-            "-pix_fmt", "yuv420p",  # Compatibility
+            # libx264 isn't in the LGPL ffmpeg fresh installs get; h264_args
+            # picks what this ffmpeg has. Other codecs pass through as asked.
+            *(h264_args(crf=crf) if codec == "libx264"
+              else ["-c:v", codec, "-crf", str(crf), "-pix_fmt", "yuv420p"]),
             str(output_path)
         ]
         

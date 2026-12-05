@@ -19,6 +19,10 @@ import os
 import sys
 import tempfile
 import shutil
+
+# Configured / downloaded (fuk setup) / PATH — see cuss/paths.py find_tool.
+from fuk.paths import find_tool
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, Optional, Callable, List, Union
@@ -74,12 +78,12 @@ class VideoProcessor:
     
     def _find_ffmpeg(self) -> Optional[Path]:
         """Find ffmpeg binary"""
-        result = shutil.which("ffmpeg")
+        result = find_tool("ffmpeg")
         return Path(result) if result else None
     
     def _find_ffprobe(self) -> Optional[Path]:
         """Find ffprobe binary"""
-        result = shutil.which("ffprobe")
+        result = find_tool("ffprobe")
         return Path(result) if result else None
     
     def get_video_info(self, video_path: Path) -> Dict[str, Any]:
@@ -343,20 +347,13 @@ class VideoProcessor:
                 ]
             elif quality == "high":
                 # H.264 with full chroma preservation
-                encode_args = [
-                    "-c:v", "libx264",
-                    "-preset", "slow",         # Better compression efficiency
-                    "-crf", "14",              # Near-visually-lossless
-                    "-pix_fmt", "yuv444p",     # Full chroma — no subsampling
-                ]
+                # Near-visually-lossless, full chroma (no subsampling)
+                encode_args = h264_args(crf=14, preset="slow", pix_fmt="yuv444p",
+                                        ffmpeg=str(self.ffmpeg_path))
             else:
                 # Preview / fast
-                encode_args = [
-                    "-c:v", "libx264",
-                    "-preset", "medium",
-                    "-crf", "20",
-                    "-pix_fmt", "yuv420p",     # Standard web-compatible
-                ]
+                encode_args = h264_args(crf=20, preset="medium",
+                                        ffmpeg=str(self.ffmpeg_path))  # web-compatible 4:2:0
             
             cmd = [
                 str(self.ffmpeg_path),
@@ -373,6 +370,11 @@ class VideoProcessor:
             
             if result.returncode != 0:
                 print(f"[VideoProcessor] FFmpeg assembly error: {result.stderr}")
+                # Fail the job. Carrying on reported the run as complete with
+                # no file, and the history/lastState entry pointing at it then
+                # broke the Postprocess tab on every reopen.
+                tail = result.stderr.strip().splitlines()[-3:]
+                raise RuntimeError("Video assembly failed: " + " | ".join(tail))
             else:
                 print(f"[VideoProcessor] FFmpeg assembly complete")
         else:
@@ -402,7 +404,7 @@ class VideoProcessor:
             size_mb = output_path.stat().st_size / (1024 * 1024)
             print(f"[VideoProcessor] Output: {output_path} ({size_mb:.1f} MB)")
         else:
-            print(f"[VideoProcessor] WARNING: Output video not found at {output_path}")
+            raise RuntimeError(f"Video assembly produced no file at {output_path}")
         
         return {
             "output_path": str(output_path),

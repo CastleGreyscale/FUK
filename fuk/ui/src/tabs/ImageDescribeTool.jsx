@@ -18,6 +18,7 @@ import { FolderOpen, X } from '../components/Icons';
 import TagManager from '../components/TagManager';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { browseFiles } from '../utils/fileBrowser';
+import { isAbsolutePath, externalFileUrl } from '../utils/constants';
 
 const API_URL = '/api';
 
@@ -42,7 +43,7 @@ function focusPieces(focus) {
 
 function buildImageUrl(path) {
   if (!path) return '';
-  if (path.startsWith('/')) return `/api/project/files${path}`;
+  if (isAbsolutePath(path)) return externalFileUrl(path);
   return `/${path}`;
 }
 

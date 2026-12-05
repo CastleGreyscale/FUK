@@ -24,6 +24,8 @@ would measure the model's hallucination as if it were movement.
 """
 
 from __future__ import annotations
+from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
+from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 
 import subprocess
 from pathlib import Path
@@ -142,12 +144,11 @@ def apply_motion_protection(
     ]
 
     ffmpeg = subprocess.Popen(
-        ["ffmpeg", "-y", "-v", "error",
+        [_fuk_paths.ffmpeg(), "-y", "-v", "error",
          "-f", "rawvideo", "-pix_fmt", "bgr24",
          "-s", f"{width}x{height}", "-r", f"{fps}",
          "-i", "-",
-         "-an", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
-         "-pix_fmt", "yuv420p", str(output_path)],
+         "-an", *h264_args(crf=16, preset="slow"), str(output_path)],
         stdin=subprocess.PIPE,
     )
 

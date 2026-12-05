@@ -1,0 +1,59 @@
+# Pinned upstream trees under fuk/vendor/. Single source of truth for
+# `fuk vendor sync` (dev checkouts, CI, release builds) — replaces the SHAs that
+# used to live in setup.sh. End users never run a sync: the release tarball
+# ships these trees already checked out and patched, so no git is needed.
+#
+# Bump a pin deliberately and re-run the fixed-seed regression matrix. The
+# DiffSynth pin is shared with DAMMIT (same SHA, same patches) — bump both.
+#
+#   sha        exact commit, checked out detached
+#   patches    dir (relative to fuk/vendor/patches) whose 0*.patch files are
+#              applied in order; "." means the top level
+#   submodules clone with --recurse-submodules
+#   package    pip-installed by uv from this path (see [tool.uv.sources]);
+#              otherwise source-only (sys.path / subprocess)
+#   platforms  omit for all; TRELLIS needs its own Linux-only micromamba env
+
+[DiffSynth-Studio]
+url = "https://github.com/modelscope/DiffSynth-Studio.git"
+sha = "acf2ad29c65f436633f57beec1caaa1296760331"  # 2.1.9, 2026-10-09
+patches = "."
+package = true
+
+[Depth-Anything-3]
+url = "https://github.com/ByteDance-Seed/Depth-Anything-3.git"
+sha = "2c21ea849ceec7b469a3e62ea0c0e270afc3281a"
+patches = "depth-anything-3"
+package = true
+
+[segment-anything-2]
+url = "https://github.com/facebookresearch/segment-anything-2"
+sha = "2b90b9f5ceec907a1c18123530e92e794ad901a4"
+patches = "segment-anything-2"
+package = true
+
+[VGGT]
+# Source-only: threed/vggt_backend.py puts it on sys.path. Never install its
+# requirements.txt — it pins torch==2.3.1.
+url = "https://github.com/facebookresearch/vggt.git"
+sha = "a288dd0f14786c93483e45524328726ab7b1b4ce"
+
+[SeedVR2]
+# Source-only, run via its inference_cli.py. Its two extra deps (gguf,
+# rotary_embedding_torch) are in pyproject.toml.
+url = "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"
+sha = "4490bd1f482e026674543386bb2a4d176da245b9"
+
+[LTX-2]
+# Source-only: ltx_hdr_backend puts packages/*/src on a subprocess PYTHONPATH.
+url = "https://github.com/Lightricks/LTX-2.git"
+sha = "be6d6d0a69d11a0a399c462ed92606692e5f8697"  # ltx-pipelines 1.4.2
+
+[TRELLIS]
+url = "https://github.com/microsoft/TRELLIS.git"
+sha = "442aa1e1afb9014e80681d3bf604e8d728a86ee7"
+submodules = true
+platforms = ["linux"]
+# Single-image 3D only; its runtime is a separate ~18 GB env
+# (fuk/core/threed/install_trellis_env.sh). Absence is not a fault.
+optional = true

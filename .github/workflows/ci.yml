@@ -1,0 +1,62 @@
+# Install + boot checks on Linux and Windows. The runners have no GPU, so this
+# proves the environment resolves, the CLI works and the server boots and
+# serves on each OS — not that generation works (that gate stays manual, on
+# real hardware, with a fixed-seed A/B).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.5"
+          enable-cache: true
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Keep LF on checkout (vendor patches apply byte-for-byte)
+        run: git config --global core.autocrlf false
+
+      - name: Vendor trees (pinned + patched)
+        # The CLI's vendor command needs only platformdirs, not the full env.
+        run: uv run --no-project --python 3.12 --with platformdirs --with psutil python -m fuk.cli vendor sync
+
+      - name: Environment
+        shell: bash
+        run: |
+          extras="--extra cu132 --extra dev"
+          if [ "$RUNNER_OS" = "Windows" ]; then extras="$extras --extra sage"; fi
+          uv sync --frozen $extras
+
+      - name: Lint (installer + CUSS code)
+        # BLE001/S110: broad catches in doctor/setup are deliberate — a check or
+        # an optional download must never take the installer down.
+        run: uv run ruff check cuss fuk/cli tests install --ignore BLE001,S110
+
+      - name: Unit tests
+        run: uv run pytest tests -q
+
+      - name: Build UI
+        working-directory: fuk/ui
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Smoke (setup → run → serve → stop)
+        run: uv run python tests/smoke_install.py
+
+      - name: Doctor (informational — no GPU or models on CI)
+        run: uv run fuk doctor --no-gpu
+        continue-on-error: true

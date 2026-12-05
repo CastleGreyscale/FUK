@@ -1,8 +1,10 @@
 # Vendor patches
 
-Local fixes FUK applies on top of pinned vendor source trees. `setup.sh` clones each
-vendor repo at a fixed commit and then replays these with `git apply`, so a fresh install
-gets byte-identical code to a development machine.
+Local fixes FUK applies on top of pinned vendor source trees. `fuk vendor sync` (run by
+`setup.sh` and CI) clones each vendor repo at the commit pinned in `fuk/vendor_manifest.toml`
+and then replays these with `git apply`, so a fresh install gets byte-identical code to a
+development machine. Release archives ship the trees already patched, so end users never
+apply them. `fuk vendor status` shows whether each tree is at its pin with patches applied.
 
 Everything else under `fuk/vendor/` is gitignored. These patches are the exception —
 they are the only record of our changes, so they must stay version-controlled.
@@ -166,6 +168,19 @@ uses `xformers.ops.SwiGLU`, behind an `ImportError` fallback to its own identica
 
 `src/depth_anything_3/cli.py` — the CLI passes `reference_view_strategy=` to the API,
 which takes `ref_view_strategy`; renamed at all four call sites.
+
+## Active patches — segment-anything-2
+
+Applied from `fuk/vendor/patches/segment-anything-2/` by `fuk vendor sync`.
+
+### `0001-no-torch-at-build-time.patch`
+
+Drops `torch` from `[build-system] requires` in SAM2's `pyproject.toml`. Its `setup.py`
+only needs torch to compile the optional CUDA extension (hole filling), which FUK skips
+(`SAM2_BUILD_CUDA=0` via `[tool.uv] extra-build-variables`) and which `setup.py` already
+treats as optional. With torch listed, every install built SAM2 in an isolated env that
+had to download torch again. Making uv reuse the runtime torch instead needed its
+experimental `match-runtime`, which failed with a hash mismatch on a fresh uv cache.
 
 ## Dropped patches
 

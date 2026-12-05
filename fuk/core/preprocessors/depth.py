@@ -23,6 +23,7 @@ Good for:
 """
 
 from pathlib import Path
+from fuk.paths import CONFIG_DIR, models_root
 from typing import Dict, Any, Optional, Callable, List, Tuple
 from collections import deque
 from enum import Enum
@@ -211,9 +212,7 @@ class DepthPreprocessor(BasePreprocessor):
         cls._config_loaded = True
         
         config_locations = [
-            Path(__file__).parent.parent.parent / "config" / "tools" / "depth-anything-v3.json",
-            Path("/home/brad/fuk/config/tools/depth-anything-v3.json"),
-            Path("/home/brad/fuk/depth-anything-v3.json"),
+            CONFIG_DIR / "tools" / "depth-anything-v3.json",
         ]
         
         for config_path in config_locations:
@@ -306,7 +305,7 @@ class DepthPreprocessor(BasePreprocessor):
             model_id = DA3_MODEL_IDS.get(self.model_type, "depth-anything/DA3MONO-LARGE")
             print(f"Loading Depth Anything 3: {model_id}...")
             
-            local_model_path = Path.home() / "ai" / "models" / "depth" / model_id.split("/")[-1]
+            local_model_path = models_root() / "depth" / model_id.split("/")[-1]
             
             if local_model_path.exists():
                 print(f"  Using local model: {local_model_path}")
@@ -436,8 +435,8 @@ class DepthPreprocessor(BasePreprocessor):
                 print(f"  Auto-download attempt failed: {e}")
         
         search_paths = [
-            Path.home() / "ai" / "models" / "depth" / "depth_anything_v2_vitl.pth",
-            Path.home() / "ai" / "models" / "checkpoints" / "depth_anything_v2_vitl.pth",
+            models_root() / "depth" / "depth_anything_v2_vitl.pth",
+            models_root() / "checkpoints" / "depth_anything_v2_vitl.pth",
             self._get_vendor_path("Depth-Anything-V2") / "checkpoints" / "depth_anything_v2_vitl.pth",
         ]
         

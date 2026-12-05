@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from fuk.paths import models_root as _fuk_models_root
 from diffsynth.core import ModelConfig
 
 
@@ -54,6 +55,33 @@ def preferred_source() -> str:
     return "modelscope"
 
 
+def _remove_truncated(model_id: str, pattern: str) -> None:
+    """Delete truncated .safetensors files for this target before fetching.
+
+    The hub downloaders skip a file that already exists by name, so a shard
+    cut short by a full disk or a dropped connection was never replaced and
+    the model failed to load ("Cannot detect the model type"). Missing shards
+    need nothing here — the download fetches them.
+    """
+    import glob as _glob
+
+    base = os.environ.get("DIFFSYNTH_MODEL_BASE_PATH")
+    if not base:
+        return
+    root = Path(base) / model_id
+    if not root.is_dir():
+        return
+    expanded = "*" if pattern in (None, "", "./") else (pattern + "*" if pattern.endswith("/") else pattern)
+    from cuss.weights import safetensors_problem
+    for rel in _glob.glob(expanded, root_dir=str(root), recursive=True):
+        p = root / rel
+        if p.is_file() and p.suffix == ".safetensors":
+            reason = safetensors_problem(p)
+            if reason:
+                print(f"  ⚠ {p.name} is {reason} — deleting so it downloads again")
+                p.unlink()
+
+
 def download_model_component(model_id: str, pattern: str, component_name: str = None,
                              prefer: str = None):
     """
@@ -72,6 +100,8 @@ def download_model_component(model_id: str, pattern: str, component_name: str = 
     print(f"\n{'='*80}")
     print(f"Downloading: {display_name}")
     print(f"{'='*80}")
+
+    _remove_truncated(model_id, pattern)
 
     first = prefer if prefer in SOURCES else preferred_source()
     order = [first] + [s for s in SOURCES if s != first]
@@ -274,7 +304,7 @@ def download_ltx_hdr(models_root: str):
         return None
 
     if not all(p.exists() for p in ltx_hdr_backend._ENGINE_SRC):
-        print("\n  (fuk/vendor/LTX-2 not present — skipping; run setup.sh to enable)")
+        print("\n  (fuk/vendor/LTX-2 not present — skipping; `fuk vendor sync` in a git checkout restores it)")
         return None
 
     root = Path(models_root)
@@ -508,7 +538,7 @@ def main():
     models = load_config(models_path)
     
     # Set model root from defaults
-    models_root = defaults.get('models_root', '/home/brad/ai/models')
+    models_root = defaults.get('models_root') or str(_fuk_models_root())
     os.environ['DIFFSYNTH_MODEL_BASE_PATH'] = models_root
     
     print(f"\n{'='*80}")

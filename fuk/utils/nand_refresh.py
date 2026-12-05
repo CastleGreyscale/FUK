@@ -57,12 +57,14 @@ import argparse
 import errno
 import json
 import os
+import shutil
 import sys
 import threading
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from fuk.paths import DATA_DIR as _DATA_DIR, models_root as _fuk_models_root
 from typing import Callable, Dict, List, Optional
 
 # ---------------------------------------------------------------------------
@@ -92,7 +94,7 @@ _PROGRESS_EVERY = 256 * 1024 ** 2   # bytes between job progress updates
 _TMP_SUFFIX = ".fukrefresh.tmp"
 
 # Alongside perf_history.json — same kind of data, same place to look for it.
-_STATE_PATH = Path(__file__).resolve().parent.parent / "ui" / "data" / "nand_refresh.json"
+_STATE_PATH = _DATA_DIR / "nand_refresh.json"
 _MAX_TRACKED = 4000     # per-file refresh records kept in the state file
 
 MB = 1024 ** 2
@@ -104,8 +106,9 @@ MB = 1024 ** 2
 
 def models_root(config_dir: Optional[Path] = None) -> Path:
     """models_root from defaults.json, the same one the downloader writes into."""
-    cfg = Path(config_dir) if config_dir else Path(__file__).resolve().parent.parent / "config"
-    with open(cfg / "defaults.json") as f:
+    if not config_dir:
+        return _fuk_models_root()
+    with open(Path(config_dir) / "defaults.json") as f:
         return Path(json.load(f).get("models_root", "./models")).expanduser()
 
 
@@ -176,16 +179,19 @@ def describe_root(root: Path) -> dict:
         info["reason"] = f"{root} does not exist"
         return info
 
+    # disk_usage, not os.statvfs: statvfs doesn't exist on Windows, and the
+    # Models panel calls this on every load — it 500'd the whole panel there.
     try:
-        vfs = os.statvfs(root)
-        info["free_bytes"] = vfs.f_bavail * vfs.f_frsize
-        info["total_bytes"] = vfs.f_blocks * vfs.f_frsize
+        usage = shutil.disk_usage(root)
+        info["free_bytes"] = usage.free
+        info["total_bytes"] = usage.total
     except OSError as e:
-        info["reason"] = f"statvfs failed: {e}"
+        info["reason"] = f"disk usage unavailable: {e}"
         return info
 
     if not hasattr(os, "posix_fadvise"):
-        info["reason"] = "posix_fadvise unavailable — cold reads cannot be measured"
+        info["reason"] = ("not available on this OS — measuring cold reads needs "
+                          "posix_fadvise (Linux)")
         return info
 
     mount = _mount_of(root)
@@ -339,10 +345,9 @@ def rewrite(path: str, progress: Optional[Callable[[int], None]] = None) -> int:
         raise RefreshError("hardlinked — a rename would break the other links")
 
     try:
-        vfs = os.statvfs(src.parent)
-        free = vfs.f_bavail * vfs.f_frsize
+        free = shutil.disk_usage(src.parent).free
     except OSError as e:
-        raise RefreshError(f"statvfs failed: {e}") from e
+        raise RefreshError(f"disk usage unavailable: {e}") from e
     if free < st.st_size + FREE_HEADROOM_BYTES:
         raise RefreshError(
             f"not enough free space — needs {(st.st_size + FREE_HEADROOM_BYTES) / 1024**3:.1f}GB, "
