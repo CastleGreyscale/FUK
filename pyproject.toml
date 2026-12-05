@@ -4,6 +4,8 @@ name = "fuk"
 dynamic = ["version"]
 description = "Framework for Unified Kreation - Professional VFX AI Pipeline"
 requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     # Core Deep Learning
     # torch is pinned exactly. Left as a floor, a fresh install resolved to
@@ -192,7 +194,7 @@ depth = [
 ]
 
 [build-system]
-requires = ["setuptools>=68.0.0", "wheel"]
+requires = ["setuptools>=77.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]

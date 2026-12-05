@@ -4,6 +4,8 @@
 # Track specific directories
 !.gitignore
 !README.md
+!LICENSE
+!THIRD_PARTY_LICENSES.md
 !pyproject.toml
 !fuk
 !fuk/**

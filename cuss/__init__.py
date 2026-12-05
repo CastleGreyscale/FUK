@@ -5,8 +5,9 @@ This package is app-agnostic on purpose: nothing in here may import `fuk` (or
 point it moves to its own repo unchanged. Keeping the import rule now is what
 makes that move a copy instead of a refactor.
 
-Licensed MIT OR Apache-2.0 (FUK is MIT, DAMMIT is Apache-2.0; dual licensing
-lets both — and future Rust crates — take it without a relicence).
+Licensed MIT, as part of FUK. When it moves to its own repo the plan is
+MIT OR Apache-2.0 (the Rust convention), so DAMMIT (Apache-2.0) and future
+Rust crates can take it on either licence.
 """
 
 __version__ = "0.1.0"
