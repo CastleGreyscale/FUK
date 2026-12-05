@@ -41,7 +41,7 @@
   right: 0.5rem;
   background: rgba(0, 0, 0, 0.8);
   color: #fff;
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   padding: 0.25rem 0.5rem;
   border-radius: 0.00rem;

@@ -33,7 +33,7 @@
 }
 
 .fuk-header-content {
-  padding: 0.5rem 2rem;
+  padding: 0.5rem 1.5rem;
 }
 
 .fuk-header-inline {
@@ -55,7 +55,7 @@
 }
 
 .fuk-title-compact {
-  font-size: 1rem;
+  font-size: var(--font-size-md);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.05em;
@@ -66,7 +66,7 @@
 }
 
 .fuk-subtitle-compact {
-  font-size: 0.625rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   line-height: 1;
   letter-spacing: 0.025em;
@@ -101,13 +101,13 @@
 }
 
 .fuk-title {
-  font-size: 1.25rem;
+  font-size: var(--font-size-lg);
   font-weight: 700;
   line-height: 1;
 }
 
 .fuk-subtitle {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
 
@@ -119,7 +119,7 @@
   /*background-color: rgba(168, 85, 247, 0.2); */
   border: 1px solid var(--color-primary);
   border-radius: 9999px;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-status-badge svg {
@@ -225,17 +225,22 @@
   border-top: 1px solid #374151;
   /*background-color: rgba(17, 24, 39, 0.5);*/
   backdrop-filter: blur(12px);
-  padding: 1rem 2rem;
-  display: flex;
+  padding: 0.625rem 1.5rem;
+  /* System buttons | tabs | generate. A grid rather than an absolutely
+     centred tab bar: the right-hand controls (batch count, toggles,
+     Generate) grow per tab, and the absolute version let them slide under
+     the tabs at common window widths. The tabs centre in the space left. */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--spacing-md);
   position: relative;
 }
 
 .fuk-footer-center {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  min-width: 0;
 }
 
 .fuk-footer-system {
@@ -248,7 +253,7 @@
   display: flex;
   gap: 0.75rem;
   align-items: center;
-  margin-left: auto;
+  justify-content: flex-end;
 }
 
 
@@ -362,7 +367,7 @@
   border: 1px solid var(--color-border);
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
 
@@ -373,7 +378,7 @@
 
 .fuk-input[type="file"] {
   padding: 0.375rem 0.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-input[type="file"]::file-selector-button {
@@ -384,7 +389,7 @@
   border-radius: 0.25rem;
   margin-right: 0.75rem;
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 .fuk-input[type="file"]::file-selector-button:hover {
@@ -461,7 +466,7 @@
 }
 
 .fuk-radio-label {
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-secondary);
   cursor: pointer;
 }
@@ -513,7 +518,7 @@
 
 
 .fuk-progress-phase {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #9ca3af;
 }
 */
@@ -589,7 +594,7 @@
 }
 
 .fuk-gallery-prompt {
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   color: #9ca3af;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -598,7 +603,7 @@
 }
 
 .fuk-gallery-meta {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #6b7280;
   margin-top: 0.25rem;
 }
@@ -644,12 +649,12 @@
 }
 
 .fuk-queue-phase {
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   color: #9ca3af;
 }
 
 .fuk-queue-id {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #6b7280;
 }
 
@@ -711,7 +716,7 @@
 }
 
 .fuk-error-title {
-  font-size: 1.25rem;
+  font-size: var(--font-size-lg);
   font-weight: 700;
   margin-bottom: 0.5rem;
 }
@@ -726,7 +731,7 @@
   background-color: #1f2937;
   padding: 1rem;
   border-radius: 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   overflow-x: auto;
 }
 */

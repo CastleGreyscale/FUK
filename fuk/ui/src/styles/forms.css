@@ -54,12 +54,12 @@
 
 .fuk-label {
   display: block;
-  font-size: var(--font-size-sm);
-  font-weight: 500;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
   color: var(--color-text-secondary);
   margin-bottom: var(--spacing-xs);
   text-transform: uppercase;
-  letter-spacing: 0.025em;
+  letter-spacing: 0.06em;
 }
 
 .fuk-label-description {
@@ -89,15 +89,22 @@
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
   font-size: var(--font-size-base);
-  transition: all var(--transition-base);
+  transition: border-color var(--transition-fast);
 }
 
+/* Focus shows on the border alone (no glow ring), as in DAMMIT. */
 .fuk-input:focus,
 .fuk-textarea:focus,
 .fuk-select:focus {
   outline: none;
   border-color: var(--input-focus-border);
-  box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.2);
+}
+
+.fuk-input:disabled,
+.fuk-textarea:disabled,
+.fuk-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .fuk-textarea {
@@ -123,7 +130,7 @@
 
 .fuk-input[type="file"] {
   padding: var(--spacing-xs) var(--spacing-sm);
-  font-size: 0.8125rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-input[type="file"]::file-selector-button {
@@ -635,7 +642,7 @@
 }
 
 .lora-add-btn {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   padding: 2px 8px;
   cursor: pointer;
   background: transparent;
@@ -711,7 +718,7 @@
  * ========================================================================== */
 
 .fuk-dims-display {
-  font-size: 0.95rem;
+  font-size: var(--font-size-md);
   font-variant-numeric: tabular-nums;
 }
 
@@ -721,7 +728,7 @@
   background: rgba(255, 160, 50, 0.08);
   border: 1px solid rgba(255, 160, 50, 0.35);
   border-radius: var(--radius-sm);
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-warning-title {
@@ -745,7 +752,7 @@
 }
 
 .fuk-warning-actions .fuk-btn {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   padding: 0.3rem 0.5rem;
 }
 
@@ -765,7 +772,7 @@
   padding: 0.5rem 0.75rem;
   background: rgba(255, 255, 255, 0.03);
   border-radius: var(--radius-sm);
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   word-break: break-all;
 }

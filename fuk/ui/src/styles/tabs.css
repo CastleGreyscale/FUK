@@ -68,7 +68,7 @@
 }
 
 .fuk-preview-pane-title {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   text-transform: uppercase;
   color: #9ca3af;
   letter-spacing: 0.05em;
@@ -76,7 +76,7 @@
 }
 
 .fuk-preview-pane-info {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
 }
 
@@ -100,7 +100,7 @@
 }
 
 .fuk-layer-viewer-info {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #9ca3af;
   display: flex;
   align-items: center;
@@ -213,7 +213,7 @@
   backdrop-filter: blur(12px);
   border: 1px solid #374151;
   padding: 0.5rem 0.75rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #9ca3af;
 }
 
@@ -233,13 +233,13 @@
   padding: 0.25rem 0.5rem;
   background: rgba(0, 0, 0, 0.7);
   color: #9ca3af;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 .fuk-preview-badge--method {
   bottom: 0.5rem;
   top: auto;
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
 }
 
 /* ============================================================================
@@ -292,7 +292,7 @@
 
 .fuk-placeholder-text {
   color: #6b7280;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-placeholder-text--highlight {
@@ -304,7 +304,7 @@
 }
 
 .fuk-placeholder-subtext {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #6b7280;
   opacity: 0.7;
 }
@@ -337,7 +337,7 @@
 }
 
 .fuk-compare-arrow-label {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-accent);
 }
 
@@ -349,7 +349,7 @@
   margin-top: 1rem;
   padding: 0.75rem;
   border-radius: 0.375rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 .fuk-method-info--purple {
@@ -374,7 +374,7 @@
 }
 
 .fuk-capability-label {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
   margin-bottom: 0.25rem;
 }
@@ -382,7 +382,7 @@
 .fuk-capability-list {
   display: flex;
   gap: 0.5rem;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
 }
 
 .fuk-capability-item {
@@ -405,7 +405,7 @@
 }
 
 .fuk-stats-primary {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #d1d5db;
 }
 
@@ -414,7 +414,7 @@
 }
 
 .fuk-stats-secondary {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
   margin-top: 0.25rem;
 }
@@ -426,7 +426,7 @@
 .fuk-range-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
 }
 
@@ -454,7 +454,7 @@
 
 .fuk-alert--error .fuk-alert-text {
   color: #ef4444;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 .fuk-alert--success {
@@ -468,7 +468,7 @@
 
 .fuk-alert--success .fuk-alert-text {
   color: #10b981;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-alert-icon {
@@ -516,7 +516,7 @@
 }
 
 .fuk-radio-card-title {
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -529,7 +529,7 @@
 }
 
 .fuk-radio-card-desc {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
 }
 
@@ -559,7 +559,7 @@
 }
 
 .fuk-layer-toggle-desc {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
 }
 
@@ -602,7 +602,7 @@
 }
 
 .fuk-thumb-label {
-  font-size: 0.6rem;
+  font-size: var(--font-size-2xs);
   color: #9ca3af;
   text-transform: capitalize;
 }
@@ -619,7 +619,7 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 0.25rem;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
 }
 
 .fuk-channel-item {
@@ -650,7 +650,7 @@
  * ========================================================================== */
 
 .fuk-help-text {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #9ca3af;
   margin-top: 0.5rem;
 }
@@ -660,7 +660,7 @@
 }
 
 .fuk-help-text--sm {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
 }
 
 /* ============================================================================
@@ -745,7 +745,7 @@
 }
 
 .fuk-result-text {
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -756,7 +756,7 @@
   background: #10b981;
   color: white;
   border-radius: 0.25rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   text-decoration: none;
   white-space: nowrap;
   transition: background 0.2s;
@@ -813,7 +813,7 @@
 
 .fuk-meta-drop-overlay span {
   color: white;
-  font-size: 1.1rem;
+  font-size: var(--font-size-lg);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -832,7 +832,7 @@
 
 /* Badge in the info bar */
 .fuk-meta-loaded-badge {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: var(--color-accent);
   font-weight: 500;
   display: flex;
@@ -847,7 +847,7 @@
   color: var(--color-text-muted);
   cursor: pointer;
   padding: 0 0.25rem;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   line-height: 1;
   border-radius: var(--radius-sm);
   transition: color var(--transition-fast);
@@ -861,7 +861,7 @@
 .fuk-meta-hint {
   color: var(--color-accent) !important;
   opacity: 0.6;
-  font-size: 0.65rem !important;
+  font-size: var(--font-size-xs) !important;
   margin-top: 0.5rem;
 }
 
@@ -894,7 +894,7 @@
 }
 
 .utilities-subtab-bar .fuk-tab {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
 }
 
 .utilities-subtab-bar .fuk-tab:disabled {
@@ -904,7 +904,7 @@
 
 .utilities-subtab-soon {
   margin-left: 0.35rem;
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
 
@@ -966,7 +966,7 @@
 }
 
 .spec-tool-label {
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   margin-bottom: 0.2rem;
   display: block;
@@ -974,7 +974,7 @@
 
 .spec-tool-chip {
   padding: 0.15rem 0.4rem;
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
 }
 
 .spec-tool-custom-ratio {
@@ -1002,7 +1002,7 @@
 
 .spec-tool-snapped {
   font-family: monospace;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-secondary);
 }
 
@@ -1011,7 +1011,7 @@
 }
 
 .spec-tool-snapped-badge {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   margin-left: 0.3rem;
   opacity: 0.8;
 }
@@ -1063,7 +1063,7 @@
   align-items: center;
   gap: 0.45rem;
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
 }
 
 .spec-tool-color-row {
@@ -1083,7 +1083,7 @@
 
 .spec-tool-color-hex {
   font-family: monospace;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
@@ -1092,7 +1092,7 @@
   align-items: center;
   gap: 0.5rem;
   cursor: pointer;
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   width: 100%;
 }
 
@@ -1122,7 +1122,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: none;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
 }
 
 .spec-tool-blend-dir--empty {
@@ -1140,7 +1140,7 @@
 }
 
 .spec-tool-blend-result {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   font-family: monospace;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1200,7 +1200,7 @@
 
 .spec-tool-preview-meta {
   font-family: monospace;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
@@ -1253,7 +1253,7 @@
   align-items: center;
   gap: 0.35rem;
   padding: 0.2rem 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-weight: 400;
 }
@@ -1279,7 +1279,7 @@
 
 .dataset-phase-reset {
   margin-left: auto;
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   padding: 0.15rem 0.5rem;
 }
 
@@ -1328,7 +1328,7 @@
 }
 
 .dataset-label {
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   margin-bottom: 0.2rem;
   display: block;
@@ -1356,7 +1356,7 @@
 }
 
 .dataset-drag-overlay span {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: var(--color-accent);
   font-weight: 600;
 }
@@ -1369,7 +1369,7 @@
 
 .dataset-seed-row .fuk-btn {
   flex: 1;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   padding: 0.25rem 0;
 }
 
@@ -1424,7 +1424,7 @@
 }
 
 .dataset-pack-name {
-  font-size: 0.84rem;
+  font-size: var(--font-size-base);
 }
 
 .dataset-pack-header-right {
@@ -1434,7 +1434,7 @@
 }
 
 .dataset-pack-count {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
 
@@ -1447,7 +1447,7 @@
   border: none;
   cursor: pointer;
   color: var(--color-text-muted);
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   padding: 0 0.15rem;
   line-height: 1;
 }
@@ -1466,7 +1466,7 @@
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   cursor: pointer;
   padding: 0.1rem 0;
   color: var(--color-text-secondary);
@@ -1490,13 +1490,13 @@
 
 .dataset-var-count {
   margin-top: 0.75rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
 
 .dataset-error {
   color: var(--color-error-500);
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   padding: 0.4rem 0.6rem;
   background: rgba(239, 68, 68, 0.13);
   border-radius: var(--radius-sm);
@@ -1505,7 +1505,7 @@
 .dataset-start-btn {
   width: 100%;
   padding: 0.6rem;
-  font-size: 0.9rem;
+  font-size: var(--font-size-md);
 }
 
 /* Running phase */
@@ -1532,7 +1532,7 @@
 }
 
 .dataset-status-label {
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
 }
 
 .dataset-status-right {
@@ -1543,7 +1543,7 @@
 
 .dataset-status-count {
   font-family: monospace;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
@@ -1551,7 +1551,7 @@
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
 
@@ -1566,7 +1566,7 @@
 }
 
 .dataset-cancel-btn {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   padding: 0.15rem 0.5rem;
 }
 
@@ -1651,7 +1651,7 @@
 .dataset-thumb-dot--failed    { background: var(--color-error-500); }
 
 .dataset-thumb-label {
-  font-size: 0.62rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1683,12 +1683,12 @@
 }
 
 .dataset-curation-type {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
 .dataset-curation-approved-count {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-success-800);
 }
 
@@ -1701,21 +1701,21 @@
 }
 
 .dataset-curation-approve-all-btn {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   padding: 0.15rem 0.5rem;
   color: var(--color-success-800);
   flex-shrink: 0;
 }
 
 .dataset-curation-reject-all-btn {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   padding: 0.15rem 0.5rem;
   color: var(--color-error-500);
   flex-shrink: 0;
 }
 
 .dataset-export-result {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   font-family: monospace;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1727,7 +1727,7 @@
 .dataset-export-result--error { color: var(--color-error-500); }
 
 .dataset-export-dir {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   cursor: pointer;
   max-width: 200px;
   overflow: hidden;
@@ -1740,13 +1740,13 @@
 .dataset-export-dir--set   { color: var(--color-text-primary); }
 
 .dataset-browse-btn {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   padding: 0.15rem 0.5rem;
   flex-shrink: 0;
 }
 
 .dataset-export-btn {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   flex-shrink: 0;
 }
 
@@ -1760,7 +1760,7 @@
   color: var(--color-text-muted);
   text-align: center;
   padding-top: 3rem;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
 }
 
 /* CurationCard */
@@ -1822,13 +1822,13 @@
 }
 
 .dataset-card-rerunning-label {
-  font-size: 0.62rem;
+  font-size: var(--font-size-xs);
   color: var(--color-accent);
   position: relative;
 }
 
 .dataset-card-empty-label {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
 
@@ -1841,7 +1841,7 @@
 }
 
 .dataset-card-label {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   margin-bottom: 0.35rem;
   overflow: hidden;
@@ -1899,7 +1899,7 @@
   align-items: center;
   justify-content: center;
   transition: all 0.1s;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 .dataset-rerun-btn:disabled {
@@ -1945,13 +1945,13 @@
 
 .image-describe-title {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--font-size-md);
   font-weight: 600;
 }
 
 .image-describe-subtitle {
   margin: 0.2rem 0 0;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
@@ -1959,7 +1959,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   padding: 0.35rem 0.6rem;
   border-radius: 4px;
   background: var(--color-bg-elevated, rgba(255, 255, 255, 0.04));
@@ -1982,7 +1982,7 @@
 }
 
 .image-describe-recheck {
-  font-size: 0.7rem !important;
+  font-size: var(--font-size-xs) !important;
   padding: 0.15rem 0.5rem !important;
 }
 
@@ -2046,7 +2046,7 @@
 }
 
 .image-describe-path {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   word-break: break-all;
   font-family: monospace;
@@ -2071,7 +2071,7 @@
 
 .image-describe-focus-hint {
   display: block;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
@@ -2112,7 +2112,7 @@
 }
 
 .image-describe-focus-chip {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   padding: 0.18rem 0.6rem;
   border-radius: 999px;
   border: 1px solid var(--color-border);
@@ -2142,31 +2142,31 @@
 }
 
 .image-describe-text {
-  font-size: 0.9rem;
+  font-size: var(--font-size-md);
   line-height: 1.5;
   white-space: pre-wrap;
   color: var(--color-text);
 }
 
 .image-describe-placeholder {
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   font-style: italic;
 }
 
 .image-describe-error {
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   color: #e57373;
   white-space: pre-wrap;
 }
 
 .image-describe-copy {
-  font-size: 0.7rem !important;
+  font-size: var(--font-size-xs) !important;
   padding: 0.15rem 0.5rem !important;
 }
 
 .image-describe-mini {
-  font-size: 0.7rem !important;
+  font-size: var(--font-size-xs) !important;
   padding: 0.2rem 0.55rem !important;
 }
 
@@ -2179,7 +2179,7 @@
 .image-describe-textarea {
   width: 100%;
   min-height: 180px;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   line-height: 1.5;
   resize: vertical;
   font-family: inherit;

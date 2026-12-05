@@ -7,7 +7,7 @@
 }
 
 .inline-image-label {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #d1d5db;
   font-weight: 500;
 }
@@ -74,13 +74,13 @@
 }
 
 .inline-dropzone-label span {
-  font-size: 0.6rem;
+  font-size: var(--font-size-2xs);
   color: #6b7280;
 }
 
 .inline-dropzone-label .uploading {
   color: var(--color-accent);
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
 }
 
 .inline-preview {
@@ -155,7 +155,7 @@
 
 .compact-form-row > label {
   min-width: 80px;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #d1d5db;
 }
 
@@ -196,7 +196,7 @@
 }
 
 .export-filename-row .extension {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #6b7280;
   padding: 0.5rem;
   background: rgba(31, 41, 55, 0.5);

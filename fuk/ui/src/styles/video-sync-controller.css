@@ -114,7 +114,7 @@
 /* Time display */
 .video-sync-time {
   font-family: ui-monospace, monospace;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #9ca3af;
   white-space: nowrap;
   min-width: 5.5rem;
@@ -160,7 +160,7 @@
   }
   
   .video-sync-time {
-    font-size: 0.65rem;
+    font-size: var(--font-size-xs);
     min-width: 4.5rem;
   }
 }

@@ -23,7 +23,7 @@
 }
 
 .fuk-seed-mode-label {
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   color: #d1d5db;
   cursor: pointer;
 }
@@ -138,12 +138,12 @@
 
 .fuk-seed-saved-value {
   font-family: ui-monospace, monospace;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-base);
   color: #c084fc;
 }
 
 .fuk-seed-saved-note {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: #9ca3af;
   margin-left: 0.5rem;
   overflow: hidden;
@@ -176,7 +176,7 @@
 }
 
 .fuk-seed-description {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #6b7280;
   margin: 0;
   font-style: italic;

@@ -10,14 +10,14 @@
 }
 
 .storyboard-section-title {
-  font-size: 1.05rem;
+  font-size: var(--font-size-lg);
   font-weight: 600;
   margin: 0 0 0.25rem;
   color: var(--color-text);
 }
 .storyboard-section-hint {
   margin: 0 0 0.75rem;
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   line-height: 1.4;
 }
@@ -25,7 +25,7 @@
   background: rgba(255, 255, 255, 0.06);
   padding: 0.05rem 0.3rem;
   border-radius: 3px;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
 }
 
 /* ---------------- Globals section ---------------- */
@@ -45,26 +45,26 @@
 }
 .storyboard-subsection-header h3 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: var(--font-size-md);
   font-weight: 600;
   color: var(--color-text);
 }
 .storyboard-count {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   background: rgba(255, 255, 255, 0.06);
   padding: 0.05rem 0.4rem;
   border-radius: 999px;
 }
 .storyboard-dirty {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #f0a050;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
 .storyboard-empty-hint {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   padding: 0.5rem 0;
   font-style: italic;
@@ -120,7 +120,7 @@
   gap: 0.25rem;
 }
 .storyboard-seed-field-label {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--color-text-muted);
@@ -145,7 +145,7 @@
   background: none;
   border: none;
   color: var(--color-text-muted);
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   cursor: pointer;
@@ -165,7 +165,7 @@
   gap: 0.35rem;
 }
 .storyboard-loras-group-header {
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--color-text-muted);
@@ -187,7 +187,7 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.03);
   color: var(--color-text);
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   cursor: pointer;
   transition: background var(--transition-base), border-color var(--transition-base);
 }
@@ -200,7 +200,7 @@
 .storyboard-lora-chip--on:hover { background: rgba(120, 160, 220, 0.26); }
 .storyboard-lora-chip-trigger {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   opacity: 0.85;
 }
@@ -273,7 +273,7 @@
 }
 .storyboard-panel-card--add h3 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: var(--font-size-md);
   color: var(--color-text);
 }
 
@@ -285,25 +285,25 @@
 }
 .storyboard-panel-id {
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: var(--font-size-md);
   color: var(--color-text);
 }
 .storyboard-panel-warn {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: #f0a050;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
 .storyboard-panel-label {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--color-text-muted);
   margin-top: 0.2rem;
 }
 .storyboard-panel-textarea {
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   resize: vertical;
 }
 
@@ -315,7 +315,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -344,7 +344,7 @@
 .storyboard-panel-model-select {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
 }
 
 /* ---------------- Preview slots ---------------- */
@@ -372,7 +372,7 @@
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--color-text-muted);
@@ -418,7 +418,7 @@
   justify-content: center;
   gap: 0.3rem;
   text-align: center;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   padding: 0.5rem;
   pointer-events: none;
@@ -445,7 +445,7 @@
   background: rgba(240, 128, 128, 0.08);
   padding: 0.4rem 0.6rem;
   border-radius: 4px;
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   display: flex;
   align-items: center;
   gap: 0.4rem;
@@ -470,7 +470,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--color-text-muted);
@@ -485,7 +485,7 @@
 
 .storyboard-send-ok {
   margin-top: 0.4rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: #6fc28f;
 }
 
@@ -506,14 +506,14 @@
   flex: 1;
   min-width: 12rem;
   max-width: 32rem;
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
 }
 
 .storyboard-snapshot-ok {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: #6fc28f;
 }
 .storyboard-snapshot-ok svg { width: 0.85rem; height: 0.85rem; }
