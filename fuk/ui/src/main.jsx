@@ -3,6 +3,18 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import './styles/index.css'
 
+// Theme: "utility" (flat, compositing-app look) by default; `?theme=cuss`
+// (or ?theme=utility) switches and is remembered. See styles/cuss/theme-utility.css.
+;(() => {
+  let theme = 'utility'
+  try {
+    const asked = new URLSearchParams(window.location.search).get('theme')
+    if (asked === 'cuss' || asked === 'utility') localStorage.setItem('fuk_theme', asked)
+    theme = localStorage.getItem('fuk_theme') || theme
+  } catch { /* storage blocked: default theme */ }
+  document.documentElement.dataset.theme = theme
+})()
+
 // Keep slider fill (--fill CSS var) in sync with value for all .fuk-slider elements
 function syncSliderFill(el) {
   const min = parseFloat(el.min) || 0;
