@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { compilePrompt, expandPrompt, fetchPromptTokens, PROMPT_TOKENS_CHANGED_EVENT } from '../utils/promptApi';
 import { resolvePromptPreview } from '../utils/storyboardApi';
 import MarkerTextarea from './MarkerTextarea';
@@ -257,6 +257,7 @@ export default function PromptPanel({
           expandedMarkers={expandedPreview.expanded_markers}
           unknownMarkers={expandedPreview.unknown_markers}
           moodApplied={expandedPreview.mood_applied}
+          fontPx={promptFontPx}
         />
       )}
       <div className="prompt-panel-header">
@@ -394,7 +395,89 @@ const MAX_DEPTH_TINT = 4;
 // obvious where the expanded text lives; a marker chip + depth tint + ancestry
 // tooltip make nested injections (a tag pulling in another tag) readable so
 // it's clear where a chain trips up. Falls back to plain text pre-fetch.
-function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, moodApplied }) {
+// Column width in ems of the preview text, so columns widen with the prompt
+// text-size slider; and the clearance kept from the preview area's edges.
+const EXPANDED_COLUMN_EMS = 14;
+const EXPANDED_EDGE_PX = 16;
+const EXPANDED_GAP_PX = 10;   // matches `right: calc(100% + 0.6rem)` in CSS
+
+// Size the Expanded preview to its text: as many columns as the text needs at
+// the height cap, growing leftward from the prompt panel. Only when that is
+// wider than the room to the panel's left does it fall back to a fixed width
+// with a horizontal scrollbar.
+function useExpandedLayout(rootRef, bodyRef, deps) {
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const body = bodyRef.current;
+    const panel = root?.parentElement;
+    const box = panel?.offsetParent;
+    if (!root || !body || !panel || !box) return undefined;
+
+    const layout = () => {
+      const cs = getComputedStyle(body);
+      const font = parseFloat(cs.fontSize) || 12;
+      const gap = parseFloat(cs.columnGap) || 16;
+      const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+      const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      const border = root.offsetWidth - root.clientWidth;
+      const colW = Math.round(font * EXPANDED_COLUMN_EMS);
+      const pr = panel.getBoundingClientRect();
+      const br = box.getBoundingClientRect();
+      const chrome = root.offsetHeight - body.offsetHeight;   // header + footer
+      const avail = Math.max(colW + padX,
+        pr.left - br.left - EXPANDED_GAP_PX - EXPANDED_EDGE_PX - border);
+      const cap = Math.max(font * 6, Math.min(window.innerHeight * 0.34,
+        pr.bottom - br.top - chrome - EXPANDED_EDGE_PX));
+
+      // Measure the text as one column of the target width, uncapped.
+      Object.assign(body.style, {
+        columnCount: '1', columnWidth: 'auto', maxHeight: 'none',
+        overflowX: 'hidden', width: `${colW + padX}px`,
+      });
+      const total = body.scrollHeight - padY;
+      // Balanced columns round up to whole lines; leave one line of slack.
+      const lineH = parseFloat(cs.lineHeight) || font * 1.6;
+      const n = Math.max(1, Math.ceil(total / Math.max(lineH, cap - lineH)));
+      const need = n * colW + (n - 1) * gap + padX;
+
+      if (need <= avail) {
+        // Fits: exactly n balanced columns, no cap needed (≈ total / n tall).
+        Object.assign(body.style, { columnCount: String(n), width: '' });
+        root.style.width = `${need + border}px`;
+      } else {
+        Object.assign(body.style, {
+          columnCount: '', columnWidth: `${colW}px`, maxHeight: `${cap}px`,
+          overflowX: 'auto', width: '',
+        });
+        root.style.width = `${avail + border}px`;
+      }
+    };
+
+    // When it does scroll, it scrolls sideways; let a plain mouse wheel do it.
+    const onWheel = (e) => {
+      if (body.scrollWidth <= body.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      body.scrollLeft += e.deltaY;
+      e.preventDefault();
+    };
+
+    layout();
+    const ro = new ResizeObserver(layout);
+    ro.observe(box);
+    window.addEventListener('resize', layout);
+    body.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', layout);
+      body.removeEventListener('wheel', onWheel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, moodApplied, fontPx }) {
+  const rootRef = useRef(null);
+  const bodyRef = useRef(null);
+  useExpandedLayout(rootRef, bodyRef, [text, segments, unknownMarkers, moodApplied, fontPx]);
   const markerCount = expandedMarkers?.length || 0;
   const unknown = unknownMarkers || [];
   const segs = segments?.length ? segments : [{ text, kind: 'literal', marker: null, depth: 0, path: [] }];
@@ -402,7 +485,7 @@ function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, mood
   // nesting chain is obvious at a glance.
   const maxDepth = segs.reduce((d, s) => Math.max(d, s.depth || 0), 0);
   return (
-    <div className="prompt-expanded-preview" aria-hidden="true">
+    <div className="prompt-expanded-preview" aria-hidden="true" ref={rootRef}>
       <div className="prompt-expanded-preview-header">
         <span className="prompt-expanded-preview-title">Expanded</span>
         <span className="prompt-expanded-preview-hint">
@@ -411,7 +494,7 @@ function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, mood
             : 'preview'}
         </span>
       </div>
-      <div className="prompt-expanded-preview-body">
+      <div className="prompt-expanded-preview-body" ref={bodyRef}>
         {segs.map((s, i) => {
           if (s.kind === 'literal') return <span key={i}>{s.text}</span>;
           const path = s.path || [];

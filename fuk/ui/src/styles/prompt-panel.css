@@ -465,8 +465,11 @@
   position: absolute;
   right: calc(100% + 0.6rem);   /* sit just left of the prompt panel */
   bottom: 0;
-  width: 400px;                 /* room for two columns in the body */
-  max-height: 60vh;
+  /* Width is set in JS (useExpandedLayout): one column per ~14em of text,
+   * growing leftward; it scrolls only when it runs out of room. */
+  width: 400px;
+  min-width: 220px;             /* header hint fits */
+  max-height: 80vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -513,16 +516,16 @@
 
 .prompt-expanded-preview-body {
   padding: 0.5rem 0.75rem;
-  font-size: var(--font-size-sm);
+  /* Follows the prompt text-size slider, like the prompt itself. */
+  font-size: var(--prompt-font-size, var(--font-size-sm));
   line-height: 1.6;
   color: var(--color-text-muted);   /* literal author text sits back */
   white-space: pre-wrap;
   word-break: break-word;
-  /* Cap the height and flow the resolved text into newspaper-style columns
-   * instead of one tall scroll. Content past the cap spills into further
-   * columns to the right, so overflow is horizontal, not a long vertical run. */
+  /* Newspaper-style columns instead of one tall scroll. Column count, height
+   * cap and overflow are set in JS (useExpandedLayout); these are fallbacks. */
   max-height: 34vh;
-  column-width: 160px;
+  column-width: 14em;
   column-gap: 1rem;
   column-rule: 1px solid rgba(255, 255, 255, 0.06);
   overflow-x: auto;
