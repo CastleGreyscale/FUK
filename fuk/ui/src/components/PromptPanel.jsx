@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compilePrompt, expandPrompt, fetchPromptTokens, PROMPT_TOKENS_CHANGED_EVENT } from '../utils/promptApi';
 import { resolvePromptPreview } from '../utils/storyboardApi';
 import MarkerTextarea from './MarkerTextarea';
+import { useLocalStorage } from '../hooks/useLocalStorage';
+
+// Prompt text size (px). The rest of the UI is deliberately small; prompts are
+// what you read and edit closely, so they get their own size, kept per browser.
+const PROMPT_FONT_MIN = 11;
+const PROMPT_FONT_MAX = 22;
+const PROMPT_FONT_DEFAULT = 14;
 
 export default function PromptPanel({
   prompt,
@@ -233,12 +240,16 @@ export default function PromptPanel({
     });
   }, []);
 
+  const [storedFontPx, setPromptFontPx] = useLocalStorage('fuk_prompt_font_px', PROMPT_FONT_DEFAULT);
+  const promptFontPx = Math.min(PROMPT_FONT_MAX,
+    Math.max(PROMPT_FONT_MIN, Number(storedFontPx) || PROMPT_FONT_DEFAULT));
+
   const removeStyleChip = useCallback((idx) => {
     setStyleChips(prev => prev.filter((_, i) => i !== idx));
   }, []);
 
   return (
-    <div className="prompt-panel">
+    <div className="prompt-panel" style={{ '--prompt-font-size': `${promptFontPx}px` }}>
       {showExpanded && (
         <ExpandedPreview
           text={expandedPreview.resolved}
@@ -250,6 +261,20 @@ export default function PromptPanel({
       )}
       <div className="prompt-panel-header">
         <span className="prompt-panel-title">Prompt</span>
+        <label className="prompt-panel-size" title={`Prompt text size: ${promptFontPx}px`}>
+          <span className="prompt-panel-size-a" aria-hidden="true">A</span>
+          <input
+            type="range"
+            className="fuk-slider prompt-panel-size-slider"
+            min={PROMPT_FONT_MIN}
+            max={PROMPT_FONT_MAX}
+            step={1}
+            value={promptFontPx}
+            onChange={(e) => setPromptFontPx(Number(e.target.value))}
+            aria-label="Prompt text size"
+          />
+          <span className="prompt-panel-size-a prompt-panel-size-a--big" aria-hidden="true">A</span>
+        </label>
         <div className="prompt-panel-header-actions">
           {(hasVariants || framing) && (
             <select
@@ -313,6 +338,7 @@ export default function PromptPanel({
           <MarkerTextarea
             ref={promptRef}
             className="fuk-textarea prompt-panel-textarea"
+            resizeKey={promptFontPx}
             value={prompt}
             onChange={(next) => onChange('prompt', next)}
             placeholder="A cinematic video of... (type # for tags & LoRA triggers)"
@@ -342,6 +368,7 @@ export default function PromptPanel({
         <MarkerTextarea
           ref={negRef}
           className="fuk-textarea prompt-panel-textarea"
+            resizeKey={promptFontPx}
           value={negativePrompt}
           onChange={(next) => onChange('negative_prompt', next)}
           placeholder="blurry, low quality..."
