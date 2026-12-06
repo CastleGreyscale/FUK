@@ -27,6 +27,7 @@
 
 .fuk-header {
   border-bottom: 1px solid var(--color-border);
+  background: var(--color-background);
   /*background-color: rgba(24, 24, 27, 0.5);
   backdrop-filter: blur(12px); */
   flex-shrink: 0;
@@ -101,8 +102,8 @@
 }
 
 .fuk-title {
-  font-size: var(--font-size-lg);
-  font-weight: 700;
+  font-size: var(--font-size-md);
+  font-weight: 600;
   line-height: 1;
 }
 
@@ -141,8 +142,8 @@
 
 .fuk-settings-area {
   flex-shrink: 0;
-  border-top: 1px solid var(--color-primary);
-  /*background-color: rgba(24, 24, 27, 0.3);*/
+  border-top: 1px solid var(--color-border);
+  background: var(--color-background);
   padding: var(--spacing-xs);
   max-height: 35vh;
   overflow-y:auto;
@@ -223,8 +224,7 @@
 .fuk-footer {
   flex-shrink: 0;
   border-top: 1px solid var(--color-border);
-  /*background-color: rgba(24, 24, 27, 0.5);*/
-  backdrop-filter: blur(12px);
+  background: var(--color-background);
   padding: 0.5rem 1.25rem;
   /* System buttons | tabs | generate. A grid rather than an absolutely
      centred tab bar: the right-hand controls (batch count, toggles,
@@ -252,7 +252,6 @@
    Positions don't change, only the labels hide. */
 @container fuk-footer (max-width: 1660px) {
   .fuk-footer-center .fuk-tab:not(.active) span { display: none; }
-  .fuk-footer-center .fuk-tab:not(.active) { padding-inline: 0.5rem; }
 }
 
 .fuk-footer-system {

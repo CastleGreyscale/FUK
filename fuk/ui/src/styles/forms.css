@@ -54,12 +54,10 @@
 
 .fuk-label {
   display: block;
-  font-size: var(--font-size-xs);
-  font-weight: 600;
+  font-size: var(--font-size-sm);
+  font-weight: 400;
   color: var(--color-text-secondary);
   margin-bottom: var(--spacing-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .fuk-label-description {
@@ -78,6 +76,11 @@
 /* ============================================================================
  * TEXT INPUTS & TEXTAREAS
  * ========================================================================== */
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--color-primary-500);
+}
 
 .fuk-input,
 .fuk-textarea,
@@ -430,7 +433,7 @@
 }
 
 .fuk-select--compact {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   padding: var(--spacing-xs);
 }
 
@@ -480,7 +483,7 @@
 .compact-form-row > label {
   min-width: 70px;
   font-size: var(--font-size-sm);
-  font-weight: 500;
+  font-weight: 400;
   color: var(--color-text-secondary);
   margin-bottom: 0;
 }

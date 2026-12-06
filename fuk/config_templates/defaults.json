@@ -369,9 +369,8 @@
     "tile_stride": 192,
     "control_scale": 1.0
   },
-  "_ui_comment": "UI defaults for every browser: theme is \"utility\" or \"cuss\"; prompt_font_px (11-22) is the prompt text size. A choice made in the browser (?theme=, the prompt panel's size slider) overrides these; ?theme=default and double-clicking the slider go back to them.",
+  "_ui_comment": "UI defaults for every browser: prompt_font_px (11-22) is the prompt text size. Moving the prompt panel's size slider keeps a size in that browser; double-clicking it goes back to this.",
   "ui": {
-    "theme": "utility",
     "prompt_font_px": 14
   }
 }

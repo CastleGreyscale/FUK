@@ -1,6 +1,14 @@
 /**
  * FUK UI - CSS Variables
  * Centralized design tokens for colors, spacing, and other values
+ *
+ * The look is utilitarian, a compositing app's (Nuke as the reference):
+ *   - neutral mid-dark grays, no tint; the viewport surround just above black
+ *   - no gradients, glows or shadows; 2px corners
+ *   - 12px text, plain-case labels, compact 22-24px controls
+ *   - recessed dark fields; accent only for state (active, focus, primary)
+ *   - card groups get a thin header strip, as Nuke's property groups do
+ * DAMMIT uses the same token names, so it can take the same values.
  */
 
 :root {
@@ -71,34 +79,35 @@
    * SEMANTIC COLOR ASSIGNMENTS
    * ========================================================================== */
   
-  /* App chrome is near-black; the viewport surround (--color-well) sits just
-     above it, so the edges of a black frame stay visible against it. */
-  --color-background: #08080a;
-  --color-well: #101012;
-  --color-surface: #131316;
-  --color-surface-2: var(--color-gray-900);
-  --color-surface-hover: var(--color-gray-800);
-  --color-border: #232327;
-  --color-border-light: var(--color-gray-700);
+  /* The utility look (Nuke as the reference): neutral mid-dark grays, no
+     tint. The viewport surround (--color-well) sits just above black, so the
+     edges of a black frame stay visible against it; panels are lighter. */
+  --color-background: #1c1c1c;
+  --color-well: #101010;
+  --color-surface: #252525;
+  --color-surface-2: #2c2c2c;
+  --color-surface-hover: #353535;
+  --color-border: #343434;
+  --color-border-light: #454545;
   --color-gradient-background: var(--color-background);
-  --color-text-primary: var(--color-gray-100);
-  --color-text: var(--color-text-primary);
+  --color-text-primary: #d2d2d2;
+  --color-text: #d2d2d2;
   /* secondary is the lighter of the two, muted the dimmer — DAMMIT's (and the
      usual) meaning. FUK had them the other way round. */
-  --color-text-secondary: var(--color-gray-400);
-  --color-text-muted: var(--color-gray-500);
+  --color-text-secondary: #9b9b9b;
+  --color-text-muted: #777777;
   --color-text-disabled: var(--color-gray-600);
-  --color-transparent: rgba(255, 255, 255, .035);
+  --color-transparent: rgba(255, 255, 255, 0.04);
   
   --color-accent: var(--color-primary-500);
   --color-accent-hover: var(--color-primary-800);
   --color-accent-light: var(--color-primary-400);
   --color-accent-dark: var(--color-primary-900);
   --color-accent-strong: var(--color-primary-600);
-  --color-accent-dim: rgba(168, 85, 247, 0.14);
+  --color-accent-dim: rgba(168, 85, 247, 0.18);
   --color-selection: rgba(168, 85, 247, 0.22);
 
-  --color-button: linear-gradient(to right, #a855f7, #8b5cf6);
+  --color-button: var(--color-primary-600);
   --color-gradient-button-gen-disabled: linear-gradient(to bottom right, #01c00e, #016d01);
 
   --color-image-badge: var(--color-image);
@@ -124,16 +133,16 @@
    * TYPOGRAPHY
    * ========================================================================== */
   
-  /* The CUSS type scale (shared with DAMMIT): 13px body, dense controls. */
+  /* The CUSS type scale: 12px body, dense controls. */
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     Ubuntu, Cantarell, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-size-2xs: 0.625rem;  /* 10px — dense overlays only (thumbnail badges) */
-  --font-size-xs: 0.6875rem;  /* 11px */
-  --font-size-sm: 0.75rem;    /* 12px */
-  --font-size-base: 0.8125rem;/* 13px */
-  --font-size-md: 0.9375rem;  /* 15px */
-  --font-size-lg: 1.125rem;   /* 18px */
+  --font-size-2xs: 0.59375rem;  /* 10px — dense overlays only (thumbnail badges) */
+  --font-size-xs: 0.65625rem;  /* 11px */
+  --font-size-sm: 0.6875rem;    /* 12px */
+  --font-size-base: 0.75rem;/* 13px */
+  --font-size-md: 0.875rem;  /* 15px */
+  --font-size-lg: 1rem;   /* 18px */
   --font-size-xl: 1.5rem;     /* 24px */
   
   --line-height-tight: 1;
@@ -147,9 +156,9 @@
   --border-width: 1px;
   --border-width-thick: 2px;
   
-  --radius-sm: 0.25rem;   /* 4px */
-  --radius-md: 0.375rem;  /* 6px */
-  --radius-lg: 0.625rem;  /* 10px */
+  --radius-sm: 2px;   /* 4px */
+  --radius-md: 2px;  /* 6px */
+  --radius-lg: 3px;  /* 10px */
   --radius-full: 9999px;
   
   /* ============================================================================
@@ -164,8 +173,8 @@
    * TRANSITIONS
    * ========================================================================== */
   
-  --transition-fast: 0.1s;
-  --transition-base: 0.18s;
+  --transition-fast: 0s;
+  --transition-base: 0.08s;
   --transition-slow: 0.3s;
   
   /* ============================================================================
@@ -197,18 +206,18 @@
    * ========================================================================== */
   
   /* Buttons */
-  --btn-padding-sm: 0.25rem 0.5rem;
-  --btn-padding-md: 0.375rem 0.75rem;
+  --btn-padding-sm: 0.1875rem 0.5rem;
+  --btn-padding-md: 0.25rem 0.625rem;
   --btn-padding-lg: 0.5rem 1.25rem;
   
   /* Inputs */
-  --input-padding: 0.4375rem 0.625rem;
-  --input-bg: var(--color-background);  /* recessed into the card */
-  --input-border: var(--color-border-light);
+  --input-padding: 0.25rem 0.4375rem;
+  --input-bg: #161616;  /* recessed into the card */
+  --input-border: #3c3c3c;
   --input-focus-border: var(--color-accent);
   
   /* Cards */
-  --card-padding: 0.75rem;
+  --card-padding: 0.5rem;
   --card-bg: var(--color-surface);
   --card-border: var(--color-border);
 
