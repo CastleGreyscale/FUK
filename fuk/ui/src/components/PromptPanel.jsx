@@ -4,12 +4,14 @@ import { compilePrompt, expandPrompt, fetchPromptTokens, PROMPT_TOKENS_CHANGED_E
 import { resolvePromptPreview } from '../utils/storyboardApi';
 import MarkerTextarea from './MarkerTextarea';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { uiDefault } from '../utils/uiDefaults';
 
 // Prompt text size (px). The rest of the UI is deliberately small; prompts are
-// what you read and edit closely, so they get their own size, kept per browser.
+// what you read and edit closely, so they get their own size. Default comes
+// from defaults.json `ui.prompt_font_px`; moving the slider keeps a size in
+// this browser (null = follow the config), double-click resets it.
 const PROMPT_FONT_MIN = 11;
 const PROMPT_FONT_MAX = 22;
-const PROMPT_FONT_DEFAULT = 14;
 
 export default function PromptPanel({
   prompt,
@@ -241,9 +243,10 @@ export default function PromptPanel({
     });
   }, []);
 
-  const [storedFontPx, setPromptFontPx] = useLocalStorage('fuk_prompt_font_px', PROMPT_FONT_DEFAULT);
+  const [storedFontPx, setPromptFontPx] = useLocalStorage('fuk_prompt_font_px', null);
+  const configFontPx = Number(uiDefault('prompt_font_px')) || 14;
   const promptFontPx = Math.min(PROMPT_FONT_MAX,
-    Math.max(PROMPT_FONT_MIN, Number(storedFontPx) || PROMPT_FONT_DEFAULT));
+    Math.max(PROMPT_FONT_MIN, Number(storedFontPx) || configFontPx));
 
   const panelRef = useRef(null);
 
@@ -266,7 +269,11 @@ export default function PromptPanel({
       )}
       <div className="prompt-panel-header">
         <span className="prompt-panel-title">Prompt</span>
-        <label className="prompt-panel-size" title={`Prompt text size: ${promptFontPx}px`}>
+        <label
+          className="prompt-panel-size"
+          title={`Prompt text size: ${promptFontPx}px${storedFontPx == null ? ' (config default)' : ''} · double-click to reset`}
+          onDoubleClick={() => setPromptFontPx(null)}
+        >
           <span className="prompt-panel-size-a" aria-hidden="true">A</span>
           <input
             type="range"
