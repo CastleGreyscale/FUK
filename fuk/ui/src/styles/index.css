@@ -11,6 +11,9 @@
 /* Design tokens and variables */
 @import './variables.css';
 
+/* CUSS shared base: type scale, controls, scrollbars (shared with DAMMIT) */
+@import './cuss/base.css';
+
 /* Base styles and core layout */
 @import './layout.css';
 
@@ -49,11 +52,7 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* Font, size and smoothing come from cuss/base.css. */
 }
 
 

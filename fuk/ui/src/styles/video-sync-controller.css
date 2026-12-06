@@ -11,7 +11,7 @@
   background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(8px);
   border-radius: var(--radius-lg, 0.5rem);
-  border: 1px solid var(--color-border, #374151);
+  border: 1px solid var(--color-border, #3f3f46);
 }
 
 /* Control buttons group */
@@ -31,7 +31,7 @@
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: var(--radius-md, 0.375rem);
-  color: #d1d5db;
+  color: #d4d4d8;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -114,8 +114,8 @@
 /* Time display */
 .video-sync-time {
   font-family: ui-monospace, monospace;
-  font-size: 0.75rem;
-  color: #9ca3af;
+  font-size: var(--font-size-sm);
+  color: #a1a1aa;
   white-space: nowrap;
   min-width: 5.5rem;
   text-align: right;
@@ -123,7 +123,7 @@
 
 .video-sync-time-sep {
   margin: 0 0.125rem;
-  color: #6b7280;
+  color: #71717a;
 }
 
 /* Video display area - videos shown side by side above controls */
@@ -160,7 +160,7 @@
   }
   
   .video-sync-time {
-    font-size: 0.65rem;
+    font-size: var(--font-size-xs);
     min-width: 4.5rem;
   }
 }

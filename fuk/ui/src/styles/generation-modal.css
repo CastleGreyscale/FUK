@@ -86,12 +86,12 @@
 
 .gen-modal-success-icon {
   color: var(--success);
-  font-size: 1rem;
+  font-size: var(--font-size-md);
 }
 
 .gen-modal-error-icon {
   color: var(--error);
-  font-size: 1rem;
+  font-size: var(--font-size-md);
 }
 
 /* Progress section (top of the modal) */
@@ -113,7 +113,7 @@
   justify-content: space-between;
   align-items: center;
   margin-bottom: 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .gen-modal-phase {
@@ -148,7 +148,7 @@
 
 .gen-modal-steps {
   margin-top: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--text-tertiary);
   display: flex;
   justify-content: flex-end;
@@ -164,7 +164,7 @@
 
 /* Batch counter chip in the header */
 .gen-modal-batch-count {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   font-weight: 500;
   color: var(--text-secondary);
   background: var(--surface-3);
@@ -226,7 +226,7 @@
   position: absolute;
   left: 0.5rem;
   bottom: 0.5rem;
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
   color: #c9d1d9;
   background: rgba(0, 0, 0, 0.65);
@@ -259,7 +259,7 @@
   justify-content: center;
   color: #6e7681;
   font-style: italic;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   padding: 1rem;
   text-align: center;
 }
@@ -350,7 +350,7 @@
   align-items: center;
   justify-content: center;
   cursor: default;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: var(--text-tertiary);
   border: 1px dashed var(--border-color);
   font-variant-numeric: tabular-nums;
@@ -370,7 +370,7 @@
 }
 
 .gen-modal-thumb--pending.is-skipped {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   text-decoration: line-through;
   opacity: 0.6;
 }
@@ -383,7 +383,7 @@
   overflow-y: auto;
   background: #0d1117;
   font-family: 'SF Mono', 'Monaco', 'Inconsolata', 'Consolas', monospace;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   line-height: 1.5;
   padding: 1rem;
   color: #c9d1d9;
@@ -433,7 +433,7 @@
 .gen-modal-log-progress {
   color: #8b949e;
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 /* Error message */
@@ -442,7 +442,7 @@
   background: rgba(248, 81, 73, 0.1);
   border-top: 1px solid rgba(248, 81, 73, 0.3);
   color: #f85149;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .gen-modal-error-message strong {
@@ -465,7 +465,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.625rem 1.25rem;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   font-weight: 500;
   border-radius: 6px;
   cursor: pointer;

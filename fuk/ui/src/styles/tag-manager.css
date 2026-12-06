@@ -31,7 +31,7 @@
   align-items: center;
   gap: 0.4rem;
   padding: 0.3rem 0.85rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   background: transparent;
   border: none;
   color: var(--color-text-secondary);
@@ -57,14 +57,14 @@
 }
 
 .tag-manager-count {
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   padding: 0 0.4rem;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.25);
 }
 
 .tag-manager-scope-hint {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
@@ -113,7 +113,7 @@
 
 .tag-manager-form-marker {
   margin-left: 0.5rem;
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -134,7 +134,7 @@
 }
 
 .tag-manager-value-count {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -148,7 +148,7 @@
 .tag-manager-value {
   width: 100%;
   min-height: 110px;
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   line-height: 1.45;
   resize: vertical;
   font-family: inherit;
@@ -167,11 +167,11 @@
 .tag-manager-search {
   flex: 1;
   min-width: 180px;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
 }
 
 .tag-manager-cat-filter {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   max-width: 220px;
 }
 
@@ -194,7 +194,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.4rem 0.6rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   border: 1px solid var(--color-accent);
   border-radius: 4px;
   background: rgba(90, 159, 255, 0.08);
@@ -217,7 +217,7 @@
 
 .tag-manager-bulk-category .fuk-select,
 .tag-manager-bulk-category .fuk-input {
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   padding-top: 0.2rem;
   padding-bottom: 0.2rem;
   width: 140px;
@@ -227,25 +227,25 @@
   background: none;
   border: none;
   padding: 0;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   cursor: pointer;
   text-decoration: underline;
 }
 
 .tag-manager-notice {
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: #81c784;
 }
 
 .tag-manager-error {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: #e57373;
   white-space: pre-wrap;
 }
 
 .tag-manager-placeholder {
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   font-style: italic;
 }
@@ -290,7 +290,7 @@
 }
 
 .tag-manager-marker {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   font-weight: 600;
   font-family: monospace;
   background: var(--color-accent-soft, rgba(90, 159, 255, 0.15));
@@ -300,14 +300,14 @@
 }
 
 .tag-manager-cat {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .tag-manager-when {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -323,7 +323,7 @@
   display: inline-flex !important;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.7rem !important;
+  font-size: var(--font-size-xs) !important;
   padding: 0.2rem 0.55rem !important;
 }
 
@@ -345,7 +345,7 @@
 
 .tag-manager-value-preview {
   margin-top: 0.35rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   line-height: 1.4;
   color: var(--color-text-muted);
   white-space: pre-wrap;
@@ -378,14 +378,14 @@
 }
 
 .tag-manager-version-reason {
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--color-text-secondary);
 }
 
 .tag-manager-version-diff {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   padding: 0 0.4rem;
   border-radius: 3px;
   border: 1px solid var(--color-border);
@@ -394,7 +394,7 @@
 
 .tag-manager-version-value {
   margin-top: 0.25rem;
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   line-height: 1.4;
   color: var(--color-text-secondary);
   white-space: pre-wrap;
@@ -443,18 +443,18 @@
 
 .tag-modal-title {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--font-size-md);
   font-weight: 600;
 }
 
 .tag-modal-hint {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
 .tag-modal-hint kbd {
   font-family: monospace;
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   padding: 0 0.3rem;
   border: 1px solid var(--color-border);
   border-radius: 3px;
@@ -488,7 +488,7 @@
 
 /* Header launcher */
 .fuk-header-tags-btn {
-  font-size: 0.78rem !important;
+  font-size: var(--font-size-sm) !important;
   padding: 0.25rem 0.7rem !important;
   font-family: monospace;
 }
