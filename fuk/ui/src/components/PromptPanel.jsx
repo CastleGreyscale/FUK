@@ -400,16 +400,18 @@ const MAX_DEPTH_TINT = 4;
 // tooltip make nested injections (a tag pulling in another tag) readable so
 // it's clear where a chain trips up. Falls back to plain text pre-fetch.
 // Column width in ems of the preview text, so columns widen with the prompt
-// text-size slider; the gap to the prompt panel; and the clearance kept from
-// the window edges.
+// text-size slider; the gap to the prompt panel; the inset from the preview
+// area's bottom and the window's left (the settings cards' 4px edge, so the
+// popup lines up with them); and the clearance from the window top.
 const EXPANDED_COLUMN_EMS = 14;
 const EXPANDED_GAP_PX = 10;
-const EXPANDED_EDGE_PX = 16;
+const EXPANDED_DOCK_PX = 4;
+const EXPANDED_TOP_PX = 8;
 
 // Size and place the Expanded preview. It's portalled to <body> and fixed to
-// the window, anchored at the prompt panel's bottom-left corner, so it can use
-// all the room above and to the left of the panel rather than only the
-// preview area. It takes as many columns as the text needs at that height;
+// the window: docked to the bottom of the preview area just left of the prompt
+// panel, so it can use all the room above and to the left of the panel rather
+// than only the preview area. It takes as many columns as the text needs at that height;
 // only when even the full width isn't enough does it scroll sideways.
 function useExpandedLayout(rootRef, bodyRef, panelRef, deps) {
   useLayoutEffect(() => {
@@ -430,14 +432,15 @@ function useExpandedLayout(rootRef, bodyRef, panelRef, deps) {
       const border = root.offsetWidth - root.clientWidth;
       const colW = Math.round(font * EXPANDED_COLUMN_EMS);
       const pr = panel.getBoundingClientRect();
-      const bottom = Math.max(EXPANDED_EDGE_PX, vh - pr.bottom);
+      const dockTo = (panel.offsetParent || panel).getBoundingClientRect().bottom;
+      const bottom = Math.max(EXPANDED_DOCK_PX, vh - dockTo + EXPANDED_DOCK_PX);
       root.style.right = `${vw - pr.left + EXPANDED_GAP_PX}px`;
       root.style.bottom = `${bottom}px`;
 
       const chrome = root.offsetHeight - body.offsetHeight;   // header + footer
-      const avail = Math.max(colW + padX, pr.left - EXPANDED_GAP_PX - EXPANDED_EDGE_PX - border);
+      const avail = Math.max(colW + padX, pr.left - EXPANDED_GAP_PX - EXPANDED_DOCK_PX - border);
       // Room for the body's text (its padding and the header/footer excluded).
-      const cap = Math.max(font * 6, vh - bottom - EXPANDED_EDGE_PX - chrome - padY);
+      const cap = Math.max(font * 6, vh - bottom - EXPANDED_TOP_PX - chrome - padY);
 
       // Measure the text as one column of the target width, uncapped.
       Object.assign(body.style, {

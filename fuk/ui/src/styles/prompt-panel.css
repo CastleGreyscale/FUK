@@ -463,9 +463,9 @@
 
 .prompt-expanded-preview {
   /* Portalled to <body>. Position, width and column count are set in JS
-   * (useExpandedLayout): anchored at the prompt panel's bottom-left corner,
-   * growing up and left into the whole window; it scrolls only when it runs
-   * out of room. */
+   * (useExpandedLayout): docked to the preview area's bottom, left of the
+   * prompt panel, growing up and left into the whole window; it scrolls only
+   * when it runs out of room. */
   position: fixed;
   right: 400px;
   bottom: 16px;
