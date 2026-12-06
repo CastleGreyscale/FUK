@@ -10,16 +10,16 @@
 .fuk-project-bar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.375rem 1.25rem;
+  gap: var(--spacing-md);
+  padding: var(--spacing-xs-sm) var(--spacing-lg);
   background-color: var(--color-background);
   border-bottom: 1px solid var(--color-border);
 }
 
 .fuk-project-bar-empty {
   justify-content: center;
-  padding: 0.625rem 1rem;
-  gap: 1rem;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  gap: var(--spacing-lg);
 }
 
 .fuk-project-hint {
@@ -34,8 +34,8 @@
 .fuk-project-folder-btn {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.75rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs-sm) var(--spacing-md);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-border);
   border-radius: 0.375rem;
@@ -72,7 +72,7 @@
 .fuk-project-selector {
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
+  gap: var(--spacing-2xs);
 }
 
 .fuk-project-label {
@@ -80,17 +80,17 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: #71717a;
-  padding-left: 0.25rem;
+  padding-left: var(--spacing-xs);
 }
 
 .fuk-project-dropdown-group {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--spacing-xs);
 }
 
 .fuk-project-select {
-  padding: 0.375rem 1.75rem 0.375rem 0.75rem;
+  padding: var(--spacing-xs-sm) var(--spacing-xl) var(--spacing-xs-sm) var(--spacing-md);
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 0.375rem;
@@ -151,7 +151,7 @@
 
 .fuk-new-shot-input {
   width: 3rem;
-  padding: 0.25rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-accent);
   border-radius: 0.375rem;
@@ -181,12 +181,12 @@
 .fuk-new-project-form {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
 .fuk-new-project-input {
   width: 180px;
-  padding: 0.375rem 0.75rem;
+  padding: var(--spacing-xs-sm) var(--spacing-md);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-accent);
   border-radius: 0.375rem;
@@ -206,8 +206,8 @@
 .fuk-btn-new-project {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-lg);
   background: var(--color-button);
   border: none;
   border-radius: 0.375rem;
@@ -248,8 +248,8 @@
 .fuk-btn-version-up {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 0.75rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-border);
   border-radius: 0.375rem;
@@ -274,8 +274,8 @@
 .fuk-btn-save {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 1rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-sm) var(--spacing-lg);
   background: var(--color-button);
   border: none;
   border-radius: 0.375rem;
@@ -303,8 +303,8 @@
 .fuk-autosave-indicator {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.25rem 0.625rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
   font-size: var(--font-size-sm);
   border-radius: 9999px;
   transition: all 0.3s ease;
@@ -322,7 +322,7 @@
 .fuk-autosave-dirty {
   color: #71717a;
   background-color: transparent;
-  padding: 0.25rem;
+  padding: var(--spacing-xs);
 }
 
 .fuk-dirty-dot {
@@ -344,8 +344,8 @@
 @media (max-width: 768px) {
   .fuk-project-bar {
     flex-wrap: wrap;
-    gap: 0.5rem;
-    padding: 0.75rem;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
   }
   
   .fuk-project-folder-name {

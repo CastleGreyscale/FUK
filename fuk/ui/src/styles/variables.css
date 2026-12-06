@@ -121,7 +121,10 @@
    * SPACING
    * ========================================================================== */
   
+  /* The spacing scale. Padding, margin and gap use these steps only. */
+  --spacing-2xs: 0.125rem;  /* 2px */
   --spacing-xs: 0.25rem;    /* 4px */
+  --spacing-xs-sm: 0.375rem;/* 6px */
   --spacing-sm: 0.5rem;     /* 8px */
   --spacing-md: 0.75rem;    /* 12px */
   --spacing-lg: 1rem;       /* 16px */

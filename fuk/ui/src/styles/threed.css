@@ -5,8 +5,8 @@
 
 .threed-tab {
   display: flex;
-  gap: 1.25rem;
-  padding: 1rem 1.25rem;
+  gap: var(--spacing-lg);
+  padding: var(--spacing-lg) var(--spacing-lg);
   height: 100%;
   box-sizing: border-box;
   overflow: hidden;
@@ -30,18 +30,18 @@
 .threed-controls {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: var(--spacing-sm);
   width: 380px;
   flex-shrink: 0;
   overflow-y: auto;
-  padding-right: 0.35rem;
+  padding-right: var(--spacing-xs-sm);
 }
 
 .threed-card {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.7rem 0.8rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-md);
 }
 
 /* Input card doubles as a drop target for history thumbnails. Positioned so
@@ -64,7 +64,7 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 0.5rem;
+  padding: var(--spacing-sm);
   font-size: var(--font-size-sm);
   pointer-events: none;
 }
@@ -96,7 +96,7 @@
   border: none;
   color: var(--color-text-muted);
   cursor: pointer;
-  padding: 0.15rem;
+  padding: var(--spacing-2xs);
   display: flex;
 }
 
@@ -104,16 +104,16 @@
 
 .threed-btn-sm {
   font-size: var(--font-size-sm);
-  padding: 0.3rem 0.55rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: var(--spacing-xs);
   white-space: nowrap;
 }
 
 .threed-input-row {
   display: flex;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   flex-wrap: wrap;
 }
 
@@ -121,7 +121,7 @@
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-family: monospace;
-  padding: 0.35rem 0.5rem;
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   background: var(--color-background);
   border: 1px solid var(--color-border);
   border-radius: 4px;
@@ -137,31 +137,31 @@
 .threed-dataset-list {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--spacing-xs);
   max-height: 190px;
   overflow-y: auto;
   border: 1px solid var(--color-border);
   border-radius: 4px;
-  padding: 0.3rem;
+  padding: var(--spacing-xs);
   background: var(--color-background);
 }
 
 .threed-dataset-empty {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
-  padding: 0.5rem;
+  padding: var(--spacing-sm);
   line-height: 1.4;
 }
 
 .threed-dataset-item {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  gap: var(--spacing-2xs);
   text-align: left;
   background: none;
   border: 1px solid transparent;
   border-radius: 3px;
-  padding: 0.35rem 0.45rem;
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   cursor: pointer;
   color: var(--color-text-primary);
 }
@@ -185,7 +185,7 @@
 .threed-coverage {
   font-size: var(--font-size-sm);
   line-height: 1.35;
-  padding: 0.35rem 0.45rem;
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   border-radius: 4px;
   border: 1px solid;
 }
@@ -213,15 +213,15 @@
 .threed-model-list {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .threed-model-option {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: var(--spacing-xs);
   text-align: left;
-  padding: 0.5rem 0.6rem;
+  padding: var(--spacing-sm) var(--spacing-sm);
   border: 1px solid var(--color-border);
   border-radius: 5px;
   background: var(--color-background);
@@ -242,7 +242,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
 .threed-model-name { font-size: var(--font-size-base); font-weight: 600; }
@@ -263,7 +263,7 @@
 .threed-model-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
@@ -273,7 +273,7 @@
 .threed-hint {
   display: flex;
   align-items: flex-start;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   line-height: 1.4;
@@ -285,7 +285,7 @@
   font-family: monospace;
   word-break: break-all;
   background: var(--color-background);
-  padding: 0.1rem 0.3rem;
+  padding: var(--spacing-2xs) var(--spacing-xs);
   border-radius: 3px;
 }
 
@@ -294,13 +294,13 @@
 .threed-format-row {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: var(--spacing-xs);
 }
 
 .threed-format-row label {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-sm);
   cursor: pointer;
 }
@@ -316,7 +316,7 @@
   color: var(--color-warning-400);
   border: 1px solid color-mix(in srgb, var(--color-warning-400) 30%, transparent);
   background: color-mix(in srgb, var(--color-warning-400) 7%, transparent);
-  padding: 0.35rem 0.45rem;
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   border-radius: 4px;
 }
 
@@ -337,14 +337,14 @@
 .threed-advanced {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  margin-top: 0.4rem;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-xs-sm);
 }
 
 .threed-field {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: var(--spacing-xs);
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
@@ -352,7 +352,7 @@
 .threed-field--row {
   flex-direction: row;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   cursor: pointer;
 }
 
@@ -366,14 +366,14 @@
 .threed-error {
   display: flex;
   align-items: flex-start;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-sm);
   line-height: 1.4;
   color: var(--color-error-400);
   border: 1px solid color-mix(in srgb, var(--color-error-400) 35%, transparent);
   background: color-mix(in srgb, var(--color-error-400) 8%, transparent);
   border-radius: 4px;
-  padding: 0.45rem 0.55rem;
+  padding: var(--spacing-sm) var(--spacing-sm);
 }
 
 .threed-error svg { flex-shrink: 0; margin-top: 0.1rem; }
@@ -384,7 +384,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   min-width: 0;
 }
 
@@ -394,7 +394,7 @@
 .threed-strip {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   flex-shrink: 0;
   min-width: 0;
   overflow: hidden;
@@ -404,14 +404,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   flex-wrap: wrap;
 }
 
 .threed-strip-title {
   display: flex;
   align-items: baseline;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   flex-wrap: wrap;
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
@@ -431,18 +431,18 @@
 
 .threed-strip-actions {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--spacing-xs);
 }
 
 .threed-strip-actions .fuk-btn {
-  padding: 0.25rem 0.4rem;
+  padding: var(--spacing-xs) var(--spacing-xs-sm);
   font-size: var(--font-size-xs);
 }
 
 .threed-thumb-size {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
@@ -466,13 +466,13 @@
      tiles instead of shrinking them. */
   grid-template-columns: repeat(auto-fit, minmax(min(var(--threed-thumb, 74px), 100%), 1fr));
   align-content: start;
-  gap: 0.3rem;
+  gap: var(--spacing-xs);
   overflow-y: auto;
   overflow-x: hidden;
   border: 1px solid var(--color-border);
   border-radius: 5px;
   background: var(--color-background);
-  padding: 0.3rem;
+  padding: var(--spacing-xs);
   scrollbar-width: thin;
 }
 
@@ -565,7 +565,7 @@
   font-family: monospace;
   color: var(--color-text-primary);
   background: color-mix(in srgb, #000 65%, transparent);
-  padding: 0.1rem 0.2rem;
+  padding: var(--spacing-2xs) var(--spacing-xs);
   border-radius: 2px;
 }
 
@@ -586,7 +586,7 @@
   display: block;
   font-size: clamp(0.5rem, calc(var(--threed-thumb, 74px) * 0.085), 0.8rem);
   line-height: 1.25;
-  padding: 0.15rem 0.2rem;
+  padding: var(--spacing-2xs) var(--spacing-xs);
   color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -598,14 +598,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--spacing-md);
   flex-wrap: wrap;
 }
 
 .threed-display-modes,
 .threed-format-switch {
   display: flex;
-  gap: 0.3rem;
+  gap: var(--spacing-xs);
 }
 
 /* Sits between the display modes and the format switch, so it stays out of
@@ -613,7 +613,7 @@
 .threed-brightness {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   white-space: nowrap;
@@ -645,9 +645,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--spacing-md);
   flex-wrap: wrap;
-  padding: 0.45rem 0.6rem;
+  padding: var(--spacing-sm) var(--spacing-sm);
   border: 1px solid var(--color-border);
   border-radius: 5px;
   background: var(--color-surface);
@@ -655,7 +655,7 @@
 
 .threed-result-stats {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--spacing-md);
   flex-wrap: wrap;
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
@@ -664,7 +664,7 @@
 
 .threed-downloads {
   display: flex;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .threed-downloads a { text-decoration: none; }
@@ -673,7 +673,7 @@
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   line-height: 1.45;
-  padding: 0.4rem 0.1rem;
+  padding: var(--spacing-xs-sm) var(--spacing-2xs);
   max-width: 60ch;
 }
 
@@ -705,13 +705,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   background: color-mix(in srgb, #15171a 75%, transparent);
   pointer-events: none;
   text-align: center;
-  padding: 1rem;
+  padding: var(--spacing-lg);
 }
 
 .mesh-viewer-overlay--error { color: var(--color-error-400); }
@@ -743,7 +743,7 @@
   color: var(--color-warning-400);
   border: 1px solid color-mix(in srgb, var(--color-warning-400) 35%, transparent);
   background: color-mix(in srgb, #000 65%, transparent);
-  padding: 0.35rem 0.5rem;
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   border-radius: 4px;
   pointer-events: none;
 }
@@ -758,7 +758,7 @@
   font-family: monospace;
   color: var(--color-text-muted);
   background: color-mix(in srgb, #000 55%, transparent);
-  padding: 0.2rem 0.45rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   border-radius: 3px;
   pointer-events: none;
 }
@@ -772,7 +772,7 @@
   background: color-mix(in srgb, #000 55%, transparent);
   border: 1px solid var(--color-border);
   border-radius: 3px;
-  padding: 0.2rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   cursor: pointer;
 }
 

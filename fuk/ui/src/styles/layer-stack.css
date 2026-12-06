@@ -114,12 +114,12 @@
 
 .ls-btn--sm {
   font-size: var(--font-size-xs);
-  padding: 0.25rem 0.6rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
 }
 
 .ls-btn--xs {
   font-size: var(--font-size-xs);
-  padding: 0.15rem 0.4rem;
+  padding: var(--spacing-2xs) var(--spacing-xs-sm);
 }
 
 .ls-btn--icon {
@@ -145,7 +145,7 @@
 .ls-loading-bar {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--spacing-2xs);
 }
 
 .ls-loading-label {
@@ -204,7 +204,7 @@
 .ls-form-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--spacing-2xs);
 }
 
 .ls-form-row--inline {
@@ -216,7 +216,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--spacing-2xs);
 }
 
 .ls-label {
@@ -303,7 +303,7 @@
   border: none;
   cursor: pointer;
   font-size: var(--font-size-xs);
-  padding: 0 2px;
+  padding: 0 var(--spacing-2xs);
   flex-shrink: 0;
   transition: color var(--transition-fast);
 }
@@ -327,13 +327,13 @@
 .ls-version-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--spacing-2xs);
   background: transparent;
   border: var(--border-width) solid var(--color-border-light);
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
-  padding: 1px 5px;
+  padding: 1px var(--spacing-xs);
   cursor: pointer;
   flex-shrink: 0;
   transition: border-color var(--transition-fast), color var(--transition-fast);
@@ -352,8 +352,8 @@
 .ls-layer-prompt-preview {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
-  padding-left: 1.4rem;   /* align under name */
-  padding-top: 2px;
+  padding-left: var(--spacing-xl);   /* align under name */
+  padding-top: var(--spacing-2xs);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -365,10 +365,10 @@
 
 .ls-versions {
   margin-top: var(--spacing-xs);
-  padding-left: 1.4rem;
+  padding-left: var(--spacing-xl);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--spacing-2xs);
   border-left: 1px solid var(--color-border);
 }
 

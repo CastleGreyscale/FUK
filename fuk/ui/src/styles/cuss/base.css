@@ -42,8 +42,8 @@ code, kbd, samp, pre { font-family: var(--font-mono); }
 
 kbd {
   font-size: var(--font-size-xs);
-  padding: 1px 5px;
-  margin: 0 2px;
+  padding: 1px var(--spacing-xs);
+  margin: 0 var(--spacing-2xs);
   border: 1px solid var(--color-border-light);
   border-bottom-width: 2px;
   border-radius: 4px;

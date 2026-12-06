@@ -34,7 +34,7 @@
   height: 0.65rem;
   opacity: 0.35;
   vertical-align: middle;
-  margin-left: 0.15rem;
+  margin-left: var(--spacing-2xs);
   flex-shrink: 0;
 }
 
@@ -637,7 +637,7 @@ input[type="radio"] {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 4px;
+  margin-bottom: var(--spacing-xs);
 }
 
 .lora-header .fuk-label {
@@ -646,7 +646,7 @@ input[type="radio"] {
 
 .lora-add-btn {
   font-size: var(--font-size-xs);
-  padding: 2px 8px;
+  padding: var(--spacing-2xs) var(--spacing-sm);
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--color-border);
@@ -662,10 +662,10 @@ input[type="radio"] {
 
 .lora-row {
   display: flex;
-  gap: 6px;
+  gap: var(--spacing-xs-sm);
   align-items: center;
   width: 100%;
-  margin-bottom: 4px;
+  margin-bottom: var(--spacing-xs);
 }
 
 .lora-row:last-child {
@@ -687,7 +687,7 @@ input[type="radio"] {
 }
 
 .lora-row-btn {
-  padding: 4px 7px;
+  padding: var(--spacing-xs) var(--spacing-xs-sm);
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--color-border);
@@ -703,7 +703,7 @@ input[type="radio"] {
 
 .lora-simple-row {
   display: flex;
-  gap: 6px;
+  gap: var(--spacing-xs-sm);
   align-items: center;
 }
 
@@ -726,8 +726,8 @@ input[type="radio"] {
 }
 
 .fuk-warning-block {
-  margin-top: 0.75rem;
-  padding: 0.6rem 0.75rem;
+  margin-top: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
   background: rgba(255, 160, 50, 0.08);
   border: 1px solid rgba(255, 160, 50, 0.35);
   border-radius: var(--radius-sm);
@@ -737,12 +737,12 @@ input[type="radio"] {
 .fuk-warning-title {
   color: var(--color-warning-400);
   font-weight: 600;
-  margin-bottom: 0.3rem;
+  margin-bottom: var(--spacing-xs);
 }
 
 .fuk-warning-body {
   color: var(--color-text-muted);
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--spacing-sm);
 }
 
 .fuk-warning-body strong {
@@ -751,16 +751,16 @@ input[type="radio"] {
 
 .fuk-warning-actions {
   display: flex;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .fuk-warning-actions .fuk-btn {
   font-size: var(--font-size-base);
-  padding: 0.3rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
 }
 
 .fuk-warning-actions .fuk-btn:last-child {
-  padding: 0.3rem 0.6rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
 }
 
 .fuk-warning-actions .fuk-btn:first-child {
@@ -772,7 +772,7 @@ input[type="radio"] {
  * ========================================================================== */
 
 .fuk-eligen-path-display {
-  padding: 0.5rem 0.75rem;
+  padding: var(--spacing-sm) var(--spacing-md);
   background: rgba(255, 255, 255, 0.03);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-base);

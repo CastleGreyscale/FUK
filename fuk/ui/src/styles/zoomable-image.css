@@ -43,7 +43,7 @@
   color: #fff;
   font-size: var(--font-size-xs);
   font-weight: 600;
-  padding: 0.25rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   border-radius: 0.00rem;
   pointer-events: none;
   font-family: ui-monospace, monospace;

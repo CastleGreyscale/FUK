@@ -73,7 +73,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-sm);
   white-space: nowrap;
 }
@@ -93,7 +93,7 @@
   border-color: var(--color-primary-500);
   color: white;
   padding: var(--btn-padding-md);
-  padding-inline: 0.875rem;
+  padding-inline: var(--spacing-md);
 }
 
 .fuk-btn-primary:hover:not(:disabled) {
@@ -141,7 +141,7 @@
 }
 
 .fuk-btn-compact {
-  padding: 0.35rem 0.65rem;
+  padding: var(--spacing-xs-sm) var(--spacing-md);
 }
 
 .fuk-btn-compact svg {
@@ -161,7 +161,7 @@
 .fuk-batch-counter {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .fuk-batch-multiplier {
@@ -173,7 +173,7 @@
 .fuk-batch-input {
   width: 2.75rem;
   text-align: center;
-  padding: 0.35rem 0.4rem;
+  padding: var(--spacing-xs-sm) var(--spacing-xs-sm);
 }
 
 /* ============================================================================
@@ -183,7 +183,7 @@
 .fuk-pod-toggle {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-base);
   color: var(--color-text-muted);
   user-select: none;
@@ -253,8 +253,8 @@
 .fuk-tab {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0.3125rem 0.75rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-xs) var(--spacing-md);
   border-radius: 0;
   transition: background-color var(--transition-fast), color var(--transition-fast);
   background: none;

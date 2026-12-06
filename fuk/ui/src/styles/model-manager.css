@@ -11,10 +11,10 @@
 .mm-panel {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--spacing-lg);
   height: 100%;
   box-sizing: border-box;
-  padding: 1rem 1.25rem;
+  padding: var(--spacing-lg) var(--spacing-lg);
   overflow-y: auto;
 }
 
@@ -30,35 +30,35 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--spacing-md);
 }
 
 .mm-sub {
   font-size: var(--font-size-sm);
   color: var(--color-gray-400);
-  margin-top: 0.15rem;
+  margin-top: var(--spacing-2xs);
 }
 
 .mm-sub--card {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--spacing-sm);
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .mm-card {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
 .mm-loading,
 .mm-error {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
   font-size: var(--font-size-sm);
-  padding: 0.75rem;
+  padding: var(--spacing-md);
 }
 
 .mm-error {
@@ -75,13 +75,13 @@
 .mm-tools {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
 .mm-tool {
   display: flex;
-  gap: 0.5rem;
-  padding: 0.55rem 0.65rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
   border: var(--border-width) solid var(--color-gray-700);
   border-radius: var(--radius-md);
   background: var(--color-gray-900);
@@ -91,7 +91,7 @@
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);
-  margin-top: 0.35rem;
+  margin-top: var(--spacing-xs-sm);
   flex-shrink: 0;
 }
 
@@ -103,7 +103,7 @@
 .mm-tool-head {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   justify-content: space-between;
 }
 
@@ -124,7 +124,7 @@
 .mm-tool-missing { color: var(--color-error-400);   margin-top: 0.2rem; }
 .mm-tool-missing code {
   background: var(--color-gray-800);
-  padding: 0.05rem 0.3rem;
+  padding: 0.05rem var(--spacing-xs);
   border-radius: var(--radius-sm);
 }
 
@@ -141,7 +141,7 @@
   border: var(--border-width) solid var(--color-gray-700);
   border-radius: var(--radius-md);
   background: var(--color-gray-900);
-  padding: 0.55rem 0.65rem;
+  padding: var(--spacing-sm) var(--spacing-md);
 }
 
 /* Unregistered: visibly dimmed, but still fully operable — turning one back on
@@ -155,7 +155,7 @@
 .mm-model-head {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   flex-wrap: wrap;
 }
 
@@ -168,9 +168,9 @@
 .mm-state {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--spacing-xs);
   font-size: var(--font-size-xs);
-  padding: 0.1rem 0.4rem;
+  padding: var(--spacing-2xs) var(--spacing-xs-sm);
   border-radius: var(--radius-full);
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -189,14 +189,14 @@
 .mm-model-desc {
   font-size: var(--font-size-sm);
   color: var(--color-gray-400);
-  margin-top: 0.15rem;
+  margin-top: var(--spacing-2xs);
   line-height: 1.35;
 }
 
 .mm-model-missing {
   font-size: var(--font-size-sm);
   color: var(--color-warning-400);
-  margin-top: 0.25rem;
+  margin-top: var(--spacing-xs);
 }
 
 .mm-dl { flex-shrink: 0; white-space: nowrap; }
@@ -206,7 +206,7 @@
 .mm-progress {
   position: relative;
   height: 18px;
-  margin-top: 0.35rem;
+  margin-top: var(--spacing-xs-sm);
   border-radius: var(--radius-sm);
   background: var(--color-gray-800);
   overflow: hidden;
@@ -223,7 +223,7 @@
   inset: 0;
   display: flex;
   align-items: center;
-  padding: 0 0.4rem;
+  padding: 0 var(--spacing-xs-sm);
   font-size: var(--font-size-xs);
   white-space: nowrap;
   overflow: hidden;
@@ -235,7 +235,7 @@
 .mm-disclose {
   background: none;
   border: none;
-  padding: 0.2rem 0;
+  padding: var(--spacing-xs) 0;
   cursor: pointer;
   font-size: var(--font-size-sm);
   color: var(--color-primary-400);
@@ -244,8 +244,8 @@
 .mm-disclose:hover { text-decoration: underline; }
 
 .mm-detail {
-  margin-top: 0.35rem;
-  padding: 0.5rem;
+  margin-top: var(--spacing-xs-sm);
+  padding: var(--spacing-sm);
   border-radius: var(--radius-sm);
   background: var(--color-gray-800);
   font-size: var(--font-size-sm);
@@ -280,14 +280,14 @@
   font-size: var(--font-size-xs);
   color: var(--color-gray-500);
   line-height: 1.4;
-  margin: 0.15rem 0 0.35rem;
+  margin: var(--spacing-2xs) 0 var(--spacing-xs-sm);
 }
 
 .mm-addon-list {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.4rem 0.5rem;
+  gap: var(--spacing-2xs);
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   border-radius: var(--radius-sm);
   background: var(--color-gray-800);
 }
@@ -295,8 +295,8 @@
 .mm-addon {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.15rem 0;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-2xs) 0;
   font-size: var(--font-size-sm);
   cursor: pointer;
 }
@@ -319,7 +319,7 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--spacing-xs);
   color: var(--color-gray-500);
   font-size: var(--font-size-xs);
   white-space: nowrap;
@@ -338,7 +338,7 @@
 .mm-footnote code,
 .mm-sub code {
   background: var(--color-gray-800);
-  padding: 0.05rem 0.3rem;
+  padding: 0.05rem var(--spacing-xs);
   border-radius: var(--radius-sm);
 }
 
@@ -347,7 +347,7 @@
 .mm-actions {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: var(--spacing-xs);
   flex-shrink: 0;
 }
 
@@ -361,8 +361,8 @@
 /* The plan sits below the row rather than in a modal: it lists what goes and
    what is kept, and both lists need room to be read before confirming. */
 .mm-delete-plan {
-  margin-top: 0.5rem;
-  padding: 0.6rem 0.7rem;
+  margin-top: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
   border: var(--border-width) solid var(--color-error-600);
   border-radius: var(--radius-md);
   background: rgba(239, 68, 68, 0.06);
@@ -372,37 +372,37 @@
 .mm-delete-head {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   color: var(--color-error-400);
   font-weight: 600;
-  margin-bottom: 0.4rem;
+  margin-bottom: var(--spacing-xs-sm);
 }
 
 .mm-delete-list {
   list-style: none;
-  margin: 0.2rem 0;
+  margin: var(--spacing-xs) 0;
   padding: 0;
 }
 
 .mm-delete-list li {
   display: flex;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.1rem 0;
+  gap: var(--spacing-md);
+  padding: var(--spacing-2xs) 0;
 }
 
 .mm-delete-list code { color: var(--color-gray-300); word-break: break-all; }
 .mm-delete-list span { color: var(--color-gray-500); white-space: nowrap; }
 
 .mm-delete-kept {
-  margin-top: 0.45rem;
-  padding-top: 0.4rem;
+  margin-top: var(--spacing-sm);
+  padding-top: var(--spacing-xs-sm);
   border-top: var(--border-width) solid var(--color-gray-700);
   color: var(--color-gray-400);
 }
 
 .mm-del-confirm {
-  margin-top: 0.5rem;
+  margin-top: var(--spacing-sm);
   background: var(--color-error-600);
   color: #fff;
   border: none;
@@ -415,8 +415,8 @@
 .mm-maint-actions {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  margin-top: 0.5rem;
+  gap: var(--spacing-xs-sm);
+  margin-top: var(--spacing-sm);
 }
 
 .mm-maint-free {
@@ -426,8 +426,8 @@
 }
 
 .mm-maint-confirm {
-  margin-top: 0.5rem;
-  padding: 0.5rem 0.6rem;
+  margin-top: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-sm);
   border: var(--border-width) solid var(--color-warning-600);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
@@ -437,7 +437,7 @@
 
 .mm-maint-go {
   display: block;
-  margin-top: 0.5rem;
+  margin-top: var(--spacing-sm);
   background: var(--color-warning-600);
   color: #fff;
   border: none;
@@ -446,7 +446,7 @@
 .mm-maint-go:hover:not(:disabled) { background: var(--color-warning-500); }
 
 .mm-maint-report {
-  margin-top: 0.5rem;
+  margin-top: var(--spacing-sm);
   font-size: var(--font-size-sm);
   color: var(--color-gray-400);
   line-height: 1.6;
@@ -467,16 +467,16 @@
 .mm-hf-status {
   display: flex;
   align-items: flex-start;
-  gap: 0.6rem;
+  gap: var(--spacing-sm);
   font-size: var(--font-size-sm);
-  margin: 0.4rem 0 0.6rem;
+  margin: var(--spacing-xs-sm) 0 var(--spacing-sm);
 }
 .mm-hf-status code { font-size: var(--font-size-xs); }
 .mm-hf-bad { color: var(--color-error-400); }
 
 .mm-hf-form {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   align-items: center;
   flex-wrap: wrap;
 }
@@ -490,16 +490,16 @@
   color: var(--color-info-400);
   display: inline-flex;
   align-items: center;
-  gap: 0.2rem;
+  gap: var(--spacing-xs);
   text-decoration: none;
 }
 .mm-hf-link:hover { text-decoration: underline; }
 
 .mm-hf-access {
-  margin-top: 0.75rem;
+  margin-top: var(--spacing-md);
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: var(--spacing-xs);
 }
 .mm-hf-access-head {
   display: flex;
@@ -509,7 +509,7 @@
 .mm-hf-repo {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   flex-wrap: wrap;
   font-size: var(--font-size-sm);
 }
