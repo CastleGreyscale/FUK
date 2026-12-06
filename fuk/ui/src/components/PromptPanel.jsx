@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { compilePrompt, expandPrompt, fetchPromptTokens, PROMPT_TOKENS_CHANGED_EVENT } from '../utils/promptApi';
 import { resolvePromptPreview } from '../utils/storyboardApi';
 import MarkerTextarea from './MarkerTextarea';
+import { useLocalStorage } from '../hooks/useLocalStorage';
+
+// Prompt text size (px). The rest of the UI is deliberately small; prompts are
+// what you read and edit closely, so they get their own size, kept per browser.
+const PROMPT_FONT_MIN = 11;
+const PROMPT_FONT_MAX = 22;
+const PROMPT_FONT_DEFAULT = 14;
 
 export default function PromptPanel({
   prompt,
@@ -233,12 +241,18 @@ export default function PromptPanel({
     });
   }, []);
 
+  const [storedFontPx, setPromptFontPx] = useLocalStorage('fuk_prompt_font_px', PROMPT_FONT_DEFAULT);
+  const promptFontPx = Math.min(PROMPT_FONT_MAX,
+    Math.max(PROMPT_FONT_MIN, Number(storedFontPx) || PROMPT_FONT_DEFAULT));
+
+  const panelRef = useRef(null);
+
   const removeStyleChip = useCallback((idx) => {
     setStyleChips(prev => prev.filter((_, i) => i !== idx));
   }, []);
 
   return (
-    <div className="prompt-panel">
+    <div className="prompt-panel" ref={panelRef} style={{ '--prompt-font-size': `${promptFontPx}px` }}>
       {showExpanded && (
         <ExpandedPreview
           text={expandedPreview.resolved}
@@ -246,10 +260,26 @@ export default function PromptPanel({
           expandedMarkers={expandedPreview.expanded_markers}
           unknownMarkers={expandedPreview.unknown_markers}
           moodApplied={expandedPreview.mood_applied}
+          fontPx={promptFontPx}
+          panelRef={panelRef}
         />
       )}
       <div className="prompt-panel-header">
         <span className="prompt-panel-title">Prompt</span>
+        <label className="prompt-panel-size" title={`Prompt text size: ${promptFontPx}px`}>
+          <span className="prompt-panel-size-a" aria-hidden="true">A</span>
+          <input
+            type="range"
+            className="fuk-slider prompt-panel-size-slider"
+            min={PROMPT_FONT_MIN}
+            max={PROMPT_FONT_MAX}
+            step={1}
+            value={promptFontPx}
+            onChange={(e) => setPromptFontPx(Number(e.target.value))}
+            aria-label="Prompt text size"
+          />
+          <span className="prompt-panel-size-a prompt-panel-size-a--big" aria-hidden="true">A</span>
+        </label>
         <div className="prompt-panel-header-actions">
           {(hasVariants || framing) && (
             <select
@@ -313,6 +343,7 @@ export default function PromptPanel({
           <MarkerTextarea
             ref={promptRef}
             className="fuk-textarea prompt-panel-textarea"
+            resizeKey={promptFontPx}
             value={prompt}
             onChange={(next) => onChange('prompt', next)}
             placeholder="A cinematic video of... (type # for tags & LoRA triggers)"
@@ -342,6 +373,7 @@ export default function PromptPanel({
         <MarkerTextarea
           ref={negRef}
           className="fuk-textarea prompt-panel-textarea"
+            resizeKey={promptFontPx}
           value={negativePrompt}
           onChange={(next) => onChange('negative_prompt', next)}
           placeholder="blurry, low quality..."
@@ -367,15 +399,124 @@ const MAX_DEPTH_TINT = 4;
 // obvious where the expanded text lives; a marker chip + depth tint + ancestry
 // tooltip make nested injections (a tag pulling in another tag) readable so
 // it's clear where a chain trips up. Falls back to plain text pre-fetch.
-function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, moodApplied }) {
+// Column width in ems of the preview text, so columns widen with the prompt
+// text-size slider; the gap to the prompt panel; the inset from the preview
+// area's bottom and the window's left (the settings cards' 4px edge, so the
+// popup lines up with them); and the clearance from the window top.
+const EXPANDED_COLUMN_EMS = 14;
+const EXPANDED_GAP_PX = 10;
+const EXPANDED_DOCK_PX = 4;
+const EXPANDED_TOP_PX = 8;
+
+// Size and place the Expanded preview. It's portalled to <body> and fixed to
+// the window: docked to the bottom of the preview area just left of the prompt
+// panel, so it can use all the room above and to the left of the panel rather
+// than only the preview area. It takes as many columns as the text needs at that height;
+// only when even the full width isn't enough does it scroll sideways.
+function useExpandedLayout(rootRef, bodyRef, panelRef, deps) {
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const body = bodyRef.current;
+    const panel = panelRef.current;
+    if (!root || !body || !panel) return undefined;
+
+    const layout = () => {
+      const vw = document.documentElement.clientWidth;
+      const vh = document.documentElement.clientHeight;
+      const cs = getComputedStyle(body);
+      const font = parseFloat(cs.fontSize) || 12;
+      const gap = parseFloat(cs.columnGap) || 16;
+      const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+      const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      const lineH = parseFloat(cs.lineHeight) || font * 1.6;
+      const border = root.offsetWidth - root.clientWidth;
+      const colW = Math.round(font * EXPANDED_COLUMN_EMS);
+      const pr = panel.getBoundingClientRect();
+      const dockTo = (panel.offsetParent || panel).getBoundingClientRect().bottom;
+      const bottom = Math.max(EXPANDED_DOCK_PX, vh - dockTo + EXPANDED_DOCK_PX);
+      root.style.right = `${vw - pr.left + EXPANDED_GAP_PX}px`;
+      root.style.bottom = `${bottom}px`;
+
+      const chrome = root.offsetHeight - body.offsetHeight;   // header + footer
+      const avail = Math.max(colW + padX, pr.left - EXPANDED_GAP_PX - EXPANDED_DOCK_PX - border);
+      // Room for the body's text (its padding and the header/footer excluded).
+      const cap = Math.max(font * 6, vh - bottom - EXPANDED_TOP_PX - chrome - padY);
+
+      // Measure the text as one column of the target width, uncapped.
+      Object.assign(body.style, {
+        columnCount: '1', columnWidth: 'auto', maxHeight: 'none',
+        overflowX: 'hidden', width: `${colW + padX}px`,
+      });
+      const total = body.scrollHeight - padY;
+      // Balanced columns round up to whole lines; leave one line of slack.
+      let n = Math.max(1, Math.ceil(total / Math.max(lineH, cap - lineH)));
+      const widthFor = (k) => k * colW + (k - 1) * gap + padX;
+
+      if (widthFor(n) <= avail) {
+        // Fits: n balanced columns, no cap needed (≈ total / n tall). The
+        // estimate can come up short (lines don't split evenly), so check the
+        // real height and add columns while there's room.
+        body.style.width = '';
+        for (;;) {
+          body.style.columnCount = String(n);
+          root.style.width = `${widthFor(n) + border}px`;
+          if (body.offsetHeight - padY <= cap || widthFor(n + 1) > avail) break;
+          n += 1;
+        }
+        if (body.offsetHeight - padY > cap) {
+          Object.assign(body.style, { maxHeight: `${cap + padY}px`, overflowX: 'auto' });
+        }
+      } else {
+        Object.assign(body.style, {
+          columnCount: '', columnWidth: `${colW}px`, maxHeight: `${cap + padY}px`,
+          overflowX: 'auto', width: '',
+        });
+        root.style.width = `${avail + border}px`;
+      }
+    };
+
+    // When it does scroll, it scrolls sideways; let a plain mouse wheel do it.
+    const onWheel = (e) => {
+      if (body.scrollWidth <= body.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      body.scrollLeft += e.deltaY;
+      e.preventDefault();
+    };
+
+    layout();
+    // The panel moves when the layout around it does (history panel opened,
+    // window resized); follow it.
+    const ro = new ResizeObserver(layout);
+    ro.observe(panel);
+    if (panel.offsetParent) ro.observe(panel.offsetParent);
+    window.addEventListener('resize', layout);
+    body.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', layout);
+      body.removeEventListener('wheel', onWheel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, moodApplied, fontPx, panelRef }) {
+  const rootRef = useRef(null);
+  const bodyRef = useRef(null);
+  useExpandedLayout(rootRef, bodyRef, panelRef, [text, segments, unknownMarkers, moodApplied, fontPx]);
   const markerCount = expandedMarkers?.length || 0;
   const unknown = unknownMarkers || [];
   const segs = segments?.length ? segments : [{ text, kind: 'literal', marker: null, depth: 0, path: [] }];
   // Deepest injection level present — surfaced in the header so a runaway
   // nesting chain is obvious at a glance.
   const maxDepth = segs.reduce((d, s) => Math.max(d, s.depth || 0), 0);
-  return (
-    <div className="prompt-expanded-preview" aria-hidden="true">
+  // Portalled out of the panel, so the size variable is set here directly.
+  return createPortal(
+    <div
+      className="prompt-expanded-preview"
+      aria-hidden="true"
+      ref={rootRef}
+      style={{ '--prompt-font-size': `${fontPx}px` }}
+    >
       <div className="prompt-expanded-preview-header">
         <span className="prompt-expanded-preview-title">Expanded</span>
         <span className="prompt-expanded-preview-hint">
@@ -384,7 +525,7 @@ function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, mood
             : 'preview'}
         </span>
       </div>
-      <div className="prompt-expanded-preview-body">
+      <div className="prompt-expanded-preview-body" ref={bodyRef}>
         {segs.map((s, i) => {
           if (s.kind === 'literal') return <span key={i}>{s.text}</span>;
           const path = s.path || [];
@@ -415,7 +556,8 @@ function ExpandedPreview({ text, segments, expandedMarkers, unknownMarkers, mood
           )}
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
