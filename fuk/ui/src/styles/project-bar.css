@@ -11,20 +11,20 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.5rem 1rem;
-  background-color: var(--color-transparent);
+  padding: 0.375rem 1.25rem;
+  background-color: var(--color-background);
   border-bottom: 1px solid var(--color-border);
 }
 
 .fuk-project-bar-empty {
   justify-content: center;
-  padding: 1rem;
+  padding: 0.625rem 1rem;
   gap: 1rem;
 }
 
 .fuk-project-hint {
   font-size: var(--font-size-sm);
-  color: #6b7280;
+  color: #71717a;
 }
 
 /* ============================================================================
@@ -47,7 +47,7 @@
 
 .fuk-project-folder-btn:hover {
   background-color: var(--color-transparent);
-  border-color: #4b5563;
+  border-color: #52525b;
 }
 
 .fuk-project-folder-name {
@@ -79,7 +79,7 @@
   font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #6b7280;
+  color: #71717a;
   padding-left: 0.25rem;
 }
 
@@ -107,7 +107,7 @@
 }
 
 .fuk-project-select:hover {
-  border-color: #4b5563;
+  border-color: #52525b;
 }
 
 .fuk-project-select:focus {
@@ -135,7 +135,7 @@
   background-color: var(--color-transparent);
   border: 1px dashed var(--color-border);
   border-radius: 0.375rem;
-  color: #6b7280;
+  color: #71717a;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -200,7 +200,7 @@
 }
 
 .fuk-new-project-input::placeholder {
-  color: #6b7280;
+  color: #71717a;
 }
 
 .fuk-btn-new-project {
@@ -251,9 +251,9 @@
   gap: 0.375rem;
   padding: 0.5rem 0.75rem;
   background-color: var(--color-transparent);
-  border: 1px solid #374151;
+  border: 1px solid var(--color-border);
   border-radius: 0.375rem;
-  color: #d1d5db;
+  color: #d4d4d8;
   font-size: var(--font-size-base);
   font-weight: 500;
   cursor: pointer;
@@ -293,7 +293,7 @@
 .fuk-btn-save:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-  background: #374151;
+  background: var(--color-border-light);
 }
 
 /* ============================================================================
@@ -320,7 +320,7 @@
 }
 
 .fuk-autosave-dirty {
-  color: #6b7280;
+  color: #71717a;
   background-color: transparent;
   padding: 0.25rem;
 }
@@ -329,7 +329,7 @@
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
-  background-color: #6b7280;
+  background-color: #71717a;
 }
 
 .fuk-autosave-saved {

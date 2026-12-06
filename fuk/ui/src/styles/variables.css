@@ -20,17 +20,21 @@
   --color-primary-800: #6b21a8;
   --color-primary-900: #581c87;
   
-  /* Neutral - Grays */
-  --color-gray-50: #f9fafb;
-  --color-gray-100: #f3f4f6;
-  --color-gray-200: #e5e7eb;
-  --color-gray-300: #d1d5db;
-  --color-gray-400: #acacac;
-  --color-gray-500: #818182;
-  --color-gray-600: #5e5e5f;
-  --color-gray-700: #505050;
-  --color-gray-800: #222;
-  --color-gray-900: #111;
+  /* Neutral — Tailwind's zinc scale: near-neutral (a hair cool), so the
+     chrome doesn't tint images, and darker than FUK's old grays, closer to
+     DAMMIT's feel without DAMMIT's blue slate. */
+  --color-gray-50: #fafafa;
+  --color-gray-100: #f4f4f5;
+  --color-gray-200: #e4e4e7;
+  --color-gray-300: #d4d4d8;
+  --color-gray-400: #a1a1aa;
+  --color-gray-500: #71717a;
+  --color-gray-600: #52525b;
+  --color-gray-700: #3f3f46;
+  --color-gray-800: #27272a;
+  --color-gray-850: #1c1c1f;
+  --color-gray-900: #18181b;
+  --color-gray-950: #09090b;
   
   /* Success - Green */
   --color-success-50: #f0fdf4;
@@ -67,13 +71,16 @@
    * SEMANTIC COLOR ASSIGNMENTS
    * ========================================================================== */
   
-  --color-background: #000000;
-  --color-surface: var(--color-gray-800);
-  --color-surface-2: #1a1a1a;
-  --color-surface-hover: var(--color-gray-700);
-  --color-border: var(--color-gray-700);
-  --color-border-light: var(--color-gray-600);
-  --color-gradient-background: linear-gradient(to bottom right, #111, #000, #111);
+  /* App chrome is near-black; the viewport surround (--color-well) sits just
+     above it, so the edges of a black frame stay visible against it. */
+  --color-background: #08080a;
+  --color-well: #101012;
+  --color-surface: #131316;
+  --color-surface-2: var(--color-gray-900);
+  --color-surface-hover: var(--color-gray-800);
+  --color-border: #232327;
+  --color-border-light: var(--color-gray-700);
+  --color-gradient-background: var(--color-background);
   --color-text-primary: var(--color-gray-100);
   --color-text: var(--color-text-primary);
   /* secondary is the lighter of the two, muted the dimmer — DAMMIT's (and the
@@ -81,7 +88,7 @@
   --color-text-secondary: var(--color-gray-400);
   --color-text-muted: var(--color-gray-500);
   --color-text-disabled: var(--color-gray-600);
-  --color-transparent: rgba(255, 255, 255, .03);
+  --color-transparent: rgba(255, 255, 255, .035);
   
   --color-accent: var(--color-primary-500);
   --color-accent-hover: var(--color-primary-800);
@@ -196,14 +203,14 @@
   
   /* Inputs */
   --input-padding: 0.4375rem 0.625rem;
-  --input-bg: var(--color-gray-900);
-  --input-border: var(--color-gray-700);
+  --input-bg: var(--color-background);  /* recessed into the card */
+  --input-border: var(--color-border-light);
   --input-focus-border: var(--color-accent);
   
   /* Cards */
   --card-padding: 0.75rem;
-  --card-bg: var(--color-transparent);
-  --card-border: var(--color-gray-700);
+  --card-bg: var(--color-surface);
+  --card-border: var(--color-border);
 
   /* ============================================================================
    * ALIASES — names used across FUK's stylesheets that were never defined,
