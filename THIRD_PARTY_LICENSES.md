@@ -221,6 +221,12 @@ BSD-3-Clause terms apply, but a copy should be dropped in for cleanliness.
 and nothing references the binary. It also carries a 431 MB unextracted zip.
 Safe to delete.
 
+### Bundled with the UI
+
+| Package | Licence | Commercial | Notes |
+|---|---|---|---|
+| [Inter](https://github.com/rsms/inter) via [@fontsource-variable/inter](https://fontsource.org/fonts/inter) | SIL OFL 1.1 | ✅ | UI typeface, built into `fuk/ui/dist`; the licence travels with the font files in the package |
+
 ---
 
 ## Model weights
