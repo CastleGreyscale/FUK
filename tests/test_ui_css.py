@@ -15,6 +15,6 @@ def test_css_spacing_uses_the_scale():
     r = subprocess.run(
         [sys.executable, str(REPO / "fuk/ui/tools/spacing_sweep.py"),
          str(REPO / "fuk/ui/src/styles"), "--check"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )
     assert r.returncode == 0, r.stdout
