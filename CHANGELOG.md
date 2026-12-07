@@ -3,6 +3,13 @@
 All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
 publishes the section for that version as the GitHub release notes.
 
+## [0.1.4] - 2026-12-07
+
+### Fixed
+- **Restart button on Windows:** it used to hang. The server restarted itself with `os.execv`, which on Windows starts a new process and exits the old one, so `fuk run` followed the old one out and the new one shut down with it. The server now asks `fuk run` / `fuk dev` for a fresh process, which works the same on every OS.
+- **Windows launcher:** `fuk` now runs `python -m fuk.cli` instead of the generated `fuk.exe`, which Windows Smart App Control can block.
+- `fuk run` stops in order on Ctrl+Break (Windows), as it already did on Ctrl+C and SIGTERM.
+
 ## [0.1.3] - 2026-12-07
 
 ### Fixed

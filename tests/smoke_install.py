@@ -79,6 +79,28 @@ def main() -> int:
                     assert r.status == 200, (path, r.status)
                     assert expect in r.headers.get("Content-Type", ""), (path, r.headers)
                 print(f"GET {path}: 200")
+
+            # The UI's Restart button: `fuk run` must bring a fresh server up
+            # on the same port. os.execv broke this on Windows (the server
+            # exited, `fuk run` followed it, and the page waited forever).
+            req = urllib.request.Request(base + "/api/system/restart", method="POST")
+            urllib.request.urlopen(req, timeout=30).read()
+            events = []
+            deadline = time.monotonic() + 900
+            for line in proc.stdout:
+                log.append(line)
+                if line.startswith('{"event"'):
+                    events.append(json.loads(line)["event"])
+                    if events[-1] in ("ready", "error", "stopped"):
+                        break
+                if time.monotonic() > deadline:
+                    break
+            if events[-2:] != ["restarting", "ready"]:
+                print("".join(log[-80:]), file=sys.stderr)
+                raise SystemExit(f"restart didn't come back: events {events}")
+            with urllib.request.urlopen(base + "/health", timeout=30) as r:
+                assert r.status == 200
+            print("restart: back up")
         finally:
             if proc.poll() is None:
                 if sys.platform == "win32":

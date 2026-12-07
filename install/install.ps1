@@ -134,8 +134,10 @@ $Launcher = Join-Path $BinDir 'fuk.cmd'
 rem Written by the FUK installer. Points at the current version; updates rewrite it.
 rem PYTHONUTF8: FUK's JSON configs and UI text are UTF-8; without UTF-8 mode
 rem Windows Python reads them as cp1252 and the UI shows mojibake.
+rem python -m, not the venv's fuk.exe: Windows Smart App Control can block that
+rem generated launcher (it's unique to each install, so it has no reputation).
 set PYTHONUTF8=1
-"$Dest\.venv\Scripts\fuk.exe" %*
+"$Dest\.venv\Scripts\python.exe" -m fuk.cli %*
 "@ | Set-Content -Encoding ASCII $Launcher
 Set-Content -Path (Join-Path $Root 'current') -Value $Version
 

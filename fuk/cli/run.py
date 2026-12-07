@@ -29,6 +29,9 @@ from fuk import paths
 from fuk.cli.doctor import port as configured_port
 
 SERVER = paths.UI_DIR / "fuk_web_server.py"
+# The server exits with this when the UI's Restart button asks for a fresh
+# process (fuk_web_server.restart_server); we start a new one on the same port.
+RESTART_EXIT_CODE = 75
 
 
 def register(sub) -> None:
@@ -113,10 +116,6 @@ def _start_backend(args, port: int, *, serve_ui: bool) -> subprocess.Popen:
     # The server exits by itself if this process disappears without cleaning
     # up (SIGKILL, a crashed parent shell) — see _watch_parent in the server.
     env["FUK_PARENT_PID"] = str(os.getpid())
-    # SIGTERM (how a supervisor such as the Tauri shell stops us) takes the
-    # same orderly path as Ctrl+C.
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, _raise_interrupt)
     kwargs = {}
     if sys.platform == "win32":
         # Own process group, so Ctrl+C in this console reaches us first and we
@@ -142,6 +141,17 @@ def _wait_interruptibly(proc: subprocess.Popen) -> int:
 
 def _raise_interrupt(signum, frame):
     raise KeyboardInterrupt
+
+
+def _install_stop_signals() -> None:
+    """SIGTERM (how a supervisor such as the Tauri shell stops us) and, on
+    Windows, Ctrl+Break (how a parent stops a console process group) take the
+    same orderly path as Ctrl+C. Python's default for SIGBREAK is to exit on the
+    spot, leaving the server running until its watchdog noticed. Main thread
+    only, so it's called once per command rather than per server start."""
+    for name in ("SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _raise_interrupt)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -173,21 +183,33 @@ def cmd_run(args) -> int:
     if not args.json:
         cli.step(f"Starting FUK on {url} (first start loads PyTorch; give it a moment)")
     _event(args, "starting", port=port)
+    _install_stop_signals()
     proc = _start_backend(args, port, serve_ui=True)
+    first = True
     try:
-        if not _wait_healthy(port, proc):
-            _event(args, "error", message="backend exited during startup", code=proc.poll())
+        while True:
+            if not _wait_healthy(port, proc):
+                _event(args, "error", message="backend exited during startup", code=proc.poll())
+                if not args.json:
+                    cli.fail("FUK stopped during startup — see the log above. `fuk doctor` "
+                             "checks the usual causes.")
+                _stop(proc)
+                return 1
+            _event(args, "ready", url=url, port=port, pid=proc.pid)
             if not args.json:
-                cli.fail("FUK stopped during startup — see the log above. `fuk doctor` "
-                         "checks the usual causes.")
-            _stop(proc)
-            return 1
-        _event(args, "ready", url=url, port=port, pid=proc.pid)
-        if not args.json:
-            cli.ok(f"FUK is running at {cli.style(url, 'bold')}  (Ctrl+C to stop)")
-        if not args.no_browser:
-            webbrowser.open(url)
-        return _wait_interruptibly(proc)
+                cli.ok(f"FUK is running at {cli.style(url, 'bold')}  (Ctrl+C to stop)")
+            if first and not args.no_browser:
+                webbrowser.open(url)
+            first = False
+            code = _wait_interruptibly(proc)
+            if code != RESTART_EXIT_CODE:
+                return code
+            # The UI's Restart button: a fresh server on the same port. The
+            # page polls until it answers, then reloads.
+            _event(args, "restarting", port=port)
+            if not args.json:
+                cli.step("Restarting FUK")
+            proc = _start_backend(args, port, serve_ui=True)
     except KeyboardInterrupt:
         return 0
     finally:
@@ -209,12 +231,26 @@ def cmd_dev(args) -> int:
         cli.step("Installing frontend packages")
         subprocess.run([runner, "install"], cwd=paths.UI_DIR, check=True)
 
-    backend = _start_backend(args, port, serve_ui=False)
+    _install_stop_signals()
+    state = {"backend": _start_backend(args, port, serve_ui=False), "stopping": False}
+
+    def keep_backend() -> None:
+        """Vite holds the main thread, so a watcher starts a fresh backend when
+        the UI's Restart button asks for one."""
+        while not state["stopping"]:
+            if state["backend"].wait() != RESTART_EXIT_CODE or state["stopping"]:
+                return
+            cli.step("Restarting the backend")
+            state["backend"] = _start_backend(args, port, serve_ui=False)
+
     try:
         cli.step(f"Waiting for the backend on :{port}")
-        if not _wait_healthy(port, backend):
+        if not _wait_healthy(port, state["backend"]):
             cli.fail("Backend stopped during startup — see the log above.")
             return 1
+        import threading
+
+        threading.Thread(target=keep_backend, name="backend-restarts", daemon=True).start()
         cli.ok("Backend up; starting Vite on http://127.0.0.1:3000")
         vite_cmd = [runner, "run", "dev"] + (["--", "--host"] if args.lan else [])
         env = os.environ.copy()
@@ -223,4 +259,5 @@ def cmd_dev(args) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        _stop(backend)
+        state["stopping"] = True
+        _stop(state["backend"])

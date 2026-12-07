@@ -1001,14 +1001,29 @@ async def evict_all_models():
     return _evict_all_models()
 
 
+# Exit code asking `fuk run` / `fuk dev` to start a fresh server (fuk/cli/run.py).
+RESTART_EXIT_CODE = 75
+
+
 @app.post("/api/system/restart")
 async def restart_server():
-    """Restart the server process via os.execv."""
+    """Restart the server process.
+
+    Under `fuk run` / `fuk dev` (FUK_PARENT_PID set) the server exits with
+    RESTART_EXIT_CODE and the CLI starts a new one on the same port. os.execv
+    only replaces the process in place on Linux: on Windows it starts a new
+    process and exits the old one, so `fuk run` saw its server exit and shut
+    down, the new server's watchdog then found no parent, and the UI waited
+    for a server that never came back. A server started by hand (python
+    fuk_web_server.py) still restarts itself with execv.
+    """
     import asyncio
 
     async def _do_restart():
         await asyncio.sleep(0.3)
-        print("[SYSTEM] Restarting server...")
+        print("[SYSTEM] Restarting server...", flush=True)
+        if os.environ.get("FUK_PARENT_PID"):
+            os._exit(RESTART_EXIT_CODE)
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
     asyncio.create_task(_do_restart())
