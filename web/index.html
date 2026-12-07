@@ -147,16 +147,15 @@
                 <div class="head"><span>Layer</span><span>Channels</span></div>
                 <div><span>RGBA</span><span>R G B A</span></div>
                 <div><span>depth</span><span>Z</span></div>
-                <div><span>normal</span><span>R G B</span></div>
-                <div><span>crypto_object</span><span>R G B A</span></div>
-                <div><span>crypto_material</span><span>R G B A</span></div>
+                <div><span>N</span><span>X Y Z</span></div>
+                <div><span>CryptoObject00</span><span>R G B A</span></div>
             </div>
-            <p class="fine" style="margin-top:1rem">The demo uses a toy ray-traced scene. FUK estimates its passes from the finished image, stabilised frame to frame on video. <a href="./wiki.html#aovs">How the passes are made &rarr;</a></p>
+            <p class="fine" style="margin-top:1rem">This is one frame of a real FUK generation, baked down for the browser. The passes were estimated from the finished image, stabilised frame to frame on video. <a href="./wiki.html#aovs">How the passes are made &rarr;</a></p>
         </div>
 
-        <div class="demo reveal" id="aov-demo">
+        <div class="demo reveal" id="aov-demo" data-scene="./demo/aov.bin">
             <div class="demo-bar">
-                <span class="demo-file"><b>generated.exr</b> · 800×450 · float32</span>
+                <span class="demo-file"><b>generated.exr</b> · loading…</span>
                 <div class="seg" role="group" aria-label="Pass">
                     <button type="button" data-pass="beauty" aria-pressed="false">Beauty</button>
                     <button type="button" data-pass="depth" aria-pressed="true">Depth</button>
@@ -180,17 +179,17 @@
 <!-- ============================================================== 02 Range -->
 <section class="section" id="range">
     <div class="wrap split flip">
-        <div class="demo reveal" id="expo-demo">
+        <div class="demo reveal" id="expo-demo" data-scene="./demo/exposure.bin">
             <div class="demo-bar">
-                <span class="demo-file"><b>sh010</b> · exposure check</span>
+                <span class="demo-file"><b>generated.exr</b> · loading…</span>
                 <div class="seg" role="group" aria-label="Bit depth">
-                    <button type="button" data-depth="float" class="hot" aria-pressed="true">32-bit float</button>
+                    <button type="button" data-depth="float" class="hot" aria-pressed="true">Float</button>
                     <button type="button" data-depth="sdr" class="hot" aria-pressed="false">8-bit SDR</button>
                 </div>
             </div>
             <div class="stage">
                 <canvas aria-hidden="true"></canvas>
-                <span class="stage-label l">EXR · 32-bit float</span>
+                <span class="stage-label l">EXR · float</span>
                 <span class="stage-hint">Drag exposure &darr;</span>
             </div>
             <div class="slider-row">
@@ -205,7 +204,7 @@
             <div class="section-head">
                 <div class="eyebrow" data-n="02">Colour &amp; range</div>
                 <h2>Highlights you can still grade.</h2>
-                <p>Pull the exposure down. In float, the sun and the practical keep their shape. In 8-bit they flatten to grey, because the detail was thrown away at 1.0.</p>
+                <p>Pull the exposure down. In float, the practical lamp keeps its shape. In 8-bit it flattens to grey, because the detail was thrown away at 1.0. The frame is a FUK generation run through the SDR&rarr;HDR pass.</p>
             </div>
             <ul class="ticks">
                 <li><span><b>Latent &rarr; EXR.</b> Decodes straight to float, skipping the 8-bit round trip.</span></li>

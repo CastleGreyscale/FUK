@@ -1,6 +1,6 @@
 /* FUK landing page: interactive AOV viewer, exposure demo, small UI bits.
-   The "render" is a tiny CPU ray tracer so the demos show real per-pixel
-   float data (depth, normals, IDs, >1.0 highlights) without shipping images. */
+   The demos read a real FUK frame baked by deploy/web/bake_demo.py, so the
+   values they show (depth, normals, IDs, >1.0 highlights) are what FUK wrote. */
 (function () {
     'use strict';
 
@@ -64,160 +64,72 @@
     });
 
     /* =====================================================================
-       Ray tracer
+       Baked frames
+       A demo's data-scene points at a file written by deploy/web/bake_demo.py
+       from one frame of a FUK multilayer EXR: float beauty, Z, normals and
+       Cryptomatte IDs, gzipped. Format notes live in that script.
        ===================================================================== */
-    const W = 800, H = 450;
-    const OBJECTS = [
-        null,
-        { name: 'ground' },
-        { name: 'hero_sphere', c: [-1.3, 0.8, -0.2], r: 0.8, albedo: [0.42, 0.16, 0.78], mirror: 0, spec: 1.2 },
-        { name: 'chrome_ball', c: [0.45, 0.55, 0.55], r: 0.55, albedo: [0.9, 0.9, 0.88], mirror: 0.7, spec: 0 },
-        { name: 'practical',   c: [1.6, 0.32, -0.5],  r: 0.32, emit: [6.0, 3.3, 1.3] },
-        { name: 'prop',        c: [0.98, 0.18, 1.4],  r: 0.18, albedo: [0.95, 0.5, 0.12], mirror: 0, spec: 0.6 },
-    ];
-    const CRYPTO = [[0, 0, 0], [0.18, 0.55, 0.62], [0.93, 0.32, 0.55], [0.98, 0.78, 0.2], [0.35, 0.85, 0.4], [0.45, 0.45, 1.0]];
-
-    const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const SUN = norm([0.55, 0.22, -1]);
-    const FILL = norm([-0.6, 0.7, 0.8]);
-
-    function sky(d) {
-        const t = Math.sqrt(Math.max(d[1], 0));
-        const r = 0.82 * (1 - t) + 0.12 * t, g = 0.66 * (1 - t) + 0.17 * t, b = 0.78 * (1 - t) + 0.45 * t;
-        const cs = Math.max(dot(d, SUN), 0);
-        const core = Math.pow(cs, 900), halo = Math.pow(cs, 24);
-        return [r + 14 * core + 1.2 * halo, g + 12.5 * core + 0.9 * halo, b + 10 * core + 0.6 * halo];
-    }
-
-    // Nearest hit from origin o along unit dir d. Returns [t, id] or null.
-    function hit(o, d, skipId) {
-        let best = Infinity, id = 0;
-        for (let i = 2; i < OBJECTS.length; i++) {
-            if (i === skipId) continue;
-            const s = OBJECTS[i];
-            const ox = o[0] - s.c[0], oy = o[1] - s.c[1], oz = o[2] - s.c[2];
-            const b = ox * d[0] + oy * d[1] + oz * d[2];
-            const c = ox * ox + oy * oy + oz * oz - s.r * s.r;
-            const disc = b * b - c;
-            if (disc < 0) continue;
-            const t = -b - Math.sqrt(disc);
-            if (t > 1e-4 && t < best) { best = t; id = i; }
+    const HALF = (() => {
+        const t = new Float32Array(65536);
+        for (let h = 0; h < 65536; h++) {
+            const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, m = h & 0x3ff;
+            t[h] = e === 0 ? s * m * 2 ** -24
+                : e === 31 ? (m ? NaN : s * Infinity)
+                : s * (1 + m / 1024) * 2 ** (e - 15);
         }
-        if (d[1] < -1e-6 && skipId !== 1) {
-            const t = -o[1] / d[1];
-            if (t > 1e-4 && t < best) { best = t; id = 1; }
+        return t;
+    })();
+
+    async function fetchBytes(url) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+        let buf = new Uint8Array(await res.arrayBuffer());
+        // Some hosts send .bin with Content-Encoding: gzip and the browser has
+        // already unpacked it; only decompress if the gzip magic is still there.
+        if (buf[0] === 0x1f && buf[1] === 0x8b) {
+            const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+            buf = new Uint8Array(await new Response(stream).arrayBuffer());
         }
-        return id ? [best, id] : null;
+        return buf;
     }
 
-    function shadowed(p, l, selfId) {
-        const h = hit(p, l, selfId);
-        return h !== null && h[1] !== 4; // the practical is a light, not an occluder
-    }
+    function decodeScene(bytes) {
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+        if (magic !== 'FUKD') throw new Error('not a FUK demo file');
+        const jsonLen = dv.getUint32(8, true);
+        const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + jsonLen)));
+        const base = 12 + jsonLen + ((4 - ((12 + jsonLen) % 4)) % 4);
+        const W = meta.width, H = meta.height;
+        const scene = { W, H, meta, objects: meta.objects || ['background'] };
 
-    // Diffuse-ish shading at a surface point (no recursion).
-    function shade(p, n, id, d, depth) {
-        const s = OBJECTS[id];
-        if (s.emit) return s.emit.slice();
-        let albedo, mirror = 0, spec = 0;
-        if (id === 1) {
-            const ch = (Math.floor(p[0] * 2) + Math.floor(p[2] * 2)) & 1;
-            const g = ch ? 0.2 : 0.15;
-            albedo = [g, g, g * 1.04];
-        } else { albedo = s.albedo; mirror = s.mirror; spec = s.spec; }
-
-        const amb = 0.28 + 0.22 * (n[1] * 0.5 + 0.5);
-        let r = albedo[0] * amb * 0.75, g = albedo[1] * amb * 0.8, b = albedo[2] * amb * 1.0;
-
-        const ndl = dot(n, SUN);
-        if (ndl > 0 && !shadowed(p, SUN, id)) {
-            const k = 2.4 * ndl;
-            r += albedo[0] * k; g += albedo[1] * k * 0.93; b += albedo[2] * k * 0.84;
-            if (spec) {
-                const hv = norm([SUN[0] - d[0], SUN[1] - d[1], SUN[2] - d[2]]);
-                const sp = spec * Math.pow(Math.max(dot(n, hv), 0), 90) * 6;
-                r += sp; g += sp * 0.95; b += sp * 0.9;
+        for (const b of meta.buffers) {
+            const n = b.shape.reduce((a, c) => a * c, 1), off = base + b.offset;
+            let arr;
+            if (b.type === 'f16p') {
+                arr = new Float32Array(n);
+                const lo = bytes.subarray(off, off + n), hi = bytes.subarray(off + n, off + 2 * n);
+                for (let i = 0; i < n; i++) arr[i] = HALF[lo[i] | (hi[i] << 8)];
+            } else if (b.type === 'i8') {
+                const src = new Int8Array(bytes.buffer, bytes.byteOffset + off, n);
+                arr = new Float32Array(n);
+                for (let i = 0; i < n; i++) arr[i] = src[i] / 127;
+            } else if (b.type === 'u8') {
+                arr = bytes.slice(off, off + n);
+            } else {
+                throw new Error(`unknown buffer type ${b.type}`);
             }
+            scene[b.name] = arr;
         }
-        const ndf = Math.max(dot(n, FILL), 0) * 0.55;
-        r += albedo[0] * ndf * 0.6; g += albedo[1] * ndf * 0.7; b += albedo[2] * ndf;
-
-        // Warm bounce from the practical light
-        const L = OBJECTS[4];
-        const lx = L.c[0] - p[0], ly = L.c[1] - p[1], lz = L.c[2] - p[2];
-        const ld2 = lx * lx + ly * ly + lz * lz, ld = Math.sqrt(ld2);
-        const ndp = (n[0] * lx + n[1] * ly + n[2] * lz) / ld;
-        if (ndp > 0 && id !== 4) {
-            const k = ndp * (L.r * L.r) / ld2 * 1.6;
-            r += albedo[0] * L.emit[0] * k; g += albedo[1] * L.emit[1] * k; b += albedo[2] * L.emit[2] * k;
-        }
-
-        if (mirror && depth === 0) {
-            const dn = 2 * dot(d, n);
-            const rd = norm([d[0] - dn * n[0], d[1] - dn * n[1], d[2] - dn * n[2]]);
-            const rc = trace(p, rd, 1, id);
-            const fres = mirror + (1 - mirror) * Math.pow(1 - Math.max(-dot(d, n), 0), 5);
-            r = r * (1 - fres) + rc[0] * fres; g = g * (1 - fres) + rc[1] * fres; b = b * (1 - fres) + rc[2] * fres;
-        }
-
-        if (id === 1) { // distance haze toward the horizon
-            const dist = Math.hypot(p[0], p[2] - 6.6);
-            const f = 1 - Math.exp(-dist * 0.045);
-            r = r * (1 - f) + 0.8 * f; g = g * (1 - f) + 0.65 * f; b = b * (1 - f) + 0.76 * f;
-        }
-        return [r, g, b];
-    }
-
-    function surfaceNormal(p, id) {
-        if (id === 1) return [0, 1, 0];
-        const s = OBJECTS[id];
-        return [(p[0] - s.c[0]) / s.r, (p[1] - s.c[1]) / s.r, (p[2] - s.c[2]) / s.r];
-    }
-
-    function trace(o, d, depth, skipId) {
-        const h = hit(o, d, skipId);
-        if (!h) return sky(d);
-        const p = [o[0] + d[0] * h[0], o[1] + d[1] * h[0], o[2] + d[2] * h[0]];
-        return shade(p, surfaceNormal(p, h[1]), h[1], d, depth);
-    }
-
-    let scene = null;
-    function render() {
-        if (scene) return scene;
-        const N = W * H;
-        const hdr = new Float32Array(N * 3), z = new Float32Array(N), nrm = new Float32Array(N * 3), ids = new Uint8Array(N);
-        const eye = [0.2, 1.6, 6.6], target = [0.1, 0.55, 0];
-        const fw = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
-        const rt = norm([-fw[2], 0, fw[0]]);
-        const up = [rt[1] * fw[2] - rt[2] * fw[1], rt[2] * fw[0] - rt[0] * fw[2], rt[0] * fw[1] - rt[1] * fw[0]];
-        const tanY = Math.tan((36 / 2) * Math.PI / 180), tanX = tanY * W / H;
-
-        for (let y = 0; y < H; y++) {
-            const v = (1 - (y + 0.5) / H * 2) * tanY;
-            for (let x = 0; x < W; x++) {
-                const u = ((x + 0.5) / W * 2 - 1) * tanX;
-                const d = norm([fw[0] + rt[0] * u + up[0] * v, fw[1] + rt[1] * u + up[1] * v, fw[2] + rt[2] * u + up[2] * v]);
-                const i = y * W + x;
-                const h = hit(eye, d, 0);
-                let c;
-                if (!h) { c = sky(d); z[i] = Infinity; }
-                else {
-                    const p = [eye[0] + d[0] * h[0], eye[1] + d[1] * h[0], eye[2] + d[2] * h[0]];
-                    const n = surfaceNormal(p, h[1]);
-                    c = shade(p, n, h[1], d, 0);
-                    z[i] = h[0] * dot(d, fw);
-                    nrm[i * 3] = n[0]; nrm[i * 3 + 1] = n[1]; nrm[i * 3 + 2] = n[2];
-                    ids[i] = h[1];
-                }
-                hdr[i * 3] = c[0]; hdr[i * 3 + 1] = c[1]; hdr[i * 3 + 2] = c[2];
-            }
-        }
-        let peak = 0;
-        for (let i = 0; i < hdr.length; i++) if (hdr[i] > peak) peak = hdr[i];
-        scene = { hdr, z, nrm, ids, peak };
+        if (!scene.beauty) throw new Error('no beauty buffer');
         return scene;
     }
+
+    const scenes = new Map();
+    const loadScene = (url) => {
+        if (!scenes.has(url)) scenes.set(url, fetchBytes(url).then(decodeScene));
+        return scenes.get(url);
+    };
 
     /* ---------------- display helpers ---------------- */
     const LUT_N = 4096;
@@ -231,37 +143,59 @@
         const s = i / 255;
         fromSRGB8[i] = s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
     }
-    const disp = (v) => toSRGB[v >= 1 ? LUT_N : v <= 0 ? 0 : (v * LUT_N) | 0];
+    const disp = (v) => toSRGB[v >= 1 ? LUT_N : v > 0 ? (v * LUT_N) | 0 : 0];
 
-    function makeCanvas() {
+    function passCanvas(W, H, fill) {
         const c = document.createElement('canvas');
         c.width = W; c.height = H;
-        return c;
-    }
-
-    function passCanvas(fill) {
-        const c = makeCanvas(), ctx = c.getContext('2d');
+        const ctx = c.getContext('2d');
         const img = ctx.createImageData(W, H), px = img.data;
         for (let i = 0, j = 0; i < W * H; i++, j += 4) { fill(i, px, j); px[j + 3] = 255; }
         ctx.putImageData(img, 0, 0);
         return c;
     }
 
-    const fmt = (v, n = 3) => (v === Infinity ? 'inf' : v.toFixed(n));
+    // A Cryptomatte viewer's look: one well-separated colour per object.
+    function idColour(i) {
+        if (i === 0) return [0, 0, 0];
+        const h = (i * 0.618034) % 1, s = 0.65, l = 0.55;
+        const f = (n) => {
+            const k = (n + h * 12) % 12;
+            return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+        };
+        return [Math.round(255 * f(0)), Math.round(255 * f(8)), Math.round(255 * f(4))];
+    }
 
-    function stagePixel(stage, ev) {
+    const fmt = (v, n = 3) => (v === Infinity ? 'inf' : v.toFixed(n));
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+    function stagePixel(stage, ev, W, H) {
         const r = stage.getBoundingClientRect();
         const fx = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 0.9999);
         const fy = Math.min(Math.max((ev.clientY - r.top) / r.height, 0), 0.9999);
         return { fx, x: (fx * W) | 0, y: (fy * H) | 0 };
     }
 
-    // Render lazily when a demo first nears the viewport.
+    function fileLabel(demo, s, extra) {
+        const el = demo.querySelector('.demo-file');
+        const src = s.meta.source || {};
+        if (el) el.innerHTML = `<b>${esc(s.meta.label)}</b> · ${src.width || s.W}×${src.height || s.H} · ${esc(extra)}`;
+    }
+
+    function failed(demo, err) {
+        console.warn('FUK demo:', err);
+        const out = demo.querySelector('.readout');
+        if (out) out.textContent = 'The demo frame didn’t load.';
+        demo.querySelectorAll('.stage-hint, .wipe-handle, .stage-label').forEach((n) => { n.hidden = true; });
+    }
+
+    // Load lazily when a demo first nears the viewport.
     function whenNear(el, fn) {
-        if (!('IntersectionObserver' in window)) { fn(); return; }
+        const go = () => loadScene(el.dataset.scene).then((s) => fn(s), (e) => failed(el, e));
+        if (!('IntersectionObserver' in window)) { go(); return; }
         const io = new IntersectionObserver((es) => {
-            if (es.some((e) => e.isIntersecting)) { io.disconnect(); fn(); }
-        }, { rootMargin: '400px 0px' });
+            if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); }
+        }, { rootMargin: '600px 0px' });
         io.observe(el);
     }
 
@@ -269,27 +203,33 @@
        AOV viewer: wipe between beauty and a pass
        ===================================================================== */
     const aov = document.getElementById('aov-demo');
-    if (aov) whenNear(aov, () => {
-        const s = render();
-        const zs = s.z, zMin = 4.5, zMax = 16;
+    if (aov && aov.dataset.scene) whenNear(aov, (s) => {
+        const { W, H } = s;
+        const zm = s.meta.z || {};
+        const zNear = zm.near ?? 0, zFar = zm.far ?? 1, zUnit = /metre/.test(zm.units || '') ? ' m' : '';
+
         const passes = {
-            beauty: { label: 'RGBA', canvas: passCanvas((i, px, j) => { px[j] = disp(s.hdr[i * 3]); px[j + 1] = disp(s.hdr[i * 3 + 1]); px[j + 2] = disp(s.hdr[i * 3 + 2]); }) },
-            depth: { label: 'depth.Z', canvas: passCanvas((i, px, j) => {
-                const v = zs[i] === Infinity ? 0 : Math.max(0, Math.min(1, 1 - (zs[i] - zMin) / (zMax - zMin)));
-                px[j] = px[j + 1] = px[j + 2] = Math.round(255 * Math.pow(v, 1.4));
+            beauty: { label: 'RGBA', canvas: passCanvas(W, H, (i, px, j) => {
+                px[j] = disp(s.beauty[i * 3]); px[j + 1] = disp(s.beauty[i * 3 + 1]); px[j + 2] = disp(s.beauty[i * 3 + 2]);
             }) },
-            normal: { label: 'normal.RGB', canvas: passCanvas((i, px, j) => {
-                if (!s.ids[i]) { px[j] = px[j + 1] = px[j + 2] = 0; return; }
-                px[j] = Math.round(255 * (s.nrm[i * 3] * 0.5 + 0.5));
-                px[j + 1] = Math.round(255 * (s.nrm[i * 3 + 1] * 0.5 + 0.5));
-                px[j + 2] = Math.round(255 * (s.nrm[i * 3 + 2] * 0.5 + 0.5));
-            }) },
-            crypto: { label: 'crypto_object', canvas: passCanvas((i, px, j) => {
-                const c = CRYPTO[s.ids[i]];
-                px[j] = 255 * c[0]; px[j + 1] = 255 * c[1]; px[j + 2] = 255 * c[2];
-            }) },
-            alpha: { label: 'A', canvas: passCanvas((i, px, j) => { px[j] = px[j + 1] = px[j + 2] = s.ids[i] > 1 ? 255 : 0; }) },
         };
+        if (s.z) passes.depth = { label: 'depth.Z', canvas: passCanvas(W, H, (i, px, j) => {
+            const v = Math.max(0, Math.min(1, 1 - (s.z[i] - zNear) / (zFar - zNear || 1)));
+            px[j] = px[j + 1] = px[j + 2] = Math.round(255 * v);
+        }) };
+        if (s.normal) passes.normal = { label: 'N.XYZ', canvas: passCanvas(W, H, (i, px, j) => {
+            px[j] = Math.round(255 * (s.normal[i * 3] * 0.5 + 0.5));
+            px[j + 1] = Math.round(255 * (s.normal[i * 3 + 1] * 0.5 + 0.5));
+            px[j + 2] = Math.round(255 * (s.normal[i * 3 + 2] * 0.5 + 0.5));
+        }) };
+        if (s.crypto) {
+            const pal = s.objects.map((_, i) => idColour(i));
+            passes.crypto = { label: 'CryptoObject', canvas: passCanvas(W, H, (i, px, j) => {
+                const c = pal[s.crypto[i]];
+                px[j] = c[0]; px[j + 1] = c[1]; px[j + 2] = c[2];
+            }) };
+        }
+        if (s.alpha) passes.alpha = { label: 'A', canvas: passCanvas(W, H, (i, px, j) => { px[j] = px[j + 1] = px[j + 2] = s.alpha[i]; }) };
 
         const stage = aov.querySelector('.stage');
         const canvas = stage.querySelector('canvas');
@@ -300,8 +240,10 @@
         const labelR = stage.querySelector('.stage-label.r');
         const hint = stage.querySelector('.stage-hint');
         const out = aov.querySelector('.readout');
-        const buttons = aov.querySelectorAll('[data-pass]');
-        let mode = 'depth', split = 0.5;
+        const buttons = [...aov.querySelectorAll('[data-pass]')];
+        buttons.forEach((b) => { b.hidden = !passes[b.dataset.pass]; });
+        let mode = passes.depth ? 'depth' : 'beauty', split = 0.5;
+        fileLabel(aov, s, 'float');
 
         function draw() {
             ctx.drawImage(passes.beauty.canvas, 0, 0);
@@ -317,34 +259,29 @@
             labelR.textContent = passes[mode].label;
             stage.classList.toggle('wipe', wipe);
             stage.setAttribute('aria-valuenow', Math.round(split * 100));
+            buttons.forEach((o) => o.setAttribute('aria-pressed', o.dataset.pass === mode));
         }
 
         function probe(x, y) {
-            const i = y * W + x, id = s.ids[i];
-            const rgb = [s.hdr[i * 3], s.hdr[i * 3 + 1], s.hdr[i * 3 + 2]];
-            const n = id ? `${fmt(s.nrm[i * 3], 2)} ${fmt(s.nrm[i * 3 + 1], 2)} ${fmt(s.nrm[i * 3 + 2], 2)}` : '—';
-            out.innerHTML =
-                `<span>px <b>${x},${y}</b></span>` +
-                `<span>RGB <b>${fmt(rgb[0])} ${fmt(rgb[1])} ${fmt(rgb[2])}</b></span>` +
-                `<span>Z <b>${fmt(s.z[i], 2)}</b></span>` +
-                `<span>N <b>${n}</b></span>` +
-                `<span>id <b>${id ? OBJECTS[id].name : 'sky'}</b></span>`;
+            const i = y * W + x;
+            const rgb = [s.beauty[i * 3], s.beauty[i * 3 + 1], s.beauty[i * 3 + 2]];
+            let html = `<span>px <b>${x},${y}</b></span><span>RGB <b>${fmt(rgb[0])} ${fmt(rgb[1])} ${fmt(rgb[2])}</b></span>`;
+            if (s.z) html += `<span>Z <b>${fmt(s.z[i], 2)}${zUnit}</b></span>`;
+            if (s.normal) html += `<span>N <b>${fmt(s.normal[i * 3], 2)} ${fmt(s.normal[i * 3 + 1], 2)} ${fmt(s.normal[i * 3 + 2], 2)}</b></span>`;
+            if (s.crypto) html += `<span>id <b>${esc(s.objects[s.crypto[i]])}</b></span>`;
+            out.innerHTML = html;
         }
 
-        buttons.forEach((b) => b.addEventListener('click', () => {
-            mode = b.dataset.pass;
-            buttons.forEach((o) => o.setAttribute('aria-pressed', o === b));
-            draw();
-        }));
+        buttons.forEach((b) => b.addEventListener('click', () => { mode = b.dataset.pass; draw(); }));
 
         let dragging = false;
         stage.addEventListener('pointerdown', (e) => {
             dragging = true; stage.setPointerCapture(e.pointerId);
-            const p = stagePixel(stage, e); split = p.fx; draw(); probe(p.x, p.y);
+            const p = stagePixel(stage, e, W, H); split = p.fx; draw(); probe(p.x, p.y);
             hint.classList.add('gone');
         });
         stage.addEventListener('pointermove', (e) => {
-            const p = stagePixel(stage, e);
+            const p = stagePixel(stage, e, W, H);
             if (dragging) { split = p.fx; draw(); }
             probe(p.x, p.y);
         });
@@ -366,17 +303,14 @@
        Exposure: 8-bit SDR vs 32-bit float
        ===================================================================== */
     const expo = document.getElementById('expo-demo');
-    if (expo) whenNear(expo, () => {
-        const s = render();
-        const N = W * H;
-        // What an 8-bit SDR delivery keeps: clamp to [0,1], quantise, decode.
+    if (expo && expo.dataset.scene) whenNear(expo, (s) => {
+        const { W, H } = s, N = W * H;
+        // The 8-bit side: the baked SDR original when there is one, otherwise
+        // what an 8-bit delivery of this frame keeps (clamp to 1, quantise).
         const sdr = new Float32Array(N * 3);
-        for (let i = 0; i < N * 3; i++) {
-            const v = Math.min(Math.max(s.hdr[i], 0), 1);
-            sdr[i] = fromSRGB8[disp(v)];
-        }
-        let clippedSrc = 0;
-        for (let i = 0; i < N; i++) if (s.hdr[i * 3] > 1 || s.hdr[i * 3 + 1] > 1 || s.hdr[i * 3 + 2] > 1) clippedSrc++;
+        if (s.sdr) for (let i = 0; i < N * 3; i++) sdr[i] = fromSRGB8[s.sdr[i]];
+        else for (let i = 0; i < N * 3; i++) sdr[i] = fromSRGB8[disp(s.beauty[i])];
+        const peak = s.meta.peak, clipped = s.meta.clippedFraction;
 
         const canvas = expo.querySelector('canvas');
         canvas.width = W; canvas.height = H;
@@ -392,7 +326,7 @@
 
         function draw() {
             const ev = parseFloat(slider.value), gain = Math.pow(2, ev);
-            const buf = src === 'float' ? s.hdr : sdr;
+            const buf = src === 'float' ? s.beauty : sdr;
             for (let i = 0, j = 0; i < N; i++, j += 4) {
                 px[j] = disp(buf[i * 3] * gain);
                 px[j + 1] = disp(buf[i * 3 + 1] * gain);
@@ -401,19 +335,20 @@
             }
             ctx.putImageData(img, 0, 0);
             outEv.textContent = (ev > 0 ? '+' : '') + ev.toFixed(1);
-            label.textContent = src === 'float' ? 'EXR · 32-bit float' : 'SDR · 8-bit';
+            label.textContent = src === 'float' ? 'EXR · float' : 'SDR · 8-bit';
             if (last) probe(last.x, last.y); else summary();
         }
 
         function summary() {
-            const pct = (100 * clippedSrc / N).toFixed(1);
             out.innerHTML = src === 'float'
-                ? `<span>peak <b>${s.peak.toFixed(2)}</b></span><span class="ok">${Math.log2(s.peak).toFixed(1)} stops above 1.0 preserved</span>`
-                : `<span>peak <b>1.000</b></span><span class="warn">${pct}% of pixels clipped at 1.0. That detail is gone</span>`;
+                ? (peak > 1
+                    ? `<span>peak <b>${peak.toFixed(2)}</b></span><span class="ok">${Math.log2(peak).toFixed(1)} stops above 1.0 preserved</span>`
+                    : `<span>peak <b>${peak.toFixed(3)}</b></span>`)
+                : `<span>peak <b>1.000</b></span><span class="warn">${(100 * clipped).toFixed(1)}% of pixels clipped at 1.0. That detail is gone</span>`;
         }
 
         function probe(x, y) {
-            const i = y * W + x, buf = src === 'float' ? s.hdr : sdr;
+            const i = y * W + x, buf = src === 'float' ? s.beauty : sdr;
             const v = [buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2]];
             const clip = src !== 'float' && v.every((c) => c >= 0.999);
             out.innerHTML =
@@ -430,9 +365,10 @@
         slider.addEventListener('input', () => { hint.classList.add('gone'); draw(); });
 
         const stage = expo.querySelector('.stage');
-        stage.addEventListener('pointermove', (e) => { const p = stagePixel(stage, e); last = p; probe(p.x, p.y); });
+        stage.addEventListener('pointermove', (e) => { const p = stagePixel(stage, e, W, H); last = p; probe(p.x, p.y); });
         stage.addEventListener('pointerleave', () => { last = null; summary(); });
 
+        fileLabel(expo, s, 'exposure check');
         draw();
     });
 })();
