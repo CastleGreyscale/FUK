@@ -9,6 +9,9 @@ publishes the section for that version as the GitHub release notes.
 - Shared plumbing now comes from the [cuss](https://github.com/CastleGreyscale/cuss) repo (pinned, and shipped inside the release archive), the same code DAMMIT uses, instead of FUK's own copy. Nothing changes for users.
 - A few spacing values in the Models panel and 3D views snap to the spacing scale (1–2 px).
 
+### Fixed
+- A git checkout that pulled the switch to the cuss repo no longer fails with "No module named 'cuss.paths'": the old `cuss/` folder's leftover `__pycache__` was mistaken for the package. Run `fuk vendor sync` once after pulling.
+
 ## [0.1.4] - 2026-12-07
 
 ### Fixed
