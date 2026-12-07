@@ -62,6 +62,28 @@ def test_cuss_comes_from_the_vendored_repo():
     assert Path(cuss.__file__).resolve().is_relative_to((REPO / "fuk" / "vendor" / "cuss").resolve())
 
 
+def test_uninstalled_cuss_falls_back_to_vendored_even_with_stale_folder(tmp_path):
+    """A pip venv built before the cuss-repo switch doesn't have cuss
+    installed, and pulling the switch leaves the old cuss/ folder with its
+    __pycache__ behind, which imports as an empty namespace package. `import
+    fuk` must still make the vendored cuss the one that loads (Brad's checkout
+    hit "No module named 'cuss'" from the CLI, which imports cuss before
+    fuk.paths)."""
+    import subprocess
+
+    stale = tmp_path / "cuss" / "__pycache__"
+    stale.mkdir(parents=True)
+    (stale / "paths.cpython-312.pyc").write_bytes(b"")
+    # -S: no site-packages, so cuss isn't installed, as in that pip venv.
+    code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; "
+            "import fuk, cuss; print(cuss.__file__)")
+    r = subprocess.run([sys.executable, "-S", "-c", code, str(tmp_path), str(REPO)],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    vendored = (REPO / "fuk" / "vendor" / "cuss").resolve()
+    assert Path(r.stdout.strip()).resolve().is_relative_to(vendored), r.stdout
+
+
 # ── Setup and shipped files ──────────────────────────────────────────────────
 
 def test_templates_are_valid_json():

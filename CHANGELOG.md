@@ -10,7 +10,7 @@ publishes the section for that version as the GitHub release notes.
 - A few spacing values in the Models panel and 3D views snap to the spacing scale (1–2 px).
 
 ### Fixed
-- A git checkout that pulled the switch to the cuss repo no longer fails with "No module named 'cuss.paths'": the old `cuss/` folder's leftover `__pycache__` was mistaken for the package. Run `fuk vendor sync` once after pulling.
+- A git checkout whose environment predates the switch to the cuss repo (a pip venv) no longer fails with "No module named 'cuss'" or "No module named 'cuss.paths'". The `fuk` command imported cuss before the fallback to the vendored copy ran, and the old `cuss/` folder's leftover `__pycache__` was mistaken for the package. Run `fuk vendor sync` once after pulling.
 
 ## [0.1.4] - 2026-12-07
 
