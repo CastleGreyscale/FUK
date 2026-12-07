@@ -408,8 +408,10 @@ From a git checkout (see [From a git checkout](#from-a-git-checkout-contributors
 ```bash
 ./setup.sh
 venv/bin/fuk dev          # backend + Vite with hot reload on http://127.0.0.1:3000
-venv/bin/pytest tests     # installer / CUSS layer tests (no GPU)
+venv/bin/pytest tests     # installer + UI convention tests (no GPU)
 ```
+
+Shared plumbing (folders, `cuss.toml`, `fuk doctor`'s framework, config updates, the UI's base CSS and spacing check) comes from [cuss](https://github.com/CastleGreyscale/cuss), the same code DAMMIT uses. It's pinned in `fuk/vendor_manifest.toml` and cloned by `./setup.sh` (`fuk vendor sync`) into `fuk/vendor/cuss`. Change it in the cuss repo, then bump the pin.
 
 Releases: bump `fuk/__init__.py`, add a `CHANGELOG.md` entry, tag `vX.Y.Z`. CI builds the archives, test-installs them on Linux and Windows, and publishes the release.
 

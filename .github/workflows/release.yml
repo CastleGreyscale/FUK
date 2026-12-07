@@ -29,7 +29,7 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Vendor trees
-        run: uv run --no-project --python 3.12 --with platformdirs --with psutil python -m fuk.cli vendor sync
+        run: uv run --no-project --python 3.12 python -m fuk.cli vendor sync
 
       - name: Build UI
         working-directory: fuk/ui
@@ -38,7 +38,7 @@ jobs:
           bun run build
 
       - name: Archives
-        run: uv run --no-project --python 3.12 --with platformdirs --with psutil python install/build_release.py --out release
+        run: uv run --no-project --python 3.12 python install/build_release.py --out release
 
       - uses: actions/upload-artifact@v7
         with:

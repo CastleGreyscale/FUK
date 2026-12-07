@@ -119,23 +119,23 @@
   line-height: 1.35;
 }
 
-.mm-tool-desc    { color: var(--color-gray-400); margin-top: 0.15rem; }
-.mm-tool-detail  { color: var(--color-success-400); margin-top: 0.2rem; }
-.mm-tool-missing { color: var(--color-error-400);   margin-top: 0.2rem; }
+.mm-tool-desc    { color: var(--color-gray-400); margin-top: var(--spacing-2xs); }
+.mm-tool-detail  { color: var(--color-success-400); margin-top: var(--spacing-xs); }
+.mm-tool-missing { color: var(--color-error-400);   margin-top: var(--spacing-xs); }
 .mm-tool-missing code {
   background: var(--color-gray-800);
   padding: 0.05rem var(--spacing-xs);
   border-radius: var(--radius-sm);
 }
 
-.mm-tool-dl { margin-top: 0.4rem; }
+.mm-tool-dl { margin-top: var(--spacing-xs-sm); }
 
 .mm-link { color: var(--color-gray-500); display: inline-flex; }
 .mm-link:hover { color: var(--color-primary-400); }
 
 /* --- Models --------------------------------------------------------------- */
 
-.mm-models { display: flex; flex-direction: column; gap: 0.35rem; }
+.mm-models { display: flex; flex-direction: column; gap: var(--spacing-xs-sm); }
 
 .mm-model {
   border: var(--border-width) solid var(--color-gray-700);
@@ -148,8 +148,8 @@
    must never require hunting for it. */
 .mm-model--off { opacity: 0.55; }
 
-.mm-model-main { display: flex; align-items: flex-start; gap: 0.6rem; }
-.mm-check { display: flex; align-items: center; padding-top: 0.15rem; }
+.mm-model-main { display: flex; align-items: flex-start; gap: var(--spacing-sm); }
+.mm-check { display: flex; align-items: center; padding-top: var(--spacing-2xs); }
 .mm-model-body { flex: 1; min-width: 0; }
 
 .mm-model-head {
@@ -251,9 +251,9 @@
   font-size: var(--font-size-sm);
 }
 
-.mm-repo { margin-bottom: 0.45rem; }
+.mm-repo { margin-bottom: var(--spacing-sm); }
 .mm-repo-id { font-weight: 600; font-family: ui-monospace, monospace; }
-.mm-repo-links { display: flex; gap: 0.6rem; margin: 0.15rem 0; }
+.mm-repo-links { display: flex; gap: var(--spacing-sm); margin: var(--spacing-2xs) 0; }
 .mm-repo-links a { color: var(--color-primary-400); }
 
 .mm-path {
@@ -262,8 +262,8 @@
   word-break: break-all;
 }
 
-.mm-parts { width: 100%; border-collapse: collapse; margin-top: 0.35rem; }
-.mm-parts td { padding: 0.12rem 0.35rem 0.12rem 0; vertical-align: top; }
+.mm-parts { width: 100%; border-collapse: collapse; margin-top: var(--spacing-xs-sm); }
+.mm-parts td { padding: var(--spacing-2xs) var(--spacing-xs-sm) var(--spacing-2xs) 0; vertical-align: top; }
 .mm-parts td:first-child { width: 1rem; color: var(--color-success-400); }
 .mm-parts code { color: var(--color-gray-400); word-break: break-all; }
 .mm-part--missing td:first-child { color: var(--color-gray-600); }
@@ -273,7 +273,7 @@
    sunken panel as .mm-detail, so they read as belonging to the model rather
    than as a second list of models. */
 
-.mm-addons { margin-top: 0.15rem; }
+.mm-addons { margin-top: var(--spacing-2xs); }
 .mm-addons-toggle { color: var(--color-info-400); }
 
 .mm-addons-sub {
@@ -327,7 +327,7 @@
 
 .mm-addon--have .mm-addon-size { color: var(--color-success-400); }
 
-.mm-addons .mm-dl { margin-top: 0.4rem; align-self: flex-start; }
+.mm-addons .mm-dl { margin-top: var(--spacing-xs-sm); align-self: flex-start; }
 
 .mm-footnote {
   font-size: var(--font-size-sm);

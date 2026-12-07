@@ -8,8 +8,8 @@ Contents (one top-level `fuk/` folder):
   * fuk/vendor/<tree> — the pinned upstream trees, already patched, tracked
     files only (via `fuk vendor export`), so users never need git
 
-Needs only the standard library plus platformdirs (for fuk.paths); it never
-imports torch, so it runs on a bare CI runner. Fixed asset names (no version
+Needs only the standard library (the vendor export is stdlib-only; it never
+imports torch or cuss), so it runs on a bare CI runner. Fixed asset names (no version
 in the filename) are what let the installers use GitHub's stable
 releases/latest/download/<name> URLs.
 """

@@ -19,6 +19,7 @@ import subprocess
 import sys
 
 from cuss import cli
+
 from fuk import __version__, paths
 
 MARKER = paths.REPO_DIR / ".cuss-install.json"

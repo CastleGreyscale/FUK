@@ -20,9 +20,10 @@ REPO_DIR = PKG_DIR.parent
 try:
     import cuss  # noqa: F401 — availability probe
 except ImportError:
-    # An editable install made before `cuss` joined pyproject's package list
-    # maps only `fuk`; the sibling package is still right there in the repo.
-    sys.path.append(str(REPO_DIR))
+    # cuss is its own repo, vendored at fuk/vendor/cuss (`fuk vendor sync`)
+    # and installed by `uv sync`. An environment built before that (a pip
+    # venv) doesn't have it installed, but the vendored tree is right there.
+    sys.path.append(str(PKG_DIR / "vendor" / "cuss"))
 
 # Re-exports: app code imports tools through fuk.paths (which carries the
 # fallback above) rather than importing cuss directly.

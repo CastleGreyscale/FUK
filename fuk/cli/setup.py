@@ -27,6 +27,7 @@ from pathlib import Path
 from cuss import cli
 from cuss import config as cuss_config
 from cuss import paths as cuss_paths
+
 from fuk import paths
 
 WINDOWS = sys.platform == "win32"
@@ -96,6 +97,7 @@ def cmd_setup(args) -> int:
 
 
     from cuss import doctor as d
+
     from fuk.cli.doctor import run_checks
 
     results = run_checks(gpu=True)

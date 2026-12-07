@@ -57,3 +57,11 @@ platforms = ["linux"]
 # Single-image 3D only; its runtime is a separate ~18 GB env
 # (fuk/core/threed/install_trellis_env.sh). Absence is not a fault.
 optional = true
+
+[cuss]
+# Shared CUSS plumbing (paths, cuss.toml, doctor, config merge, SPA serving,
+# stylecheck, ui/base.css). DAMMIT pins the same repo: bump deliberately and
+# re-run both apps' tests. Installed by uv as a path source (pyproject.toml).
+url = "https://github.com/CastleGreyscale/cuss.git"
+sha = "191cf64eae09a7a306bf17dea3eccf349b7a957f"  # v0.1.0
+package = true

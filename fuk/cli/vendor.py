@@ -4,6 +4,12 @@ For git checkouts, CI and the release build. End users never run this: the
 release tarball already contains the trees, checked out and patched. Pins live
 in fuk/vendor_manifest.toml; patches in fuk/vendor/patches/.
 
+**Standard library only.** One of the trees is `cuss` itself, so on a fresh
+checkout this runs before cuss exists: fuk/cli/__init__.py dispatches
+`vendor` here before importing anything else, and tests/test_installer.py
+checks this file imports nothing outside the stdlib (or fuk's own package
+root, which imports nothing).
+
 Needs git. Behaviour matches setup.sh's old clone_pinned: a missing tree is
 cloned at the pin and patched; an existing tree is never touched, but a HEAD
 that doesn't match the pin is reported loudly — a stale vendor tree produces
@@ -12,17 +18,48 @@ bugs that look like FUK bugs.
 
 from __future__ import annotations
 
+import argparse
 import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
-from cuss import cli
-from fuk import paths
+PKG_DIR = Path(__file__).resolve().parent.parent      # fuk/
+VENDOR_DIR = PKG_DIR / "vendor"
+MANIFEST = PKG_DIR / "vendor_manifest.toml"
+PATCHES = VENDOR_DIR / "patches"
 
-MANIFEST = paths.PKG_DIR / "vendor_manifest.toml"
-PATCHES = paths.VENDOR_DIR / "patches"
+
+class _Out:
+    """The few output helpers this needs, without cuss.cli."""
+
+    @staticmethod
+    def say(msg: str = "") -> None:
+        print(msg, flush=True)
+
+    @staticmethod
+    def ok(msg: str) -> None:
+        print(f"  ✓ {msg}", flush=True)
+
+    @staticmethod
+    def warn(msg: str) -> None:
+        print(f"  ! {msg}", flush=True)
+
+    @staticmethod
+    def fail(msg: str) -> None:
+        print(f"  ✗ {msg}", file=sys.stderr, flush=True)
+
+    @staticmethod
+    def step(msg: str) -> None:
+        print(f"→ {msg}", flush=True)
+
+    @staticmethod
+    def style(msg: str, _style: str = "") -> str:
+        return msg
+
+
+cli = _Out()
 
 
 def load_manifest() -> dict[str, dict]:
@@ -30,8 +67,8 @@ def load_manifest() -> dict[str, dict]:
         return tomllib.load(f)
 
 
-def register(sub) -> None:
-    p = sub.add_parser("vendor", help="pinned vendor trees (git checkouts / CI)")
+def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
+    p = parser or argparse.ArgumentParser(prog="fuk vendor")
     vsub = p.add_subparsers(dest="vendor_command", metavar="<sync|status|export>")
 
     sp = vsub.add_parser("sync", help="clone missing trees at their pins and patch them")
@@ -49,6 +86,12 @@ def register(sub) -> None:
     ex.set_defaults(func=cmd_export)
 
     p.set_defaults(func=cmd_status)
+    return p
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.func(args) or 0)
 
 
 def _git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
@@ -85,7 +128,7 @@ def cmd_sync(args) -> int:
         if not _platform_ok(spec, args.all_platforms):
             cli.say(cli.style(f"  - {name}: skipped on this platform", "dim"))
             continue
-        target = paths.VENDOR_DIR / name
+        target = VENDOR_DIR / name
         sha = spec["sha"]
         if target.is_dir():
             head = _git("rev-parse", "HEAD", cwd=target, check=False).stdout.strip()
@@ -123,7 +166,7 @@ def cmd_sync(args) -> int:
 
 def cmd_status(args) -> int:
     for name, spec in load_manifest().items():
-        target = paths.VENDOR_DIR / name
+        target = VENDOR_DIR / name
         if not target.is_dir():
             cli.warn(f"{name}: missing")
             continue
@@ -163,7 +206,7 @@ def cmd_export(args) -> int:
     for name in load_manifest():
         if name in args.skip:
             continue
-        src = paths.VENDOR_DIR / name
+        src = VENDOR_DIR / name
         if not src.is_dir():
             cli.fail(f"{name} missing — run `fuk vendor sync` first")
             return 1
@@ -181,3 +224,7 @@ def cmd_export(args) -> int:
             count += 1
         cli.ok(f"{name}: {count} files")
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
