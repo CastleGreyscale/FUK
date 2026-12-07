@@ -25,6 +25,7 @@ import webbrowser
 
 from cuss import cli
 from cuss.serve import next_free_port, port_free
+
 from fuk import paths
 from fuk.cli.doctor import port as configured_port
 

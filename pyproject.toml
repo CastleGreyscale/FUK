@@ -130,8 +130,11 @@ dependencies = [
     # the progress stream. Was only present transitively before.
     "httpx>=0.27",
 
-    # CUSS shared layer (cuss/): platform config/data dirs, process trees for
-    # LoRA training on Windows (no /proc, no killpg).
+    # Shared CUSS plumbing (github.com/CastleGreyscale/cuss), pinned in
+    # fuk/vendor_manifest.toml and installed from fuk/vendor/cuss below; the
+    # same repo DAMMIT pins. platformdirs is its one dependency; psutil is for
+    # LoRA training's process trees on Windows (no /proc, no killpg).
+    "cuss",
     "platformdirs>=4.0",
     "psutil>=5.9",
 
@@ -201,7 +204,7 @@ build-backend = "setuptools.build_meta"
 version = { attr = "fuk.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["fuk*", "cuss*"]
+include = ["fuk*"]
 # Vendored trees are installed (or sys.path'd) on their own; outputs, caches
 # and local test scratch are not code.
 exclude = ["fuk.vendor*", "fuk.testing*", "fuk.outputs*", "fuk.cache*", "fuk.config*"]
@@ -236,6 +239,7 @@ torchaudio = [
 diffsynth = { path = "fuk/vendor/DiffSynth-Studio", editable = true }
 depth-anything-3 = { path = "fuk/vendor/Depth-Anything-3", editable = true }
 sam-2 = { path = "fuk/vendor/segment-anything-2", editable = true }
+cuss = { path = "fuk/vendor/cuss", editable = true }
 
 [[tool.uv.index]]
 name = "pytorch-cu132"

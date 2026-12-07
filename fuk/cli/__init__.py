@@ -29,17 +29,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     from fuk.cli import config_cmd, doctor, models, run, setup, update, vendor
 
-    for module in (setup, run, doctor, models, config_cmd, vendor, update):
+    for module in (setup, run, doctor, models, config_cmd, update):
         module.register(sub)
+    vendor.build_parser(sub.add_parser("vendor", help="pinned vendor trees (git checkouts / CI)"))
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     # Never die on output: a Windows console or a redirect (Out-File) may not
     # be UTF-8, and a ✓ that can't be encoded shouldn't abort a command.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if argv[:1] == ["vendor"]:
+        # Before anything imports cuss: on a fresh checkout cuss is one of the
+        # trees this fetches.
+        from fuk.cli import vendor
+        return vendor.main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

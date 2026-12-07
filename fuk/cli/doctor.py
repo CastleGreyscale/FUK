@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cuss import config as cuss_config
 from cuss import doctor as d
+
 from fuk import paths
 
 DEFAULT_PORT = 8000

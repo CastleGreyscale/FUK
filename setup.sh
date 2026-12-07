@@ -33,9 +33,9 @@ else
     UV="$HOME/.local/bin/uv"
 fi
 
-# 2. Vendor trees. Only platformdirs is needed to run the CLI's vendor command.
-"$UV" run --no-project --python 3.12 --with platformdirs --with psutil \
-    python -m fuk.cli vendor sync
+# 2. Vendor trees, cuss among them. The vendor command is stdlib-only, so it
+# runs before cuss exists.
+"$UV" run --no-project --python 3.12 python -m fuk.cli vendor sync
 
 # 3. Environment. uv makes the venv match uv.lock exactly — packages installed
 # into it by hand are removed. A venv built by the old pip-based setup.sh is

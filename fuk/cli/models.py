@@ -12,6 +12,7 @@ import os
 import sys
 
 from cuss import cli
+
 from fuk import paths
 
 # Starter set offered by `fuk setup`. Must stay permissively licensed and

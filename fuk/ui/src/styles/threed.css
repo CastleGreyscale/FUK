@@ -279,7 +279,7 @@
   line-height: 1.4;
 }
 
-.threed-hint svg { flex-shrink: 0; margin-top: 0.15rem; }
+.threed-hint svg { flex-shrink: 0; margin-top: var(--spacing-2xs); }
 
 .threed-hint code {
   font-family: monospace;
@@ -361,7 +361,7 @@
   color: var(--color-text-muted);
 }
 
-.threed-run-btn { margin-top: 0.2rem; }
+.threed-run-btn { margin-top: var(--spacing-xs); }
 
 .threed-error {
   display: flex;
@@ -376,7 +376,7 @@
   padding: var(--spacing-sm) var(--spacing-sm);
 }
 
-.threed-error svg { flex-shrink: 0; margin-top: 0.1rem; }
+.threed-error svg { flex-shrink: 0; margin-top: var(--spacing-2xs); }
 
 /* ── Right column: preview ─────────────────────────────────────────────── */
 

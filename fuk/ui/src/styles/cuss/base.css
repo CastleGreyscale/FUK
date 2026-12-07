@@ -2,9 +2,10 @@
  * CUSS shared base — the look FUK and DAMMIT (and later WTF's web UI) share.
  *
  * App-agnostic on purpose: only semantic tokens, never an app's colour names,
- * so each app keeps its own palette (FUK purple on black, DAMMIT teal on slate)
+ * so each app keeps its own accent (FUK purple, DAMMIT teal)
  * in its variables.css and still gets the same type scale, density and
- * controls. Extracted with the cuss/ package when DAMMIT adopts it.
+ * controls. Apps keep a copy at src/styles/cuss/base.css (Vite can't reach
+ * the vendored package); each app's tests check the copy matches this file.
  *
  * Tokens it expects: --font-sans, --font-mono, --font-size-*, --color-text,
  * --color-text-secondary, --color-background, --color-border-light,
