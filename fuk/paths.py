@@ -18,12 +18,21 @@ PKG_DIR = Path(__file__).resolve().parent  # fuk/
 REPO_DIR = PKG_DIR.parent
 
 try:
-    import cuss  # noqa: F401 — availability probe
+    # Probe a real module, not just the name: after pulling the switch to the
+    # cuss repo, git leaves the old in-repo cuss/ folder behind with its
+    # (ignored) __pycache__, and Python imports that as an empty namespace
+    # package called cuss, so `import cuss` alone succeeds and then
+    # `cuss.paths` fails.
+    import cuss.paths  # noqa: F401 — availability probe
 except ImportError:
     # cuss is its own repo, vendored at fuk/vendor/cuss (`fuk vendor sync`)
     # and installed by `uv sync`. An environment built before that (a pip
     # venv) doesn't have it installed, but the vendored tree is right there.
-    sys.path.append(str(PKG_DIR / "vendor" / "cuss"))
+    # First on the path, and any half-imported namespace `cuss` dropped, so
+    # the vendored package wins over a stale folder.
+    sys.path.insert(0, str(PKG_DIR / "vendor" / "cuss"))
+    for _name in [m for m in sys.modules if m == "cuss" or m.startswith("cuss.")]:
+        del sys.modules[_name]
 
 # Re-exports: app code imports tools through fuk.paths (which carries the
 # fallback above) rather than importing cuss directly.
