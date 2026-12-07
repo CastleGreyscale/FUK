@@ -17,6 +17,7 @@ import TagManagerModal from './components/TagManagerModal';
 import FileBrowserHost from './components/FileBrowser';
 import TabErrorBoundary from './components/TabErrorBoundary';
 import { fetchConfig } from './utils/api';
+import { setUiDefaults } from './utils/uiDefaults';
 import { useProject } from './hooks/useProject';
 import { GenerationHistory } from './components';
 import { useActiveTab } from './hooks/useActiveTab';
@@ -74,6 +75,7 @@ export default function App() {
       const data = await fetchConfig();
       console.log('Config loaded:', data);
       console.log('Available LoRAs:', data.models.loras);
+      setUiDefaults(data.defaults?.ui);
       setConfig(data);
       setStatus('ready');
     } catch (error) {

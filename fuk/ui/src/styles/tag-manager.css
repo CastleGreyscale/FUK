@@ -6,7 +6,7 @@
 .tag-manager {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: var(--spacing-sm);
   min-height: 0;
 }
 
@@ -15,7 +15,7 @@
 .tag-manager-scopebar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--spacing-md);
   flex-wrap: wrap;
 }
 
@@ -29,9 +29,9 @@
 .tag-manager-scope {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.3rem 0.85rem;
-  font-size: 0.78rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-xs) var(--spacing-md);
+  font-size: var(--font-size-sm);
   background: transparent;
   border: none;
   color: var(--color-text-secondary);
@@ -57,14 +57,14 @@
 }
 
 .tag-manager-count {
-  font-size: 0.68rem;
-  padding: 0 0.4rem;
+  font-size: var(--font-size-xs);
+  padding: 0 var(--spacing-xs-sm);
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.25);
 }
 
 .tag-manager-scope-hint {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
@@ -73,8 +73,8 @@
 .tag-manager-form {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.7rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-md);
   background: var(--color-bg-elevated, rgba(255, 255, 255, 0.03));
   border: 1px solid var(--color-border);
   border-radius: 4px;
@@ -88,7 +88,7 @@
 .tag-manager-form-row {
   display: grid;
   grid-template-columns: minmax(180px, 1.3fr) minmax(140px, 0.7fr) minmax(140px, 0.7fr) auto;
-  gap: 0.6rem;
+  gap: var(--spacing-sm);
   align-items: end;
 }
 
@@ -107,13 +107,13 @@
 .tag-manager-field {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: var(--spacing-xs);
   min-width: 0;
 }
 
 .tag-manager-form-marker {
-  margin-left: 0.5rem;
-  font-size: 0.72rem;
+  margin-left: var(--spacing-sm);
+  font-size: var(--font-size-sm);
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -122,19 +122,19 @@
 
 .tag-manager-form-actions {
   display: flex;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .tag-manager-value-label {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin-top: 0.2rem;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-xs);
 }
 
 .tag-manager-value-count {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -148,7 +148,7 @@
 .tag-manager-value {
   width: 100%;
   min-height: 110px;
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   line-height: 1.45;
   resize: vertical;
   font-family: inherit;
@@ -160,18 +160,18 @@
 .tag-manager-toolbar {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--spacing-sm);
   flex-wrap: wrap;
 }
 
 .tag-manager-search {
   flex: 1;
   min-width: 180px;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
 }
 
 .tag-manager-cat-filter {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   max-width: 220px;
 }
 
@@ -192,9 +192,9 @@
 .tag-manager-selection-bar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.6rem;
-  font-size: 0.78rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
+  font-size: var(--font-size-sm);
   border: 1px solid var(--color-accent);
   border-radius: 4px;
   background: rgba(90, 159, 255, 0.08);
@@ -211,15 +211,15 @@
 .tag-manager-bulk-category {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  margin-right: 0.4rem;
+  gap: var(--spacing-xs-sm);
+  margin-right: var(--spacing-xs-sm);
 }
 
 .tag-manager-bulk-category .fuk-select,
 .tag-manager-bulk-category .fuk-input {
-  font-size: 0.75rem;
-  padding-top: 0.2rem;
-  padding-bottom: 0.2rem;
+  font-size: var(--font-size-sm);
+  padding-top: var(--spacing-xs);
+  padding-bottom: var(--spacing-xs);
   width: 140px;
 }
 
@@ -227,25 +227,25 @@
   background: none;
   border: none;
   padding: 0;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   cursor: pointer;
   text-decoration: underline;
 }
 
 .tag-manager-notice {
-  font-size: 0.78rem;
+  font-size: var(--font-size-sm);
   color: #81c784;
 }
 
 .tag-manager-error {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: #e57373;
   white-space: pre-wrap;
 }
 
 .tag-manager-placeholder {
-  font-size: 0.82rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   font-style: italic;
 }
@@ -255,16 +255,16 @@
 .tag-manager-list {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: var(--spacing-sm);
   max-height: 520px;
   overflow-y: auto;
-  padding-right: 0.25rem;
+  padding-right: var(--spacing-xs);
 }
 
 .tag-manager-item {
   border: 1px solid var(--color-border);
   border-radius: 4px;
-  padding: 0.5rem 0.7rem;
+  padding: var(--spacing-sm) var(--spacing-md);
   background: var(--color-bg-elevated, rgba(255, 255, 255, 0.02));
   transition: border-color 0.12s ease;
 }
@@ -285,29 +285,29 @@
 .tag-manager-item-head {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--spacing-sm);
   flex-wrap: wrap;
 }
 
 .tag-manager-marker {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   font-weight: 600;
   font-family: monospace;
   background: var(--color-accent-soft, rgba(90, 159, 255, 0.15));
   color: var(--color-accent, #5a9fff);
-  padding: 0.1rem 0.45rem;
+  padding: var(--spacing-2xs) var(--spacing-sm);
   border-radius: 3px;
 }
 
 .tag-manager-cat {
-  font-size: 0.7rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .tag-manager-when {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -315,16 +315,16 @@
 .tag-manager-item-actions {
   margin-left: auto;
   display: flex;
-  gap: 0.35rem;
+  gap: var(--spacing-xs-sm);
   align-items: center;
 }
 
 .tag-manager-mini {
   display: inline-flex !important;
   align-items: center;
-  gap: 0.3rem;
-  font-size: 0.7rem !important;
-  padding: 0.2rem 0.55rem !important;
+  gap: var(--spacing-xs);
+  font-size: var(--font-size-xs) !important;
+  padding: var(--spacing-xs) var(--spacing-sm) !important;
 }
 
 .tag-manager-mini svg {
@@ -344,8 +344,8 @@
 }
 
 .tag-manager-value-preview {
-  margin-top: 0.35rem;
-  font-size: 0.78rem;
+  margin-top: var(--spacing-xs-sm);
+  font-size: var(--font-size-sm);
   line-height: 1.4;
   color: var(--color-text-muted);
   white-space: pre-wrap;
@@ -361,40 +361,40 @@
 
 .tag-manager-history {
   list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0.5rem 0 0 0.75rem;
+  margin: var(--spacing-sm) 0 0;
+  padding: var(--spacing-sm) 0 0 var(--spacing-md);
   border-top: 1px dashed var(--color-border);
   border-left: 2px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: var(--spacing-sm);
 }
 
 .tag-manager-version-head {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--spacing-sm);
   flex-wrap: wrap;
 }
 
 .tag-manager-version-reason {
-  font-size: 0.68rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--color-text-secondary);
 }
 
 .tag-manager-version-diff {
-  font-size: 0.7rem;
-  padding: 0 0.4rem;
+  font-size: var(--font-size-xs);
+  padding: 0 var(--spacing-xs-sm);
   border-radius: 3px;
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
 }
 
 .tag-manager-version-value {
-  margin-top: 0.25rem;
-  font-size: 0.78rem;
+  margin-top: var(--spacing-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.4;
   color: var(--color-text-secondary);
   white-space: pre-wrap;
@@ -413,7 +413,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2rem;
+  padding: var(--spacing-2xl);
   background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(3px);
   animation: gen-modal-fade-in 0.15s ease-out;
@@ -425,8 +425,8 @@
   height: min(88vh, 1000px);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem 1.25rem;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg) var(--spacing-lg);
   box-sizing: border-box;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -438,24 +438,24 @@
 .tag-modal-header {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: var(--spacing-lg);
 }
 
 .tag-modal-title {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--font-size-md);
   font-weight: 600;
 }
 
 .tag-modal-hint {
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
 .tag-modal-hint kbd {
   font-family: monospace;
-  font-size: 0.7rem;
-  padding: 0 0.3rem;
+  font-size: var(--font-size-xs);
+  padding: 0 var(--spacing-xs);
   border: 1px solid var(--color-border);
   border-radius: 3px;
 }
@@ -464,7 +464,7 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  padding: 0.25rem;
+  padding: var(--spacing-xs);
   background: transparent;
   border: none;
   border-radius: 4px;
@@ -488,7 +488,7 @@
 
 /* Header launcher */
 .fuk-header-tags-btn {
-  font-size: 0.78rem !important;
-  padding: 0.25rem 0.7rem !important;
+  font-size: var(--font-size-sm) !important;
+  padding: var(--spacing-xs) var(--spacing-md) !important;
   font-family: monospace;
 }

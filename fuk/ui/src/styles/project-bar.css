@@ -10,21 +10,21 @@
 .fuk-project-bar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
-  background-color: var(--color-transparent);
+  gap: var(--spacing-md);
+  padding: var(--spacing-xs-sm) var(--spacing-lg);
+  background-color: var(--color-background);
   border-bottom: 1px solid var(--color-border);
 }
 
 .fuk-project-bar-empty {
   justify-content: center;
-  padding: 1rem;
-  gap: 1rem;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  gap: var(--spacing-lg);
 }
 
 .fuk-project-hint {
-  font-size: 0.75rem;
-  color: #6b7280;
+  font-size: var(--font-size-sm);
+  color: #71717a;
 }
 
 /* ============================================================================
@@ -34,20 +34,20 @@
 .fuk-project-folder-btn {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.75rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs-sm) var(--spacing-md);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-border);
   border-radius: 0.375rem;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   cursor: pointer;
   transition: all 0.2s;
 }
 
 .fuk-project-folder-btn:hover {
   background-color: var(--color-transparent);
-  border-color: #4b5563;
+  border-color: #52525b;
 }
 
 .fuk-project-folder-name {
@@ -61,7 +61,7 @@
 
 .fuk-project-separator {
   color: var(--color-text-secondary);
-  font-size: 1rem;
+  font-size: var(--font-size-md);
   user-select: none;
 }
 
@@ -72,30 +72,30 @@
 .fuk-project-selector {
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
+  gap: var(--spacing-2xs);
 }
 
 .fuk-project-label {
-  font-size: 0.625rem;
+  font-size: var(--font-size-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #6b7280;
-  padding-left: 0.25rem;
+  color: #71717a;
+  padding-left: var(--spacing-xs);
 }
 
 .fuk-project-dropdown-group {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--spacing-xs);
 }
 
 .fuk-project-select {
-  padding: 0.375rem 1.75rem 0.375rem 0.75rem;
+  padding: var(--spacing-xs-sm) var(--spacing-xl) var(--spacing-xs-sm) var(--spacing-md);
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 0.375rem;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   font-weight: 500;
   cursor: pointer;
   appearance: none;
@@ -107,7 +107,7 @@
 }
 
 .fuk-project-select:hover {
-  border-color: #4b5563;
+  border-color: #52525b;
 }
 
 .fuk-project-select:focus {
@@ -135,7 +135,7 @@
   background-color: var(--color-transparent);
   border: 1px dashed var(--color-border);
   border-radius: 0.375rem;
-  color: #6b7280;
+  color: #71717a;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -151,12 +151,12 @@
 
 .fuk-new-shot-input {
   width: 3rem;
-  padding: 0.25rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-accent);
   border-radius: 0.375rem;
   color: white;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
   text-align: center;
 }
 
@@ -181,17 +181,17 @@
 .fuk-new-project-form {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
 .fuk-new-project-input {
   width: 180px;
-  padding: 0.375rem 0.75rem;
+  padding: var(--spacing-xs-sm) var(--spacing-md);
   background-color: var(--color-transparent);
   border: 1px solid var(--color-accent);
   border-radius: 0.375rem;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .fuk-new-project-input:focus {
@@ -200,19 +200,19 @@
 }
 
 .fuk-new-project-input::placeholder {
-  color: #6b7280;
+  color: #71717a;
 }
 
 .fuk-btn-new-project {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-lg);
   background: var(--color-button);
   border: none;
   border-radius: 0.375rem;
   color: white;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-base);
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s;
@@ -248,13 +248,13 @@
 .fuk-btn-version-up {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 0.75rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
   background-color: var(--color-transparent);
-  border: 1px solid #374151;
+  border: 1px solid var(--color-border);
   border-radius: 0.375rem;
-  color: #d1d5db;
-  font-size: 0.8125rem;
+  color: #d4d4d8;
+  font-size: var(--font-size-base);
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s;
@@ -274,14 +274,14 @@
 .fuk-btn-save {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 1rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-sm) var(--spacing-lg);
   background: var(--color-button);
   border: none;
   border-radius: 0.375rem;
   color: white;
-  font-size: 0.8125rem;
-  font-weight: 500;
+  font-size: var(--font-size-base);
+  font-weight: 400;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -293,7 +293,7 @@
 .fuk-btn-save:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-  background: #374151;
+  background: var(--color-border-light);
 }
 
 /* ============================================================================
@@ -303,9 +303,9 @@
 .fuk-autosave-indicator {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.25rem 0.625rem;
-  font-size: 0.75rem;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: var(--font-size-sm);
   border-radius: 9999px;
   transition: all 0.3s ease;
 }
@@ -320,16 +320,16 @@
 }
 
 .fuk-autosave-dirty {
-  color: #6b7280;
+  color: #71717a;
   background-color: transparent;
-  padding: 0.25rem;
+  padding: var(--spacing-xs);
 }
 
 .fuk-dirty-dot {
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
-  background-color: #6b7280;
+  background-color: #71717a;
 }
 
 .fuk-autosave-saved {
@@ -344,8 +344,8 @@
 @media (max-width: 768px) {
   .fuk-project-bar {
     flex-wrap: wrap;
-    gap: 0.5rem;
-    padding: 0.75rem;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
   }
   
   .fuk-project-folder-name {

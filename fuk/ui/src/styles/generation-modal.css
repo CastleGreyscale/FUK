@@ -13,7 +13,7 @@
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  padding: 2rem;
+  padding: var(--spacing-2xl);
   animation: gen-modal-fade-in 0.2s ease-out;
 }
 
@@ -65,7 +65,7 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  margin-right: 0.5rem;
+  margin-right: var(--spacing-sm);
   vertical-align: middle;
 }
 
@@ -86,17 +86,17 @@
 
 .gen-modal-success-icon {
   color: var(--success);
-  font-size: 1rem;
+  font-size: var(--font-size-md);
 }
 
 .gen-modal-error-icon {
   color: var(--error);
-  font-size: 1rem;
+  font-size: var(--font-size-md);
 }
 
 /* Progress section (top of the modal) */
 .gen-modal-progress {
-  padding: 1rem 1.5rem;
+  padding: var(--spacing-lg) var(--spacing-xl);
   border-bottom: 1px solid var(--border-color);
   background: var(--surface-2);
   border-radius: 12px 12px 0 0;
@@ -105,15 +105,15 @@
 .gen-modal-progress-right {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--spacing-md);
 }
 
 .gen-modal-progress-info {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.5rem;
-  font-size: 0.875rem;
+  margin-bottom: var(--spacing-sm);
+  font-size: var(--font-size-base);
 }
 
 .gen-modal-phase {
@@ -147,12 +147,12 @@
 }
 
 .gen-modal-steps {
-  margin-top: 0.5rem;
-  font-size: 0.75rem;
+  margin-top: var(--spacing-sm);
+  font-size: var(--font-size-sm);
   color: var(--text-tertiary);
   display: flex;
   justify-content: flex-end;
-  gap: 1rem;
+  gap: var(--spacing-lg);
   font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
   font-variant-numeric: tabular-nums;
 }
@@ -164,13 +164,13 @@
 
 /* Batch counter chip in the header */
 .gen-modal-batch-count {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   font-weight: 500;
   color: var(--text-secondary);
   background: var(--surface-3);
   border: 1px solid var(--border-color);
   border-radius: 999px;
-  padding: 0.15rem 0.6rem;
+  padding: var(--spacing-2xs) var(--spacing-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -186,8 +186,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem 1.5rem;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg) var(--spacing-xl);
   background: var(--surface-2);
   border-bottom: 1px solid var(--border-color);
 }
@@ -226,11 +226,11 @@
   position: absolute;
   left: 0.5rem;
   bottom: 0.5rem;
-  font-size: 0.72rem;
+  font-size: var(--font-size-sm);
   font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
   color: #c9d1d9;
   background: rgba(0, 0, 0, 0.65);
-  padding: 0.2rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   border-radius: 4px;
   pointer-events: none;
 }
@@ -240,7 +240,7 @@
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 0.4rem;
+  margin-right: var(--spacing-xs-sm);
   border-radius: 50%;
   background: var(--accent);
   vertical-align: middle;
@@ -259,8 +259,8 @@
   justify-content: center;
   color: #6e7681;
   font-style: italic;
-  font-size: 0.85rem;
-  padding: 1rem;
+  font-size: var(--font-size-base);
+  padding: var(--spacing-lg);
   text-align: center;
 }
 
@@ -311,9 +311,9 @@
 .gen-modal-thumbs {
   display: flex;
   justify-content: safe center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
   overflow-x: auto;
-  padding-bottom: 0.25rem;
+  padding-bottom: var(--spacing-xs);
   flex-shrink: 0;
 }
 
@@ -350,7 +350,7 @@
   align-items: center;
   justify-content: center;
   cursor: default;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: var(--text-tertiary);
   border: 1px dashed var(--border-color);
   font-variant-numeric: tabular-nums;
@@ -370,7 +370,7 @@
 }
 
 .gen-modal-thumb--pending.is-skipped {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   text-decoration: line-through;
   opacity: 0.6;
 }
@@ -383,9 +383,9 @@
   overflow-y: auto;
   background: #0d1117;
   font-family: 'SF Mono', 'Monaco', 'Inconsolata', 'Consolas', monospace;
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   line-height: 1.5;
-  padding: 1rem;
+  padding: var(--spacing-lg);
   color: #c9d1d9;
 }
 
@@ -423,7 +423,7 @@
 
 .gen-modal-log-section {
   color: #a5d6ff;
-  margin-top: 0.5rem;
+  margin-top: var(--spacing-sm);
 }
 
 .gen-modal-log-dim {
@@ -433,16 +433,16 @@
 .gen-modal-log-progress {
   color: #8b949e;
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 0.75rem;
+  font-size: var(--font-size-sm);
 }
 
 /* Error message */
 .gen-modal-error-message {
-  padding: 1rem 1.5rem;
+  padding: var(--spacing-lg) var(--spacing-xl);
   background: rgba(248, 81, 73, 0.1);
   border-top: 1px solid rgba(248, 81, 73, 0.3);
   color: #f85149;
-  font-size: 0.875rem;
+  font-size: var(--font-size-base);
 }
 
 .gen-modal-error-message strong {
@@ -453,8 +453,8 @@
 .gen-modal-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 0.75rem;
-  padding: 1rem 1.5rem;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg) var(--spacing-xl);
   border-top: 1px solid var(--border-color);
   background: var(--surface-2);
   border-radius: 0 0 12px 12px;
@@ -463,9 +463,9 @@
 .gen-modal-btn {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 1.25rem;
-  font-size: 0.875rem;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-lg);
+  font-size: var(--font-size-base);
   font-weight: 500;
   border-radius: 6px;
   cursor: pointer;

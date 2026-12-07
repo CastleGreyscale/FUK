@@ -67,14 +67,18 @@ export function scoreToken(token, query) {
   return -1;
 }
 
-function useAutoResize(ref, value, autoResize) {
+function useAutoResize(ref, value, autoResize, resizeKey) {
   useEffect(() => {
     if (!autoResize) return;
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
-  }, [ref, value, autoResize]);
+    // scrollHeight excludes the border; without it the last line's
+    // descenders are clipped (overflow is hidden).
+    el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + 'px';
+    // resizeKey: anything that changes the text's metrics without changing
+    // its value (the prompt panel's text-size slider) must re-measure too.
+  }, [ref, value, autoResize, resizeKey]);
 }
 
 // Fixed-position placement for a dropdown under (or over) `anchorRef`:
@@ -134,12 +138,13 @@ const MarkerTextarea = forwardRef(function MarkerTextarea({
   activeLoras,
   tokens: tokensProp,            // optional: pre-fetched tokens (PromptPanel passes its own)
   autoResize = true,
+  resizeKey,                     // re-measure height when this changes (e.g. font size)
   onKeyDown: onKeyDownExtra,     // pass-through for parent shortcuts
 }, externalRef) {
   const innerRef = useRef(null);
   useImperativeHandle(externalRef, () => innerRef.current, []);
 
-  useAutoResize(innerRef, value, autoResize);
+  useAutoResize(innerRef, value, autoResize, resizeKey);
 
   // Stable, comparable representation of active LoRA keys for the deps array.
   const activeLoraKeys = useMemo(

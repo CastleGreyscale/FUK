@@ -368,5 +368,9 @@
     "tile_size": 256,
     "tile_stride": 192,
     "control_scale": 1.0
+  },
+  "_ui_comment": "UI defaults for every browser: prompt_font_px (11-22) is the prompt text size. Moving the prompt panel's size slider keeps a size in that browser; double-clicking it goes back to this.",
+  "ui": {
+    "prompt_font_px": 14
   }
 }

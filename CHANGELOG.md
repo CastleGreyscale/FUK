@@ -3,6 +3,21 @@
 All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
 publishes the section for that version as the GitHub release notes.
 
+## [Unreleased]
+
+### Changed
+- **A tighter, flatter UI** in the style of a compositing app: neutral dark grays, the viewport surround just above black so frame edges stay visible, 12px text, compact controls, square corners and card groups with a header strip. Every panel and control is where it was.
+- The footer tabs stay at the exact centre of the window on every tab. On narrower windows, the inactive tabs shrink to their icons.
+- Inter is bundled with the UI, so text looks the same on every machine.
+- Spacing follows one scale throughout.
+
+### Added
+- **Prompt text size.** A slider in the prompt panel makes the prompt and negative text larger or smaller while the rest of the UI stays compact. Double-click it to reset. The default is `ui.prompt_font_px` in `defaults.json`.
+- The Expanded prompt preview uses the same text size, and it grows up and to the left to fit the text, scrolling only when it runs out of room.
+
+### Fixed
+- The resolution readout and its "→ PhotoCraft" button are no longer hidden behind the prompt panel.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

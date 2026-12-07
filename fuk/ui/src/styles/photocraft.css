@@ -5,7 +5,7 @@
 
 .fuk-photocraft-button {
   position: relative;
-  margin-top: 0.5rem;
+  margin-top: var(--spacing-sm);
 }
 
 .fuk-photocraft-menu {
@@ -18,7 +18,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: 0.25rem;
+  padding: var(--spacing-xs);
   background: var(--color-surface);
   border: var(--border-width) solid var(--color-border-light);
   border-radius: var(--radius-md);
@@ -30,8 +30,8 @@
   border: none;
   color: var(--color-text);
   text-align: left;
-  font-size: 0.75rem;
-  padding: 0.35rem 0.5rem;
+  font-size: var(--font-size-sm);
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
   border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
@@ -49,9 +49,9 @@
 }
 
 .fuk-photocraft-menu-title {
-  font-size: 0.65rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
-  padding: 0.25rem 0.5rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -59,7 +59,7 @@
 
 .fuk-photocraft-menu-sep {
   height: 1px;
-  margin: 0.25rem 0;
+  margin: var(--spacing-xs) 0;
   background: var(--color-border);
 }
 
@@ -70,8 +70,8 @@
 }
 
 .fuk-photocraft-menu-error {
-  font-size: 0.75rem;
-  padding: 0.35rem 0.5rem;
+  font-size: var(--font-size-sm);
+  padding: var(--spacing-xs-sm) var(--spacing-sm);
 }
 
 .fuk-photocraft-msg.ok {
@@ -85,7 +85,7 @@
 .fuk-photocraft-card .fuk-card-title {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
 .fuk-photocraft-dot {
@@ -108,8 +108,8 @@
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
-  font-size: 0.7rem;
-  padding: 0.1rem 0.4rem;
+  font-size: var(--font-size-xs);
+  padding: var(--spacing-2xs) var(--spacing-xs-sm);
   cursor: pointer;
   transition: all var(--transition-base);
 }

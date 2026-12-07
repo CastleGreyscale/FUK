@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
+import '@fontsource-variable/inter'
 import './styles/index.css'
 
 // Keep slider fill (--fill CSS var) in sync with value for all .fuk-slider elements

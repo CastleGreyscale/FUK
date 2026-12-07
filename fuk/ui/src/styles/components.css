@@ -26,11 +26,25 @@
 }
 
 .fuk-card-title {
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
   color: var(--color-primary-400);
+}
+
+/* Group header strip: a card's leading title becomes a full-width bar, as
+   Nuke's property groups do. */
+.fuk-card > .fuk-card-title:first-child {
+  margin: calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding)) var(--spacing-sm);
+  padding: 0.3125rem var(--card-padding);
+  background: var(--color-surface-2);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .fuk-card-title--highlight {
@@ -48,58 +62,67 @@
 
 .fuk-btn {
   padding: var(--btn-padding-md);
-  border-radius: var(--radius-lg);
-  font-weight: 500;
-  transition: all var(--transition-base);
+  border-radius: var(--radius-md);
+  font-weight: 400;
+  /* Only what changes on hover/press: `transition: all` also animated size
+     and layout, which made controls shimmer while panels resized. */
+  transition: background-color var(--transition-fast), border-color var(--transition-fast),
+    box-shadow var(--transition-fast), opacity var(--transition-fast);
   cursor: pointer;
-  border: none;
+  border: var(--border-width) solid transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--spacing-sm);
-  font-size: var(--font-size-base);
+  gap: var(--spacing-xs-sm);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
 }
 
 .fuk-btn svg {
-  width: var(--icon-lg);
-  height: var(--icon-lg);
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.fuk-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .fuk-btn-primary {
-  background: var(--color-button);
+  background: var(--color-button);   /* flat: no gradient, no glow */
+  border-color: var(--color-primary-500);
   color: white;
-  padding: var(--spacing-sm) var(--spacing-xl);
-  box-shadow: 0 2px 8px rgba(168, 85, 247, 0.3);
+  padding: var(--btn-padding-md);
+  padding-inline: var(--spacing-md);
 }
 
 .fuk-btn-primary:hover:not(:disabled) {
-  opacity: 0.9;
-  box-shadow: 0 4px 12px rgba(168, 85, 247, 0.4);
+  background: var(--color-primary-500);
 }
 
 .fuk-btn-primary:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .fuk-btn-primary.fuk-btn-generating {
-  background: linear-gradient(to right, var(--color-primary-800), #c2410c);
-  animation: pulse-generating 2s ease-in-out infinite;
+  background: var(--color-primary-800);
 }
 
 
 .fuk-btn-secondary {
-  background-color: var(--color-gray-700);
-  color: white;
-  padding: var(--spacing-sm) var(--spacing-lg);
+  background-color: #2f2f2f;
+  border-color: var(--color-border-light);
+  color: var(--color-text);
+  padding: var(--btn-padding-md);
 }
 
 .fuk-btn-secondary:hover:not(:disabled) {
-  background-color: var(--color-gray-600);
+  background-color: #3a3a3a;
 }
 
 .fuk-btn-secondary:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
@@ -118,7 +141,7 @@
 }
 
 .fuk-btn-compact {
-  padding: 0.35rem 0.65rem;
+  padding: var(--spacing-xs-sm) var(--spacing-md);
 }
 
 .fuk-btn-compact svg {
@@ -138,19 +161,19 @@
 .fuk-batch-counter {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--spacing-xs-sm);
 }
 
 .fuk-batch-multiplier {
-  font-size: 0.8rem;
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   user-select: none;
 }
 
 .fuk-batch-input {
-  width: 3.5rem;
+  width: 2.75rem;
   text-align: center;
-  padding: 0.35rem 0.4rem;
+  padding: var(--spacing-xs-sm) var(--spacing-xs-sm);
 }
 
 /* ============================================================================
@@ -160,8 +183,8 @@
 .fuk-pod-toggle {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8rem;
+  gap: var(--spacing-xs-sm);
+  font-size: var(--font-size-base);
   color: var(--color-text-muted);
   user-select: none;
   cursor: pointer;
@@ -215,46 +238,59 @@
  * TABS
  * ========================================================================== */
 
+/* Tabs: rectangles in one strip; the active one is a lighter cell with an
+   accent underline. Labels never wrap onto two lines. */
 .fuk-tabs {
   display: flex;
-  gap: var(--spacing-sm);
+  gap: 0;
+  padding: 0;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
 }
 
 .fuk-tab {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-lg);
-  border-radius: var(--radius-lg);
-  transition: all var(--transition-base);
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-radius: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
   background: none;
-  border: var(--border-width) solid transparent;
+  border: none;
+  border-right: 1px solid var(--color-border);
   cursor: pointer;
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
 }
 
 .fuk-tab svg {
-  width: var(--icon-md);
-  height: var(--icon-md);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 .fuk-tab span {
   font-weight: 500;
 }
 
+.fuk-tab:last-child {
+  border-right: 0;
+}
+
 .fuk-tab.active {
-  background-color: rgba(168, 85, 247, 0.2);
-  border-color: var(--color-accent);
-  color: var(--color-primary-400);
+  background-color: var(--color-surface-hover);
+  color: var(--color-text);
+  box-shadow: inset 0 -2px 0 var(--color-primary-500);
 }
 
 .fuk-tab:not(.active) {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .fuk-tab:not(.active):hover {
-  background-color: var(--color-transparent);
-  color: var(--color-text-secondary);
+  background-color: #2e2e2e;
+  color: var(--color-text);
 }
 
 /* ============================================================================
