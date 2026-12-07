@@ -3,7 +3,7 @@
 All notable changes to FUK. Releases are tagged `vX.Y.Z`; the release workflow
 publishes the section for that version as the GitHub release notes.
 
-## [Unreleased]
+## [0.1.2] - 2026-12-07
 
 ### Changed
 - **A tighter, flatter UI** in the style of a compositing app: neutral dark grays, the viewport surround just above black so frame edges stay visible, 12px text, compact controls, square corners and card groups with a header strip. Every panel and control is where it was.
