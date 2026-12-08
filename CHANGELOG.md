@@ -5,6 +5,10 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **Send to DAMMIT.** Clips with audio (LTX-2.5, MiniMax-H3) get a DAMMIT button in the history. It opens the clip in DAMMIT's Match tab, ready to match its sounds against your library. DAMMIT's mix comes back beside the clip, and the gallery's large view switches between the **Original** and the **DAMMIT mix**.
+- Opening a project shares its render folder with DAMMIT (in `cuss.toml`), so DAMMIT lists renders made inside projects too.
+
 ### Changed
 - Shared plumbing now comes from the [cuss](https://github.com/CastleGreyscale/cuss) repo (pinned, and shipped inside the release archive), the same code DAMMIT uses, instead of FUK's own copy. Nothing changes for users.
 - A few spacing values in the Models panel and 3D views snap to the spacing scale (1–2 px).

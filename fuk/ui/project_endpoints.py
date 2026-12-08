@@ -601,7 +601,10 @@ async def set_folder(data: dict = Body(...)):
     # Update cache root to be inside the project folder
     _cache_root = folder / "cache"
     _cache_root.mkdir(exist_ok=True, parents=True)
-    
+    # Share it in cuss.toml so DAMMIT's Match lists this project's renders.
+    from dammit_link import publish_project_cache
+    publish_project_cache(_cache_root)
+
     print(f"[PROJECT] Set project folder: {folder}", flush=True)
     print(f"[PROJECT] Cache root updated to: {_cache_root}", flush=True)
     
@@ -1200,6 +1203,14 @@ async def list_generations(
             "isSequence": is_sequence,  # For sequence detection in frontend
             "frameCount": frame_count,  # Number of frames for sequences
         }
+        if gen_type == "video":
+            # AV models (LTX-2.5, MiniMax-H3) leave their audio as a sidecar:
+            # those clips can go to DAMMIT. Its mix comes back beside the clip.
+            gen_obj["hasAudio"] = (gen_dir / "generated.wav").exists()
+            mix = next((gen_dir / n for n in ("generated_dammit.mp4", "generated_dammit.mov")
+                        if (gen_dir / n).exists()), None)
+            if mix is not None:
+                gen_obj["dammitMix"] = f"api/project/cache/{rel_path}/{mix.name}"
         
         #Include metadata for special types that need extra data
         # Layers need available_layers for drag-to-export functionality

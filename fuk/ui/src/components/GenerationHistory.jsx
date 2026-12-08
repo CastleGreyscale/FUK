@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
-import { Film, Camera, Clock, Trash2, RefreshCw, ChevronDown, ChevronRight, Enhance, Zap, ArrowUp, Sun, Layers, Download, PinIcon, ImportIcon, SequenceIcon, ThumbsUp, ThumbsDown, Maximize2, Columns, X } from './Icons';
+import { Film, Camera, Clock, Trash2, RefreshCw, ChevronDown, ChevronRight, Enhance, Zap, ArrowUp, Sun, Layers, Download, PinIcon, ImportIcon, SequenceIcon, ThumbsUp, ThumbsDown, Maximize2, Columns, X, AudioBars } from './Icons';
 import { buildImageUrl, sizedImageUrl, API_URL } from '../utils/constants';
 import { useVideoPlayback } from '../hooks/useVideoPlayback';
 import ZoomableImage from './ZoomableImage';
@@ -13,6 +13,7 @@ import VideoSyncController from './VideoSyncController';
 import { setPanelPreview, upsertPanel } from '../utils/storyboardApi';
 import { saveGenerationToLocation } from '../utils/historyApi';
 import { sendToPhotoCraft } from '../utils/photocraftApi';
+import { sendToDammit } from '../utils/dammitApi';
 
 // Pin-to-storyboard glyph: stacked thumbnails with an arrow.
 const StoryboardPinIcon = ({ className, style }) => (
@@ -91,6 +92,47 @@ function SendToPhotoCraftButton({ generation, variant = 'compact' }) {
     >
       <Layers />
       {isLarge && <span>{state === 'busy' ? 'Sending…' : 'PhotoCraft'}</span>}
+    </button>
+  );
+}
+
+// Send-to-DAMMIT button: opens a clip that has audio (an LTX-2.5 / MiniMax-H3
+// render with its generated.wav sidecar) in DAMMIT's Match tab. DAMMIT's mix
+// comes back beside the clip; the large view plays it (dammitMix).
+function SendToDammitButton({ generation, variant = 'compact' }) {
+  const [state, setState] = useState(null);   // null | 'busy' | {ok, text}
+
+  if (!generation.hasAudio) return null;
+
+  const handleSend = async (e) => {
+    e.stopPropagation();
+    if (state === 'busy') return;
+    setState('busy');
+    // Opened now, inside the click: a window opened after the await would be
+    // blocked as a popup. The same name reuses an open DAMMIT tab.
+    const win = window.open('', 'dammit');
+    try {
+      const url = await sendToDammit(generation.path || generation.preview);
+      if (win) win.location.href = url; else window.open(url, 'dammit');
+      setState({ ok: true, text: 'Opened in DAMMIT' });
+    } catch (err) {
+      if (win) win.close();
+      setState({ ok: false, text: err.message });
+      alert(err.message);
+    }
+  };
+
+  const isLarge = variant === 'large';
+  const title = state && state !== 'busy' ? state.text : 'Open in DAMMIT to match its sounds against your library';
+  return (
+    <button
+      className={`gen-history-photocraft gen-history-dammit${isLarge ? ' large' : ''}${state?.ok ? ' sent' : ''}`}
+      onClick={handleSend}
+      disabled={state === 'busy'}
+      title={title}
+    >
+      <AudioBars />
+      {isLarge && <span>{state === 'busy' ? 'Sending…' : 'DAMMIT'}</span>}
     </button>
   );
 }
@@ -407,6 +449,7 @@ function DraggableThumbnail({ generation, onDelete, onTogglePin, isPinned, onHov
         <div className="gen-history-actions-bar-right">
           <SaveButton generation={generation} variant="compact" />
           <SendToPhotoCraftButton generation={generation} variant="compact" />
+          <SendToDammitButton generation={generation} variant="compact" />
           {onSendToStoryboard && (
             <button
               className="gen-history-pin-storyboard"
@@ -547,6 +590,7 @@ function GalleryThumb({ generation, isPinned, isSelected, isMultiSelected, compa
         <div className="gen-history-actions-bar-right">
           <SaveButton generation={generation} variant="compact" />
           <SendToPhotoCraftButton generation={generation} variant="compact" />
+          <SendToDammitButton generation={generation} variant="compact" />
           {onSendToStoryboard && (
             <button
               className="gen-history-pin-storyboard"
@@ -864,6 +908,11 @@ function GalleryLargeView({ generation, generations, isPinned, vote, onTogglePin
   const hasPrev = currentIdx > 0;
   const hasNext = currentIdx < generations.length - 1;
   const videoRef = useVideoPlayback(playbackSpeed);
+  // DAMMIT's re-sounded version of this clip, when its mix was saved beside it.
+  const [showMix, setShowMix] = useState(false);
+  useEffect(() => { setShowMix(false); }, [generation.id]);
+  const mixUrl = generation.dammitMix ? buildImageUrl(generation.dammitMix) : null;
+  const videoSrc = showMix && mixUrl ? mixUrl : preview;
 
   // Load the full metadata.json for the selected item to show every generation
   // setting (seed, resolution, CFG, steps, LoRAs, …).
@@ -886,7 +935,7 @@ function GalleryLargeView({ generation, generations, isPinned, vote, onTogglePin
         >‹</button>
 
         {video
-          ? <video ref={videoRef} key={preview} src={preview} controls autoPlay muted loop playsInline />
+          ? <video ref={videoRef} key={videoSrc} src={videoSrc} controls autoPlay muted={!showMix} loop playsInline />
           : <ZoomableImage key={preview} src={preview} alt={generation.name || generation.id} defaultZoom={2} />
         }
 
@@ -942,6 +991,12 @@ function GalleryLargeView({ generation, generations, isPinned, vote, onTogglePin
               {generation.frameCount}f
             </span>
           )}
+          {mixUrl && (
+            <span className="gallery-mix-toggle" title="DAMMIT saved a re-sounded version beside this clip">
+              <button className={!showMix ? 'active' : ''} onClick={() => setShowMix(false)}>Original</button>
+              <button className={showMix ? 'active' : ''} onClick={() => setShowMix(true)}><AudioBars /> DAMMIT mix</button>
+            </span>
+          )}
           {vote === 1  && <span className="gallery-badge vote-up"><ThumbsUp /> good</span>}
           {vote === -1 && <span className="gallery-badge vote-down"><ThumbsDown /> bad</span>}
         </div>
@@ -970,6 +1025,7 @@ function GalleryLargeView({ generation, generations, isPinned, vote, onTogglePin
           ><ThumbsDown />Bad</button>
           <SaveButton generation={generation} variant="large" />
           <SendToPhotoCraftButton generation={generation} variant="large" />
+          <SendToDammitButton generation={generation} variant="large" />
           <button
             className="gen-history-delete"
             onClick={() => onDelete(generation)}
