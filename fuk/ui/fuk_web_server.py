@@ -4034,6 +4034,9 @@ setup_training_routes(
 from blender_endpoints import setup_blender_routes
 setup_blender_routes(app)
 
+from dammit_link import setup_dammit_routes
+setup_dammit_routes(app, resolve_input_path=resolve_input_path, get_cache_root=get_cache_root)
+
 from photocraft_endpoints import setup_photocraft_routes
 setup_photocraft_routes(
     app,

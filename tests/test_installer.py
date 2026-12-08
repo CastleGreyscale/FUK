@@ -247,3 +247,23 @@ def test_setup_upgrades_existing_config(iso, monkeypatch, tmp_path):
     assert list(cfg.glob("defaults.json.bak-*"))            # backup written
     pending = setup.update_configs(models_dir, dry_run=True)
     assert not any(pending.values())                        # now current
+
+
+def test_opened_projects_are_shared_with_dammit(iso):
+    """Opening a project puts its render folder first in cuss.toml, so
+    DAMMIT's Match lists renders made inside it: newest first, no repeats,
+    at most 12 (fuk/ui/dammit_link.py)."""
+    sys.path.insert(0, str(REPO / "fuk" / "ui"))
+    try:
+        from dammit_link import MAX_PROJECTS, publish_project_cache
+    finally:
+        sys.path.pop(0)
+
+    a, b = iso / "a" / "cache", iso / "b" / "cache"
+    publish_project_cache(a)
+    publish_project_cache(b)
+    publish_project_cache(a)
+    assert config.get("apps.fuk.project_cache_dirs") == [str(a.resolve()), str(b.resolve())]
+    for i in range(MAX_PROJECTS + 3):
+        publish_project_cache(iso / f"p{i}" / "cache")
+    assert len(config.get("apps.fuk.project_cache_dirs")) == MAX_PROJECTS
