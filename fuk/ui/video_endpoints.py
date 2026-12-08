@@ -118,7 +118,7 @@ class VideoUpscaleRequest(BaseModel):
 
 
 class VideoHDRRequest(BaseModel):
-    """Request to convert an SDR video to HDR (LTX-2.5 SDR-To-HDR IC-LoRA)"""
+    """Request to convert an SDR video or still to HDR (LTX-2.5 SDR-To-HDR IC-LoRA)"""
     source_path: str
     exr_colorspace: str = "acescg"   # acescg | srgb_linear | acescct (log codes)
     seed: int = 42
@@ -869,20 +869,23 @@ def setup_video_routes(
     @app.post("/api/postprocess/hdr/video")
     async def convert_video_hdr(request: VideoHDRRequest):
         """
-        Convert an SDR clip to HDR with the LTX-2.5 SDR-To-HDR IC-LoRA.
+        Convert an SDR clip or still to HDR with the LTX-2.5 SDR-To-HDR IC-LoRA.
 
-        Writes an EXR sequence (the deliverable) and an HLG master beside it;
-        the URL handed back for display is an SDR tonemap of the master, since
-        browsers cannot show HLG.
+        A clip gets an EXR sequence (the deliverable) and an HLG master beside
+        it; the URL handed back for display is an SDR tonemap of the master,
+        since browsers cannot show HLG. A still gets one EXR and an SDR PNG.
+
+        Stills keep the hdr_video task, endpoint and output-folder names: the
+        task dispatcher, pod bridge and history scan all key on them.
         """
         from core import ltx_hdr_backend
 
         try:
             input_path = resolve_input_path(request.source_path)
             if input_path is None:
-                raise HTTPException(status_code=400, detail="No video path provided")
+                raise HTTPException(status_code=400, detail="No source path provided")
             if not input_path.exists():
-                raise HTTPException(status_code=404, detail=f"Video not found: {request.source_path}")
+                raise HTTPException(status_code=404, detail=f"Source not found: {request.source_path}")
 
             log.header("SDR → HDR (LTX-2.5)")
             log.info("VideoHDR", f"Input: {input_path}")
@@ -925,7 +928,10 @@ def setup_video_routes(
             )
             elapsed = time.time() - start_time
 
-            preview_path = Path(result["preview_path"]) if result.get("preview_path") else hlg_path
+            is_still = bool(result.get("is_still"))
+            exr_path = result.get("exr_path")
+            fallback = Path(exr_path) if is_still and exr_path else hlg_path
+            preview_path = Path(result["preview_path"]) if result.get("preview_path") else fallback
             _generate_thumbnail(preview_path)
             size = result.get("size", {})
 
@@ -943,7 +949,9 @@ def setup_video_routes(
                 parameters={
                     "model": "ltx_hdr",
                     "exr_colorspace": request.exr_colorspace,
+                    "is_still": is_still,
                     "exr_dir": result.get("exr_dir"),
+                    "exr_path": exr_path,
                     "hlg_path": result.get("hlg_path"),
                     "keyframes": request.keyframes,
                     "keyframe_strength": result.get("keyframe_strength"),
@@ -953,6 +961,7 @@ def setup_video_routes(
                     "padded_frames": result.get("padded_frames"),
                     "fps": result.get("fps"),
                     "peak_vram_gb": result.get("peak_vram_gb"),
+                    "stats": result.get("stats"),
                 },
             )
 
@@ -963,9 +972,12 @@ def setup_video_routes(
                 "output_url": get_project_relative_url(preview_path),
                 "preview_url": get_project_relative_url(preview_path),
                 "hlg_path": result.get("hlg_path"),
-                "hlg_url": get_project_relative_url(hlg_path),
+                "hlg_url": get_project_relative_url(hlg_path) if result.get("hlg_path") else None,
                 "exr_dir": exr_dir,
-                "exr_url": get_project_relative_url(Path(exr_dir)) if exr_dir else None,
+                "exr_url": get_project_relative_url(Path(exr_dir or exr_path))
+                           if (exr_dir or exr_path) else None,
+                "exr_path": exr_path,
+                "is_still": is_still,
                 "exr_frames": result.get("exr_frames", 0),
                 "exr_colorspace": request.exr_colorspace,
                 "method": "ltx_hdr",
@@ -977,6 +989,7 @@ def setup_video_routes(
                 "fps": result.get("fps"),
                 "elapsed_seconds": elapsed,
                 "peak_vram_gb": result.get("peak_vram_gb"),
+                "hdr_stats": result.get("stats"),
             }
 
         except HTTPException:

@@ -145,7 +145,7 @@ function HoverPreview({ generation, position, videoRef }) {
   const isVideo = generation.type === 'video' || generation.type === 'interpolate' ||
                   (generation.type === 'preprocess' && generation.subtype === 'video') ||
                   (generation.type === 'upscale' && generation.subtype === 'video') ||
-                  generation.type === 'hdr' ||
+                  (generation.type === 'hdr' && generation.subtype !== 'image') ||
                   (generation.type === 'layers' && generation.subtype === 'video');
   const isSequence = generation.isSequence;
   const previewUrl = buildImageUrl(generation.preview);
@@ -215,7 +215,7 @@ function DraggableThumbnail({ generation, onDelete, onTogglePin, isPinned, onHov
                   generation.type === 'interpolate' || 
                   (generation.type === 'preprocess' && generation.subtype === 'video') ||
                   (generation.type === 'upscale' && generation.subtype === 'video') ||
-                  generation.type === 'hdr' ||
+                  (generation.type === 'hdr' && generation.subtype !== 'image') ||
                   (generation.type === 'layers' && generation.subtype === 'video');
   const isSequence = generation.isSequence;
   const previewUrl = buildImageUrl(generation.preview);
@@ -497,7 +497,7 @@ function isGenVideo(g) {
   return g.type === 'video' || g.type === 'interpolate' ||
     (g.type === 'preprocess' && g.subtype === 'video') ||
     (g.type === 'upscale'    && g.subtype === 'video') ||
-    g.type === 'hdr' ||
+    (g.type === 'hdr'        && g.subtype !== 'image') ||
     (g.type === 'layers'     && g.subtype === 'video');
 }
 

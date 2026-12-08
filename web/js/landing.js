@@ -213,8 +213,14 @@
                 px[j] = disp(s.beauty[i * 3]); px[j + 1] = disp(s.beauty[i * 3 + 1]); px[j + 2] = disp(s.beauty[i * 3 + 2]);
             }) },
         };
+        // Log ramp when Z is positive: a subject at 1-3 against a room at 60-100
+        // is a flat white cut-out on a linear ramp. Linear for 0-based Z.
+        const useLog = zNear > 0 && zFar > zNear;
+        const zMap = useLog
+            ? ((lo, k) => (z) => 1 - (Math.log(Math.max(z, 1e-6)) - lo) * k)(Math.log(zNear), 1 / (Math.log(zFar) - Math.log(zNear)))
+            : (z) => 1 - (z - zNear) / (zFar - zNear || 1);
         if (s.z) passes.depth = { label: 'depth.Z', canvas: passCanvas(W, H, (i, px, j) => {
-            const v = Math.max(0, Math.min(1, 1 - (s.z[i] - zNear) / (zFar - zNear || 1)));
+            const v = Math.max(0, Math.min(1, zMap(s.z[i])));
             px[j] = px[j + 1] = px[j + 2] = Math.round(255 * v);
         }) };
         if (s.normal) passes.normal = { label: 'N.XYZ', canvas: passCanvas(W, H, (i, px, j) => {
@@ -296,7 +302,7 @@
         });
 
         draw();
-        probe((W * 0.3) | 0, (H * 0.55) | 0);
+        probe((W * 0.55) | 0, (H * 0.55) | 0);
     });
 
     /* =====================================================================

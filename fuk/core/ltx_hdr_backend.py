@@ -44,6 +44,14 @@ Frame count
     8k+1 by holding its last frame (lossless FFV1, so the reference is
     bit-identical) and the runner trims the decode back before writing.
 
+Stills
+    Upstream only reads video, so a still (PNG/JPEG/TIFF/WebP) is normalised
+    the way upstream's own decode_image does it — EXIF orientation applied, ICC
+    profile converted to sRGB, alpha dropped — and written as a lossless clip
+    of _STILL_HOLD_FRAMES identical frames. The runner keeps the first frame and
+    writes it as one EXR plus a tonemapped PNG — no frame folder, and no HLG
+    movie, whose encoder also refuses the odd dimensions stills often have.
+
 Licence: LTX-2.x Community License, same as the LTX-2.5 base FUK already runs.
 Source:  https://github.com/Lightricks/LTX-2  (packages/ltx-pipelines/src/ltx_pipelines/hdr_ic_lora.py)
 Weights: Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR, plus the 2.5 distilled
@@ -55,6 +63,7 @@ from fuk import paths as _fuk_paths  # ffmpeg/ffprobe resolution (cuss/paths.py)
 from fuk.media import h264_args  # libx264 when available, else NVENC/OpenH264
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -107,6 +116,13 @@ LADDER: List[Dict[str, Any]] = [
     {"name": "offload", "label": "GPU, weights streamed from RAM", "offload": "cpu",
      "quantize": False, "min_vram_gb": 0},
 ]
+
+# Frames a still is held for before conversion. Must be 8k+1. One frame was
+# measured against a 9-frame hold on an overexposed 1277x541 still: closer to
+# the source where it wasn't clipped (median log error 0.075 vs 0.109), kept
+# texture in the blown areas the 9-frame run flattened and tinted blue, and
+# finished faster. Revisit if the model changes.
+_STILL_HOLD_FRAMES = 1
 
 # Seconds of subprocess silence before the host prints a "still working" line.
 _HEARTBEAT_AFTER_S = 60
@@ -270,9 +286,53 @@ def _pad_to_8k1(input_path: Path, frames: int, work_dir: Path,
     return padded
 
 
+def _still_to_clip(input_path: Path, frames: int, work_dir: Path,
+                   log: Callable[[str], None]) -> tuple:
+    """
+    Write a still as a lossless FFV1 clip of `frames` identical frames.
+
+    Returns (clip_path, width, height). PIL does the reading so the result
+    matches upstream's decode_image: EXIF orientation applied, an embedded ICC
+    profile converted to sRGB, alpha dropped. 16-bit sources come down to 8-bit
+    here, which is what the model reads anyway. The frames are piped to ffmpeg
+    as raw RGB and stored as bgr0 (FFV1's 8-bit RGB), so odd dimensions need no
+    chroma rounding.
+    """
+    from io import BytesIO
+    from PIL import Image, ImageCms, ImageOps
+
+    with Image.open(input_path) as src:
+        image = ImageOps.exif_transpose(src)
+        icc = image.info.get("icc_profile")
+        if image.mode not in ("RGB", "L", "RGBA", "LA"):
+            image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+        if image.mode in ("RGBA", "LA"):
+            image = image.convert(image.mode[:-1])
+        if icc:
+            try:
+                image = ImageCms.profileToProfile(
+                    image, ImageCms.ImageCmsProfile(BytesIO(icc)),
+                    ImageCms.createProfile("sRGB"), outputMode="RGB")
+            except (ImageCms.PyCMSError, OSError, ValueError) as exc:
+                log(f"ICC profile ignored ({exc}) — reading the pixels as sRGB")
+        rgb = image.convert("RGB")
+        width, height = rgb.size
+        raw = rgb.tobytes()
+
+    clip = work_dir / f"{input_path.stem}_still{frames}.mkv"
+    subprocess.run(
+        [_fuk_paths.ffmpeg(), "-y", "-v", "error",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", "24",
+         "-i", "-", "-vf", f"tpad=stop_mode=clone:stop={frames - 1}", "-frames:v", str(frames),
+         "-pix_fmt", "bgr0", "-c:v", "ffv1", "-level", "3", str(clip)],
+        input=raw, check=True,
+    )
+    return clip, width, height
+
+
 def _build_command(input_path: Path, keep_frames: int, output_path: Path, rung: Dict[str, Any],
                    exr_colorspace: str, seed: int, keyframes: bool, keyframe_strength: float,
-                   high_quality: bool) -> List[str]:
+                   high_quality: bool, still_outputs: Optional[tuple] = None) -> List[str]:
     paths = weight_paths()
     cmd = [
         sys.executable, str(_RUNNER),
@@ -294,6 +354,8 @@ def _build_command(input_path: Path, keep_frames: int, output_path: Path, rung: 
         cmd.append("--no-keyframes")
     if high_quality:
         cmd.append("--high-quality")
+    if still_outputs:
+        cmd += ["--still-exr", str(still_outputs[0]), "--still-preview", str(still_outputs[1])]
     return cmd
 
 
@@ -319,7 +381,9 @@ def _run_once(cmd: List[str], rung_label: str, progress_callback: Optional[Calla
         ("running denoising loop", 0.15, "Denoising"),
         ("building video decoder", 0.70, "Decoding HDR"),
         ("decode oom — retrying", 0.70, "Decode OOM, retrying with smaller tiles"),
+        ("measuring the conversion", 0.88, "Measuring"),
         ("encoding bt.2020/hlg", 0.90, "Writing EXR + HLG"),
+        ("writing still exr", 0.90, "Writing EXR + preview"),
     )
 
     last = {"frac": 0.0, "label": "Starting", "at": time.monotonic()}
@@ -431,7 +495,8 @@ def _is_oom(tail: List[str]) -> bool:
 def _oom_message(phase: Optional[str], frames: int, width: int, height: int,
                  high_quality: bool) -> str:
     """Say where it ran out and what will actually fix it."""
-    if phase in ("Decoding HDR", "Decode OOM, retrying with smaller tiles", "Writing EXR + HLG"):
+    if phase in ("Decoding HDR", "Decode OOM, retrying with smaller tiles", "Writing EXR + HLG",
+                 "Writing EXR + preview"):
         # The runner has already retried decode at smaller tiles by now.
         return ("SDR -> HDR denoised, but ran out of VRAM decoding even at the "
                 "smallest tiling. Trim the clip or lower its resolution.")
@@ -491,12 +556,14 @@ def convert_to_hdr(
     timeout: int = 7200,
 ) -> Dict[str, Any]:
     """
-    Convert an SDR video to HDR with the LTX-2.5 SDR-To-HDR IC-LoRA.
+    Convert an SDR video or still to HDR with the LTX-2.5 SDR-To-HDR IC-LoRA.
 
     output_path
         The HLG master (.mp4). Upstream writes the EXR sequence beside it as
         <stem>_<colourspace>_exr/frame_NNNNN.exr, and an SDR viewing copy is
         written as <stem>_preview.mp4.
+        For a still nothing is written at output_path itself: the outputs are
+        <stem>_<colourspace>.exr and an SDR <stem>_preview.png beside it.
     keyframes / keyframe_strength
         Seam keyframes are the trained default and only engage on clips long
         enough to have a seam (past ~24 frames). Upstream warns explicitly
@@ -531,18 +598,13 @@ def convert_to_hdr(
         except ValueError:
             return Path(p)
     if not input_path.exists():
-        raise FileNotFoundError(f"Input video not found: {input_path}")
+        raise FileNotFoundError(f"Input not found: {input_path}")
+    if input_path.suffix.lower() in (".exr", ".hdr", ".dpx"):
+        raise ValueError(f"{input_path.name} is already a float/HDR format. "
+                         "SDR -> HDR takes an 8-bit SDR video or still.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     log = lambda msg: print(f"[LTX-HDR] {msg}", flush=True)
-
-    from .video_utils import get_video_info
-
-    info = get_video_info(input_path)
-    frames = _exact_frame_count(input_path)
-    width, height = int(info.get("width") or 0), int(info.get("height") or 0)
-    if frames < 1 or not width or not height:
-        raise RuntimeError(f"Could not read frame count/dimensions from {input_path}")
 
     if memory_mode == "auto":
         total = _total_vram_gb()
@@ -556,30 +618,58 @@ def convert_to_hdr(
             raise ValueError(f"Unknown memory_mode {memory_mode!r}. Use 'auto', "
                              + " or ".join(repr(r["name"]) for r in LADDER))
 
-    log(f"Source {width}x{height}, {frames} frames @ {info.get('fps')}fps → "
-        f"EXR {exr_colorspace} + HLG master")
-    log(f"Seam keyframes {'@ ' + str(keyframe_strength) if keyframes else 'off'}"
-        f"{', high-quality (2x frames)' if high_quality else ''}, seed {seed}")
+    from .video_utils import get_video_info, is_image_file
 
-    padded = _pad_to_8k1(input_path, frames, output_path.parent, log)
+    still = is_image_file(input_path)
+    if still:
+        source, width, height = _still_to_clip(input_path, _STILL_HOLD_FRAMES,
+                                               output_path.parent, log)
+        frames, info = 1, {"fps": None}
+    else:
+        source = input_path
+        info = get_video_info(input_path)
+        frames = _exact_frame_count(input_path)
+        width, height = int(info.get("width") or 0), int(info.get("height") or 0)
+    if frames < 1 or not width or not height:
+        raise RuntimeError(f"Could not read frame count/dimensions from {input_path}")
 
-    _free_vram_for_seedvr2(log)
-    if progress_callback:
-        progress_callback(0.02, "Reading weights")
-    paths = weight_paths()
-    _warm_page_cache(
-        [paths["transformer"], paths["hdr_lora"], paths["video_vae"]], log,
-        (lambda f, label: progress_callback(0.02 + 0.06 * f, label)) if progress_callback else None,
-    )
+    if still:
+        # Neither has anything to work on in a held still: there are no seams
+        # under ~24 frames, and doubling identical frames adds nothing.
+        keyframes, high_quality = False, False
+        log(f"Source {width}x{height} still → EXR {exr_colorspace} + SDR preview PNG")
+    else:
+        log(f"Source {width}x{height}, {frames} frames @ {info.get('fps')}fps → "
+            f"EXR {exr_colorspace} + HLG master")
+        log(f"Seam keyframes {'@ ' + str(keyframe_strength) if keyframes else 'off'}"
+            f"{', high-quality (2x frames)' if high_quality else ''}")
+    log(f"Seed {seed}")
+
+    padded = source if still else _pad_to_8k1(input_path, frames, output_path.parent, log)
+    still_outputs = None
+    if still:
+        still_outputs = (output_path.with_name(f"{output_path.stem}_{exr_colorspace}.exr"),
+                         output_path.with_name(f"{output_path.stem}_preview.png"))
+    expected = still_outputs[0] if still else output_path
 
     last: Optional[Dict[str, Any]] = None
     rung = rungs[0]
     try:
+        _free_vram_for_seedvr2(log)
+        if progress_callback:
+            progress_callback(0.02, "Reading weights")
+        paths = weight_paths()
+        _warm_page_cache(
+            [paths["transformer"], paths["hdr_lora"], paths["video_vae"]], log,
+            (lambda f, label: progress_callback(0.02 + 0.06 * f, label))
+            if progress_callback else None,
+        )
+
         for index, rung in enumerate(rungs):
             label = f"{rung['label']}"
             log(f"Attempt {index + 1}/{len(rungs)} — {label}")
             cmd = _build_command(padded, frames, output_path, rung, exr_colorspace, seed,
-                                 keyframes, keyframe_strength, high_quality)
+                                 keyframes, keyframe_strength, high_quality, still_outputs)
             span = 0.87 / len(rungs)
             last = _run_once(cmd, label, progress_callback,
                              progress_base=0.08 + span * index, progress_span=span,
@@ -590,7 +680,7 @@ def convert_to_hdr(
                     f"SDR -> HDR timed out after {timeout}s. Long or large plates "
                     "are the usual cause; trim the clip.\n" + "\n".join(last["tail"][-10:])
                 )
-            if last["code"] == 0 and last["result"] and output_path.exists():
+            if last["code"] == 0 and last["result"] and expected.exists():
                 break
             if _is_oom(last["tail"]) and index + 1 < len(rungs):
                 log(f"{label} ran out of VRAM — retrying with {rungs[index + 1]['label']}")
@@ -609,31 +699,51 @@ def convert_to_hdr(
     result = last["result"]
     exr_dir = Path(result["exr_dir"]) if result.get("exr_dir") else None
     exr_frames = len(list(exr_dir.glob("*.exr"))) if exr_dir and exr_dir.exists() else 0
-    if exr_frames != frames:
+    if still:
+        exr_frames = 1
+    elif exr_frames != frames:
         log(f"WARNING: wrote {exr_frames} EXR frames for a {frames}-frame source")
 
     if progress_callback:
         progress_callback(0.96, "SDR preview")
-    preview = _make_preview(output_path, output_path.with_name(output_path.stem + "_preview.mp4"), log)
+    if still:
+        exr_path, hlg_path = still_outputs[0], None
+        preview = still_outputs[1] if still_outputs[1].exists() else None
+    else:
+        exr_path, hlg_path = None, output_path
+        preview = _make_preview(output_path,
+                                output_path.with_name(output_path.stem + "_preview.mp4"), log)
+
+    stats = result.get("stats")
+    if stats:
+        gain = stats.get("midtone_gain")
+        clipped = stats.get("source_clipped")
+        log(f"Peak {stats['peak']:.2f} ({math.log2(max(stats['peak'], 1e-6)):+.1f} stops), "
+            f"{100 * stats['above_white']:.1f}% above 1.0"
+            + (f", source clipped {100 * clipped:.1f}%" if clipped is not None else "")
+            + (f", midtone gain x{gain:.2f}" if gain else ""))
 
     if progress_callback:
         progress_callback(1.0, "Complete")
 
     return {
         "method": "ltx_hdr",
+        "is_still": still,
         "memory_rung": rung["name"],
         "exr_colorspace": exr_colorspace,
         "exr_dir": str(_as_caller(exr_dir)) if exr_dir else None,
+        "exr_path": str(_as_caller(exr_path)) if exr_path else None,
         "exr_frames": exr_frames,
-        "hlg_path": str(_as_caller(output_path)),
+        "hlg_path": str(_as_caller(hlg_path)) if hlg_path else None,
         "preview_path": str(_as_caller(preview)) if preview else None,
         "frame_count": result["frames"],
         "padded_frames": result["generated_frames"] - result["frames"],
-        "fps": result["fps"],
+        "fps": None if still else result["fps"],
         "size": {"width": result["width"], "height": result["height"]},
         "keyframes": keyframes,
         "keyframe_strength": keyframe_strength if keyframes else None,
         "high_quality": high_quality,
         "seed": seed,
         "peak_vram_gb": result.get("peak_vram_gb"),
+        "stats": stats,
     }

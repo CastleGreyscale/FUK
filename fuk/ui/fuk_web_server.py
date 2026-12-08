@@ -3494,7 +3494,24 @@ async def export_to_exr(request: ExportEXRRequest):
         
         if not resolved_layers:
             raise HTTPException(status_code=400, detail="No valid layers to export")
-        
+
+        # A beauty that came out of SDR -> HDR (its preview PNG, or the
+        # source.png a Layers run copied from it) has the pass's float EXR
+        # behind it. Use that: the PNG is an 8-bit tone-map capped at 1.0.
+        # Same lookup as the sequence export, so a latent still wins when the
+        # beauty's own folder has one.
+        beauty_source = "latent" if latent_path else "png"
+        beauty_in = resolved_layers.get('beauty')
+        if beauty_in and Path(beauty_in).suffix.lower() == '.exr':
+            beauty_source = "exr"
+        elif beauty_in and not latent_path:
+            kind, found = _find_sequence_beauty(Path(beauty_in).parent)
+            if kind == "exr" and Path(found).is_file():
+                resolved_layers['beauty'] = str(found)
+                beauty_source = "hdr_exr"
+                log.info("Export", f"  beauty: SDR → HDR float EXR {found.parent.name}/{found.name} "
+                                   f"(in place of {Path(beauty_in).name})")
+
         exporter = EXRExporter()
         results = {"success": True, "outputs": {}}
 
@@ -3606,6 +3623,10 @@ async def export_to_exr(request: ExportEXRRequest):
         results["saved_path"] = str(export_dir / f"{base_filename}.exr") if request.multi_layer else str(export_dir)
         results["custom_export"] = custom_export
         results["used_latent"] = results.get("multi_layer", {}).get("is_true_latent", False)
+        results["beauty_source"] = (
+            "latent" if results["used_latent"]
+            else beauty_source if beauty_source in ("hdr_exr", "exr")
+            else "png" if 'beauty' in resolved_layers else None)
 
         # What the transform actually did, including any fallback — a
         # wrong-looking EXR three weeks later needs to be traceable to the
@@ -3633,6 +3654,7 @@ async def export_to_exr(request: ExportEXRRequest):
                     "color": color_result,
                     "filename": base_filename,
                     "used_latent": results["used_latent"],
+                    "beauty_source": results["beauty_source"],
                 },
             )
         
@@ -3648,26 +3670,27 @@ def _find_sequence_beauty(gen_path: Path):
     """
     Where a sequence export's beauty comes from, for a generation folder.
 
-    Returns ("latent", file), ("exr", folder), or (None, [dirs checked]).
+    Returns ("latent", file), ("exr", folder or file), or (None, [dirs checked]).
 
     A latent is the normal case. Footage that went through SDR -> HDR has no
     latent at all — but it has something better: the HDR pass's own float EXR
-    sequence (hdr_<space>_exr/, scene-linear ACEScg by default). A Layers run
+    (hdr_<space>_exr/ for video, a single hdr_<space>.exr for a still;
+    scene-linear ACEScg by default). The still export uses this lookup too. A Layers run
     on that footage copies no latents (there are none), so follow it back to
     its source: the source.* link it leaves, then metadata.json's source_image.
     The HDR metadata's exr_dir isn't trusted — a pod run records the pod's
     path — so the folder is found by looking.
     """
+    from core.exr_exporter import find_hdr_beauty
+
     def check(d: Path):
         latent_dir = d / "latents"
         if latent_dir.is_dir():
             latents = sorted(latent_dir.glob("*.latent.pt"))
             if latents:
                 return ("latent", latents[0])
-        for sub in sorted(d.glob("hdr_*_exr")):
-            if sub.is_dir() and any(sub.glob("*.exr")):
-                return ("exr", sub)
-        return None
+        hdr = find_hdr_beauty(d)
+        return ("exr", hdr) if hdr is not None else None
 
     candidates = [gen_path]
     for src in sorted(gen_path.glob("source.*")):

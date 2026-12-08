@@ -97,22 +97,50 @@ class EXRCompression(str, Enum):
     DWAB = "DWAB"         # Lossy, small files (tiled)
 
 
+def find_hdr_beauty(folder: Path) -> Optional[Path]:
+    """
+    The SDR -> HDR pass's float output in a generation folder, or None.
+
+    Video leaves a sequence folder, hdr_<space>_exr/; a still leaves a single
+    file, hdr_<space>.exr, beside hdr_preview.png. Either one is the beauty an
+    export should use: the preview PNG is an 8-bit tone-map of it, capped at
+    1.0, and exporting that throws away exactly what the pass was run for.
+    """
+    folder = Path(folder)
+    for sub in sorted(folder.glob("hdr_*_exr")):
+        if sub.is_dir() and any(sub.glob("*.exr")):
+            return sub
+    for f in sorted(folder.glob("hdr_*.exr")):
+        if f.is_file():
+            return f
+    return None
+
+
 class EXRBeautySequence:
     """
     A float EXR sequence used as the beauty, read one frame at a time.
+    Also takes a single .exr (an SDR -> HDR still), as a one-frame sequence.
 
     Indexable like the list of decoded latent frames it stands in for, but
     lazy: 124 frames of 1080p float RGB is 3 GB, and the sequence writer only
     ever needs one at a time. The colour space comes from the frames' own
-    colorSpace header (falling back to the folder name, hdr_<space>_exr):
+    colorSpace header (falling back to the name, hdr_<space>_exr or
+    hdr_<space>.exr):
       ACEScg       -> used as-is (ACESCG_LINEAR)
       sRGB linear  -> SCENE_LINEAR, the same state a latent decode hands over
       ACEScct      -> log, decoded to linear ACEScg on read
     """
 
     def __init__(self, folder: Path):
-        self.folder = Path(folder)
-        self.paths = sorted(self.folder.glob("*.exr"))
+        src = Path(folder)
+        if src.is_file():
+            self.folder = src.parent
+            self.paths = [src]
+            self._name_hint = src.stem
+        else:
+            self.folder = src
+            self.paths = sorted(self.folder.glob("*.exr"))
+            self._name_hint = src.name
         if not self.paths:
             raise ValueError(f"No .exr frames in {self.folder}")
         cm = _cm()
@@ -134,7 +162,7 @@ class EXRBeautySequence:
             name = (raw.decode() if isinstance(raw, bytes) else str(raw)).lower()
         except Exception:
             pass
-        name = name or self.folder.name.lower()
+        name = name or self._name_hint.lower()
         if "acescct" in name:
             return "acescct"
         if "acescg" in name or "ap1" in name:
@@ -1608,6 +1636,9 @@ class EXRExporter:
         loaded_layers = {}
         width, height = None, None
         depth_meta = None
+        # State the beauty arrives in: an 8-bit file is sRGB-encoded; a float
+        # EXR beauty (an SDR -> HDR still) says what it is in its header.
+        beauty_source = cm.SRGB_ENCODED
 
         for layer_name, layer_path in layers.items():
             if layer_path is None:
@@ -1636,6 +1667,16 @@ class EXRExporter:
                 print("  ⚠ Depth has no Z sidecar — writing the 8-bit display map "
                       "as-is. Its orientation is near=white, the inverse of a Z "
                       "channel. Re-run the depth pass for a usable Z.")
+
+            if layer_name == 'beauty' and layer_path.suffix.lower() == '.exr':
+                seq = EXRBeautySequence(layer_path)
+                arr = seq[0]
+                height, width = arr.shape[:2]
+                beauty_source = seq.source
+                loaded_layers['beauty'] = arr
+                print(f"  ✓ Loaded beauty ({width}x{height}, float EXR, "
+                      f"{seq.colorspace_label}, peak {float(arr.max()):.2f})")
+                continue
 
             img = Image.open(layer_path)
             arr = np.array(img).astype(np.float32) / 255.0
@@ -1701,12 +1742,12 @@ class EXRExporter:
                     for c in range(arr.shape[2])
                 ], axis=-1)
 
-        # Colour management, beauty only (§6.4). Everything on this path came
-        # off disk as an 8-bit file, so beauty is still sRGB-encoded.
+        # Colour management, beauty only (§6.4). An 8-bit beauty is still
+        # sRGB-encoded here; a float EXR beauty is in the state its header gave.
         color_target, color_info = None, {}
         if 'beauty' in loaded_layers:
             loaded_layers['beauty'], color_target, color_info = self._apply_beauty_color(
-                loaded_layers['beauty'], color_space, cm.SRGB_ENCODED)
+                loaded_layers['beauty'], color_space, beauty_source)
 
         # Build EXR channels
         channels_dict = {}
@@ -1774,7 +1815,7 @@ class EXRExporter:
 
         needs_chroma = (
             color_target is not None
-            and self._write_color_header(header, color_target, cm.SRGB_ENCODED, color_info)
+            and self._write_color_header(header, color_target, beauty_source, color_info)
         )
 
         # Write EXR

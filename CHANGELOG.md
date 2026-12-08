@@ -8,6 +8,16 @@ publishes the section for that version as the GitHub release notes.
 ### Added
 - **Send to DAMMIT.** Clips with audio (LTX-2.5, MiniMax-H3) get a DAMMIT button in the history. It opens the clip in DAMMIT's Match tab, ready to match its sounds against your library. DAMMIT's mix comes back beside the clip, and the gallery's large view switches between the **Original** and the **DAMMIT mix**.
 - Opening a project shares its render folder with DAMMIT (in `cuss.toml`), so DAMMIT lists renders made inside projects too.
+- **SDR → HDR takes stills.** Drop a PNG, JPEG, TIFF or WebP on Postprocess → SDR → HDR and get one half-float EXR (ACEScg, Linear Rec.709 or ACEScct) plus a tonemapped PNG preview. Odd image sizes are kept. EXIF rotation and ICC profiles are honoured. A 1277×541 still takes about 45 s and 4.6 GB of VRAM on a 4090 once the weights are cached. EXR/HDR/DPX sources are refused, since they're already HDR.
+- **HDR Result card.** After an SDR → HDR conversion (video or still), Postprocess shows what it did:
+  - peak brightness, and how many stops it sits above diffuse white
+  - the share of pixels brighter than 1.0
+  - how much of the source was clipped, and how bright those areas came back
+  - the model's midtone exposure shift
+  - luminance percentiles
+  - a histogram in stops, split into pixels that were clipped in the source and the rest, with a table view
+
+  The numbers are also saved in the run's metadata.
 
 ### Changed
 - Shared plumbing now comes from the [cuss](https://github.com/CastleGreyscale/cuss) repo (pinned, and shipped inside the release archive), the same code DAMMIT uses, instead of FUK's own copy. Nothing changes for users.

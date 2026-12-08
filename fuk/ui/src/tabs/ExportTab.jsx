@@ -157,8 +157,9 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
 
   const ocio = capabilities?.exr?.ocio;
 
-  // Beauty source detection (sequence exports). An SDR -> HDR pass has no
-  // latent; its beauty is an ACEScg float EXR sequence. Exporting that with
+  // Beauty source detection. An SDR -> HDR pass has no latent; its beauty is
+  // an ACEScg float EXR (a sequence for video, one file for a still), and
+  // the export uses it in place of the 8-bit preview. Exporting that with
   // the saved default (usually Linear Rec.709) runs the AP1 -> 709 matrix on
   // footage already in the working space, so for an ACES source the target
   // defaults to ACEScg — an untouched passthrough.
@@ -174,7 +175,7 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
   useEffect(() => {
     setBeautySource(null);
     setSourceColorOverride(null);
-    if (!isVideoMode || !generationPath) return;
+    if (!generationPath) return;
     let cancelled = false;
     fetch(`${API_URL}/api/export/beauty-source?generation_path=${encodeURIComponent(generationPath)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -185,7 +186,7 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
       })
       .catch((err) => console.warn('[ExportTab] beauty source probe failed:', err));
     return () => { cancelled = true; };
-  }, [isVideoMode, generationPath]);
+  }, [generationPath]);
 
   const beautyIsAces = !!beautySource?.is_aces;
   const effectiveColorSpace = sourceColorOverride ?? settings.exrColorSpace;
@@ -475,7 +476,7 @@ const {
               )}
               {exportResult.beauty_source === 'hdr_exr' && (
                 <p className="fuk-text-sm fuk-text-muted">
-                  Beauty from the SDR → HDR EXR sequence (no latent)
+                  Beauty from the SDR → HDR float EXR (no latent)
                 </p>
               )}
             </div>

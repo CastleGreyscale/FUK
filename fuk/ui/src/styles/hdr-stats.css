@@ -1,0 +1,164 @@
+/* HDR Result card (components/HdrStats.jsx). Series colours are slots 1 and 2
+   of the dataviz reference palette, validated against --color-surface. */
+
+.hdr-stats {
+  --hdr-series-rest: #338ced;
+  --hdr-series-clipped: #e76624;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.hdr-stats-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-sm);
+}
+
+.hdr-stats-tile {
+  background: var(--color-surface-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+}
+
+.hdr-stats-tile-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.hdr-stats-tile-value {
+  font-size: var(--font-size-md);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hdr-stats-tile-sub,
+.hdr-stats-note,
+.hdr-stats-chart-foot {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.hdr-stats-note {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.hdr-stats-chart-head,
+.hdr-stats-chart-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.hdr-stats-chart-title {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.hdr-stats-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.hdr-stats-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  margin-left: var(--spacing-xs);
+}
+
+.hdr-stats-swatch--rest { background: var(--hdr-series-rest); }
+.hdr-stats-swatch--clipped { background: var(--hdr-series-clipped); }
+
+.hdr-stats-chart {
+  position: relative;
+}
+
+.hdr-stats-chart svg {
+  display: block;
+  overflow: visible;
+}
+
+.hdr-stats-chart rect:focus {
+  outline: none;
+}
+
+.hdr-stats-bar--rest { fill: var(--hdr-series-rest); }
+.hdr-stats-bar--clipped { fill: var(--hdr-series-clipped); }
+.hdr-stats-chart g.is-hover .hdr-stats-bar { filter: brightness(1.25); }
+
+.hdr-stats-axis,
+.hdr-stats-marker {
+  stroke: var(--color-border-light);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.hdr-stats-marker {
+  stroke: var(--color-text-muted);
+}
+
+.hdr-stats-tick {
+  fill: var(--color-text-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hdr-stats-tooltip {
+  position: absolute;
+  bottom: 100%;
+  transform: translateX(-50%);
+  margin-bottom: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--color-background);
+  border: var(--border-width) solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 10;
+  font-variant-numeric: tabular-nums;
+}
+
+.hdr-stats-tooltip-title {
+  color: var(--color-text-secondary);
+}
+
+.hdr-stats-table-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.hdr-stats-table-toggle:hover { color: var(--color-text-primary); }
+
+.hdr-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hdr-stats-table th,
+.hdr-stats-table td {
+  text-align: left;
+  padding: var(--spacing-2xs) var(--spacing-xs);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.hdr-stats-table th {
+  color: var(--color-text-muted);
+  font-weight: normal;
+}

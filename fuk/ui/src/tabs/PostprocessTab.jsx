@@ -12,6 +12,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { Enhance, Loader2, CheckCircle, Camera, Film, AlertCircle } from '../components/Icons';
 import MediaUploader, { isVideoFile } from '../components/MediaUploader';
+import HdrStats from '../components/HdrStats';
 import ZoomableImage from '../components/ZoomableImage';
 import GenerationModal from '../components/GenerationModal';
 import { useGeneration } from '../hooks/useGeneration';
@@ -137,6 +138,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
   const seedvr2Available = capabilities?.video_restoration?.available ?? false;
   const isSeedVR2 = isVideo && settings.videoUpscaleMethod === 'seedvr2';
   const hdrAvailable = capabilities?.hdr_conversion?.available ?? false;
+  // SDR -> HDR takes 8-bit video or stills; a float source is already HDR.
+  const isFloatSource = /\.(exr|hdr|dpx)$/i.test(sourceInput || '');
+  const isHdrStill = activeProcess === 'hdr' && !!sourceInput && !isVideo;
 
 
   // Reset restoration flag when leaving the tab
@@ -202,7 +206,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         multiplier: meta.multiplier,
         isHdr: meta.isHdr,
         exrDir: meta.exrDir,
+        exrPath: meta.exrPath,
         exrFrames: meta.exrFrames,
+        hdrStats: meta.hdrStats,
         exrColorspace: meta.exrColorspace,
         hlgPath: meta.hlgPath,
       });
@@ -328,7 +334,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         multiplier: newResult.multiplier,
         isHdr: newResult.isHdr,
         exrDir: newResult.exrDir,
+        exrPath: newResult.exrPath,
         exrFrames: newResult.exrFrames,
+        hdrStats: newResult.hdrStats,
         exrColorspace: newResult.exrColorspace,
         hlgPath: newResult.hlgPath,
       },
@@ -408,7 +416,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
 
   const handleHdr = async () => {
     if (!sourceInput) {
-      setLocalError('Please select a source video');
+      setLocalError('Please select a source video or image');
       return;
     }
 
@@ -416,6 +424,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
     setResult(null);
 
     try {
+      // Stills go through the same task; the backend tells them apart.
       const data = await startTask('hdr_video', {
         source_path: sourceInput,
         exr_colorspace: settings.hdrExrColorspace,
@@ -454,10 +463,10 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
 
     let newResult;
     if (data.is_hdr) {
-      // SDR → HDR. What plays here is a tonemapped preview; the EXRs and the
-      // HLG master are the outputs.
+      // SDR → HDR. What shows here is a tonemapped preview; the EXRs and the
+      // HLG master (a single EXR, for a still) are the outputs.
       newResult = {
-        type: 'video',
+        type: data.is_still ? 'image' : 'video',
         url: data.output_url,
         path: data.output_path,
         inputSize: data.input_size,
@@ -466,7 +475,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         frameCount: data.frame_count,
         isHdr: true,
         exrDir: data.exr_dir,
+        exrPath: data.exr_path,
         exrFrames: data.exr_frames,
+        hdrStats: data.hdr_stats,
         exrColorspace: data.exr_colorspace,
         hlgPath: data.hlg_path,
       };
@@ -519,10 +530,11 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
   }, [genResult]);
 
   const canProcess = sourceInput && !generating && (activeProcess !== 'hdr'
-    || (isVideo && (hdrAvailable || (runOnPod && !!pod.connected))));
-  // Jobs that can run on the pod: SDR→HDR and video upscales (SeedVR2 above
-  // all). hdrAvailable reflects *this* machine; the pod fetches its own weights.
-  const podCapable = isVideo && (activeProcess === 'hdr' || activeProcess === 'upscale');
+    || (!isFloatSource && (hdrAvailable || (runOnPod && !!pod.connected))));
+  // Jobs that can run on the pod: SDR→HDR (video or still) and video upscales
+  // (SeedVR2 above all). hdrAvailable reflects *this* machine; the pod fetches
+  // its own weights.
+  const podCapable = activeProcess === 'hdr' || (isVideo && activeProcess === 'upscale');
   const inputAspectRatio = inputDimensions.width / inputDimensions.height;
   const inputAspectStyle = { '--preview-aspect': inputAspectRatio };
 
@@ -531,8 +543,8 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                help: 'Drag from History or upload an image/video to enhance' },
     interpolate: { output: 'Interpolated', placeholder: 'Select video to interpolate',
                    help: 'Drag from History or upload a video to interpolate' },
-    hdr: { output: 'HDR (SDR preview)', placeholder: 'Select an SDR video to convert',
-           help: 'Drag from History or upload an SDR video to convert to HDR' },
+    hdr: { output: 'HDR (SDR preview)', placeholder: 'Select an SDR video or still to convert',
+           help: 'Drag from History or upload an SDR video or still to convert to HDR' },
   };
   const labels = PROCESS_LABELS[activeProcess];
 
@@ -546,6 +558,10 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
 
   const getOutputInfo = () => {
     if (!result) return null;
+    if (result.isHdr && result.type === 'image') {
+      const size = result.outputSize;
+      return `${size ? `${size.width}×${size.height} ` : ''}EXR (${result.exrColorspace})`;
+    }
     if (result.isHdr) {
       return `${result.exrFrames ?? result.frameCount} EXR frames (${result.exrColorspace}) + HLG`;
     }
@@ -688,14 +704,19 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
               </div>
             )}
 
-            {/* The playable clip is a tonemap; the deliverables are on disk. */}
-            {result?.isHdr && (
+            {/* What shows is a tonemap; the deliverables are on disk. */}
+            {result?.isHdr && (result.type === 'image' ? (
+              <p className="fuk-help-text">
+                Tonemapped for display — browsers cannot show HDR.
+                <br />EXR: {result.exrPath}
+              </p>
+            ) : (
               <p className="fuk-help-text">
                 Tonemapped for display — browsers cannot show HLG.
                 <br />EXRs: {result.exrDir}
                 {result.hlgPath && <><br />HLG master: {result.hlgPath}</>}
               </p>
-            )}
+            ))}
           </div>
         </div>
       </div>
@@ -707,14 +728,14 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
           <div className="fuk-card">
             <h3 className="fuk-card-title fuk-mb-3">
               {activeProcess === 'upscale' ? 'Image/Video Input'
-                : activeProcess === 'hdr' ? 'SDR Video Input' : 'Video Input'}
+                : activeProcess === 'hdr' ? 'SDR Video/Still Input' : 'Video Input'}
             </h3>
             
             <MediaUploader
               media={sourceInput ? [{ path: sourceInput }] : []}
               onMediaChange={handleSourceChange}
               disabled={generating}
-              accept={activeProcess === 'upscale' ? 'all' : 'videos'}
+              accept={activeProcess === 'upscale' || activeProcess === 'hdr' ? 'all' : 'videos'}
               initialDir={project?.projectState?.lastState?.lastUploadDir}
               onDirectorySelected={(dir) => project?.updateLastState?.({ lastUploadDir: dir })}
             />
@@ -815,7 +836,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                     SDR → HDR
                   </span>
                   <span className="fuk-radio-card-desc">
-                    Rebuild clipped range as EXR + HLG (LTX-2.5)
+                    Rebuild clipped range as EXR, video or still (LTX-2.5)
                   </span>
                 </div>
               </label>
@@ -1132,6 +1153,16 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
             <div className="fuk-card">
               <h3 className="fuk-card-title fuk-mb-3">HDR Conversion</h3>
 
+              {isFloatSource && (
+                <div className="fuk-alert fuk-alert--error fuk-mb-3">
+                  <AlertCircle className="fuk-alert-icon" />
+                  <span className="fuk-alert-text">
+                    This source is already a float/HDR format. Pick an 8-bit SDR
+                    video or still (PNG, JPEG, TIFF, WebP).
+                  </span>
+                </div>
+              )}
+
               {!hdrAvailable && capabilities?.hdr_conversion && (
                 <div className="fuk-alert fuk-alert--error fuk-mb-3">
                   <AlertCircle className="fuk-alert-icon" />
@@ -1155,11 +1186,21 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   <option value="acescct">ACEScct — log codes</option>
                 </select>
                 <p className="fuk-help-text">
-                  Half-float EXR frames, the deliverable for grading. A 10-bit
-                  BT.2020/HLG master is written alongside whichever you pick.
+                  {isHdrStill
+                    ? 'One half-float EXR, the deliverable for grading, plus an SDR PNG preview.'
+                    : `Half-float EXR frames, the deliverable for grading. A 10-bit
+                      BT.2020/HLG master is written alongside whichever you pick.`}
                 </p>
               </div>
 
+              {isHdrStill && (
+                <p className="fuk-help-text">
+                  Stills convert as a single frame, so Seam Keyframes and Quality
+                  don't apply.
+                </p>
+              )}
+
+              {!isHdrStill && (<>
               <div className="fuk-form-group-compact">
                 <label className="fuk-label">Seam Keyframes</label>
                 <select
@@ -1195,6 +1236,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   keep clips short.
                 </p>
               </div>
+              </>)}
 
               <div className="fuk-form-group-compact">
                 <label className="fuk-label">Memory Mode</label>
@@ -1214,6 +1256,14 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   and length; if decode runs out of memory, trim the clip.
                 </p>
               </div>
+            </div>
+          )}
+
+          {/* What the last conversion did. Appended, so nothing above moves. */}
+          {activeProcess === 'hdr' && result?.isHdr && result.hdrStats && (
+            <div className="fuk-card">
+              <h3 className="fuk-card-title fuk-mb-3">HDR Result</h3>
+              <HdrStats stats={result.hdrStats} />
             </div>
           )}
         </div>

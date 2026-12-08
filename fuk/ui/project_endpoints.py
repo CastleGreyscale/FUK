@@ -969,29 +969,37 @@ async def list_generations(
             gen_type = "preprocess"
         # SDR -> HDR: the SDR tonemap is what plays (browsers can't show HLG);
         # the EXR sequence and HLG master ride along for the export panel.
+        # A still left hdr_<colourspace>.exr and hdr_preview.png instead.
         # Located from the folder, not metadata.json — pod runs recorded
         # pod-side paths there.
         elif gen_dir.name.startswith("hdr_video_"):
-            playable = next((gen_dir / n for n in ("hdr_preview.mp4", "hdr.mp4")
+            playable = next((gen_dir / n for n in ("hdr_preview.mp4", "hdr.mp4", "hdr_preview.png")
                              if (gen_dir / n).exists()), None)
             if playable is None:
                 continue        # reserved folder of a failed/cancelled run
             preview = f"api/project/cache/{rel_path}/{playable.name}"
             gen_type = "hdr"
-            metadata["subtype"] = "video"
+            is_still = playable.suffix == ".png"
+            metadata["subtype"] = "image" if is_still else "video"
             exr_dir = next((d for d in sorted(gen_dir.glob("hdr_*_exr")) if d.is_dir()), None)
+            exr_file = next(iter(sorted(gen_dir.glob("hdr_*.exr"))), None) if is_still else None
             hlg = gen_dir / "hdr.mp4"
             params = metadata.get("parameters", {})
             metadata["hdr"] = {
+                "is_still": is_still,
+                "exr_path": str(exr_file) if exr_file else None,
                 "exr_dir": str(exr_dir) if exr_dir else None,
-                "exr_url": f"api/project/cache/{rel_path}/{exr_dir.name}" if exr_dir else None,
-                "exr_frames": len(list(exr_dir.glob("*.exr"))) if exr_dir else 0,
+                "exr_url": (f"api/project/cache/{rel_path}/{exr_dir.name}" if exr_dir
+                            else f"api/project/cache/{rel_path}/{exr_file.name}" if exr_file
+                            else None),
+                "exr_frames": (len(list(exr_dir.glob("*.exr"))) if exr_dir
+                               else 1 if exr_file else 0),
                 "exr_colorspace": params.get("exr_colorspace"),
                 "hlg_path": str(hlg) if hlg.exists() else None,
                 "hlg_url": f"api/project/cache/{rel_path}/hdr.mp4" if hlg.exists() else None,
                 "fps": params.get("fps"),
             }
-            frame_count = params.get("frame_count")
+            frame_count = None if is_still else params.get("frame_count")
         # Layers outputs (depth, normals, crypto) - both image and video
         elif gen_dir.name.startswith("layers_") or gen_dir.name.startswith("video_layers_"):
             is_video_layers = gen_dir.name.startswith("video_layers_")
