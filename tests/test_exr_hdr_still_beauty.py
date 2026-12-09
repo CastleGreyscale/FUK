@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "fuk"))
 
 # The server's import shape (core.X), not the bare one: see the module
 # identity note in fuk/core.
-from core.exr_exporter import EXRExporter, EXRBeautySequence, find_hdr_beauty  # noqa: E402
+from core.exr_exporter import EXRBeautySequence, EXRExporter, find_hdr_beauty
 
 FLOAT = Imath.PixelType(Imath.PixelType.FLOAT)
 HALF = Imath.PixelType(Imath.PixelType.HALF)

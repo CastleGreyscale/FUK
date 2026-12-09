@@ -5,6 +5,8 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-09
+
 ### Added
 - **Send to DAMMIT.** Clips with audio (LTX-2.5, MiniMax-H3) get a DAMMIT button in the history. It opens the clip in DAMMIT's Match tab, ready to match its sounds against your library. DAMMIT's mix comes back beside the clip, and the gallery's large view switches between the **Original** and the **DAMMIT mix**.
 - Opening a project shares its render folder with DAMMIT (in `cuss.toml`), so DAMMIT lists renders made inside projects too.
