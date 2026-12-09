@@ -6,6 +6,7 @@ orientation, alpha, odd sizes, and the frame count the runner relies on."""
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,17 @@ sys.path.insert(0, str(REPO / "fuk"))
 from core import ltx_hdr_backend as hdr
 
 from fuk import paths as fuk_paths
+
+
+def _have_ffmpeg() -> bool:
+    try:
+        return all(shutil.which(tool()) for tool in (fuk_paths.ffmpeg, fuk_paths.ffprobe))
+    except Exception:
+        return False
+
+
+# CI runners have no ffmpeg; the check needs the real tools to read the clip back.
+needs_ffmpeg = pytest.mark.skipif(not _have_ffmpeg(), reason="needs ffmpeg and ffprobe")
 
 
 def _probe(clip: Path):
@@ -40,6 +52,7 @@ def _first_frame(clip: Path, width: int, height: int) -> np.ndarray:
     return np.frombuffer(raw, np.uint8).reshape(height, width, 3)
 
 
+@needs_ffmpeg
 @pytest.mark.parametrize("frames", [1, 9])
 def test_odd_rgba_still_is_lossless(tmp_path, frames):
     rng = np.random.default_rng(0)
