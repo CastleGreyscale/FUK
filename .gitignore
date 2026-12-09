@@ -82,9 +82,10 @@ fuk/vendor/patches/.orig-*/
 **/*.blend1
 
 # Third-party rigs live here for local use only and are not FUK's to ship:
-# newRig/ holds the OPii kit (an Auto-Rig Pro character from Gumroad, licence
-# not established) and the OPii_OP.blend that openpose_gn_prototype.py --from
-# builds out of it. None of it is needed to build or run the bridge.
+# newRig/ holds the OpenPose base rig (OP_base*.blend, generated with Auto-Rig
+# Pro, a commercial addon, by build_op_base_rig.py) and the old OPii kit (a
+# Gumroad rig, licence not established). All of it is rebuilt from the tracked
+# scripts or is not ours to ship; none of it is needed to run the bridge.
 fuk/plugins/blender/newRig/
 
 # Superseded rigs and scripts parked for deletion (the old BODY_25 / 21-point

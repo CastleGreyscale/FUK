@@ -14,12 +14,17 @@ character, driven entirely by Geometry Nodes.
         --python openpose_gn_prototype.py -- --out OPii_OP.blend
 
     --from PATH        build into a fresh empty file from the rig in PATH
+    --rig NAME         the armature to build on (default: OPii_rig, else rig,
+                       else the one Auto-Rig Pro armature in the file)
+    --no-face-bones    on a rig with ARP's face module, use the template face
+                       (and its shape keys) instead of following the facial bones
     --keep-action      with --from, keep the source's baked action (default:
                        drop it, so the rig starts at rest)
     --no-face          body and hands only
     --face-min-px N    hide the face below N px wide (0 = always draw)
     --max-pixels N     size sticks for the model's stage-1 budget
-    --drive-only       re-install the radius drivers in a converted file
+    --drive-only       re-install the radius drivers in a converted file, and
+                       make the face lift render-only if it predates that
     --in-place         full rebuild inside a converted file
 
 The point of the prototype is the ARCHITECTURE, not coverage. Compare it with
@@ -182,8 +187,10 @@ HAND_JOINT_RGB = (0.0, 0.0, 1.0)
 # against it: 0-16 jaw, 17-21 / 22-26 brows, 27-35 nose, 36-41 / 42-47 eyes,
 # 48-59 outer lips, 60-67 inner lips, then 68 / 69 the pupils.
 #
-# The rig has no facial bones to hang these on (head.x is the only deform bone
-# above the neck), so the face is a fixed template in millimetres, origin at
+# This section is for rigs WITHOUT facial bones (the OPii kit: head.x is the
+# only deform bone above the neck). A rig with Auto-Rig Pro's face module uses
+# face_rig_points() below instead. Here the face is a fixed template in
+# millimetres, origin at
 # the nose tip, axes (lateral: + is the figure's left, up, forward). All 70
 # points ride head.x rigidly; expression comes from shape keys on the source
 # mesh, which evaluate before the Armature modifier and so compose with any
@@ -438,6 +445,276 @@ def face_landmarks(arm_obj, height):
     return {i: body[0] + to_world(p) for i, p in face_template_mm().items()}, to_world
 
 
+# --- face: Auto-Rig Pro facial bones ------------------------------------------
+# With ARP's face module on, the rig carries deform bones for the lips, lids,
+# brows, eyes, nose, chin and jaw, and the template above is the wrong tool:
+# fitted to the stock ARP human it sat 9cm behind the face, with the mouth 3cm
+# high and the eyes 30mm too close together. Here each landmark is PLACED on the
+# facial bones and WEIGHTED to them, the same way the body keypoints ride theirs,
+# so the face is posed with ARP's own controls and the map follows whatever the
+# mesh does. No expression shape keys are built in this mode; the bones are the
+# expression.
+#
+# Where ARP has a bone at a landmark, the landmark sits on it: lip bones' heads,
+# eyelid bones' tails (their heads are all at the eye centre, so a blink swings
+# the tail along the lid), brow bones' heads. Where ARP has fewer or more bones
+# than the 68-point layout has dots, the dots are spread along the bones at the
+# template's own lateral spacing and blend between the two nearest. Nothing
+# sits on the jaw contour, so that is the template, scaled to the rig (height
+# from nose tip to chin, width from the cheeks) and blended from the head to
+# the jaw by height, the way skin weights would be.
+
+FACE_RIG_PROBE = ("jawbone.x", "c_lips_top.x", "c_lips_bot.x", "c_eye.l", "c_eye.r",
+                  "c_nose_02.x")
+FACE_RIG_JAW, FACE_RIG_CHIN = "jawbone.x", "c_chin_01.x"
+FACE_RIG_NOSE_TIP, FACE_RIG_NOSE_BASE, FACE_RIG_NOSE_BRIDGE = (
+    "c_nose_02.x", "c_nose_01.x", "c_nose_03.x")
+FACE_RIG_EXCLUDE = ("offset", "master", "full", "base", "twk")
+# Template contour point at cheek height; its lateral is what the cheek bones
+# measure on the rig.
+FACE_CHEEK_CONTOUR = 13
+FACE_EAR_MM = 75.0       # COCO ear keypoints: half head width, a little below the eyes
+
+
+def has_face_rig(arm_obj):
+    """True if the rig has ARP's facial deform bones."""
+    bones = arm_obj.data.bones
+    return all(bones.get(n) is not None and bones[n].use_deform
+               for n in FACE_RIG_PROBE)
+
+
+def _blend(wa, wb, t):
+    """Weights `t` of the way from wa to wb."""
+    out = {}
+    for weights, k in ((wa, 1.0 - t), (wb, t)):
+        for b, w in weights.items():
+            out[b] = out.get(b, 0.0) + w * k
+    return {b: w for b, w in out.items() if w > 1e-6}
+
+
+def face_rig_points(arm_obj):
+    """Face landmarks placed on and weighted to ARP's facial deform bones.
+
+    Returns None if the rig has no ARP face, else a dict:
+      landmarks  {index: (position, {bone: weight})} for all 70
+      body       the same for the COCO nose, eyes and ears (0, 14-17)
+      width      jaw width (landmark 0 to 16), for the face-size gate
+      fallback   regions that had no bones and used the scaled template
+    """
+    if not has_face_rig(arm_obj):
+        return None
+    bones = arm_obj.data.bones
+    up, forward, left = figure_axes(arm_obj)
+    tmpl = face_template_mm()
+    l2r = {lft: rgt for rgt, lft in _FACE_MIRROR.items()}
+    head_w = {HEAD_BONE: 1.0}
+    jaw_w = {FACE_RIG_JAW: 1.0}
+    fallback = []
+
+    def deform(name):
+        b = bones.get(name)
+        return name if b is not None and b.use_deform else None
+
+    def H(name):
+        return bones[name].head_local.copy()
+
+    def T(name):
+        return bones[name].tail_local.copy()
+
+    def lat(p):
+        return p.dot(left)
+
+    def upc(p):
+        return p.dot(up)
+
+    def fwd(p):
+        return p.dot(forward)
+
+    mid = lat(H(HEAD_BONE))
+
+    def out(p):
+        """How far out from the midline."""
+        return abs(lat(p) - mid)
+
+    def idx(i, s):
+        """Template index for side s; the template is written for the left."""
+        return i if s == "l" else l2r[i]
+
+    def frac(i, inner, outer):
+        """Template lateral spacing of i between two landmarks, 0..1."""
+        a, b = abs(tmpl[inner][0]), abs(tmpl[outer][0])
+        return (abs(tmpl[i][0]) - a) / (b - a)
+
+    def drop(i, a, b):
+        """Template vertical spacing of i between two landmarks, 0..1."""
+        return (tmpl[i][1] - tmpl[a][1]) / (tmpl[b][1] - tmpl[a][1])
+
+    def side_bones(prefix, s):
+        names = [b.name for b in bones
+                 if b.use_deform and b.name.startswith(prefix)
+                 and b.name.endswith("." + s)
+                 and not any(x in b.name for x in FACE_RIG_EXCLUDE)]
+        return names
+
+    def along(ctrl, f):
+        """Point at fraction f of a control chain's outward span, blending the
+        weights of the two control points either side. ctrl is inner->outer."""
+        d = [out(p) for p, _ in ctrl]
+        target = d[0] + (d[-1] - d[0]) * f
+        for k in range(len(ctrl) - 1):
+            lo, hi = d[k], d[k + 1]
+            if (lo <= target <= hi) or (hi <= target <= lo) or k == len(ctrl) - 2:
+                t = 0.0 if abs(hi - lo) < 1e-9 else (target - lo) / (hi - lo)
+                t = min(1.0, max(0.0, t))
+                (pa, wa), (pb, wb) = ctrl[k], ctrl[k + 1]
+                return pa.lerp(pb, t), _blend(wa, wb, t)
+
+    pts = {}
+
+    for s in ("l", "r"):
+        # Eyelids: corners plus the lid bones' tails, inner to outer.
+        corners = sorted((n for n in (deform(f"c_eyelid_corner_01.{s}"),
+                                      deform(f"c_eyelid_corner_02.{s}")) if n),
+                         key=lambda n: out(T(n)))
+        if len(corners) == 2:
+            inner = (T(corners[0]), {corners[0]: 1.0})
+            outer = (T(corners[1]), {corners[1]: 1.0})
+            pts[idx(42, s)], pts[idx(45, s)] = inner, outer
+            for lid, idxs in (("top", (43, 44)), ("bot", (47, 46))):
+                lids = sorted(side_bones(f"c_eyelid_{lid}_", s), key=lambda n: out(T(n)))
+                if not lids:
+                    fallback.append(f"eyelid {lid}.{s}")
+                    continue
+                ctrl = [inner] + [(T(n), {n: 1.0}) for n in lids] + [outer]
+                for i in idxs:
+                    pts[idx(i, s)] = along(ctrl, frac(i, 42, 45))
+        else:
+            fallback.append(f"eye corners .{s}")
+
+        # Pupil: on the eye bone's axis, level with the lids, so it turns with
+        # the eye's own aim.
+        eye = f"c_eye.{s}"
+        axis = (T(eye) - H(eye)).normalized()
+        lid_pts = [pts[idx(i, s)][0] for i in range(42, 48) if idx(i, s) in pts]
+        depth = (sum((p - H(eye)).dot(axis) for p in lid_pts) / len(lid_pts)
+                 if lid_pts else (T(eye) - H(eye)).length)
+        pts[idx(FACE_PUPIL_L, s)] = (H(eye) + axis * depth, {eye: 1.0})
+
+        # Brows: five dots along however many brow bones there are.
+        brows = sorted(side_bones("c_eyebrow_", s), key=lambda n: out(H(n)))
+        if len(brows) >= 2:
+            ctrl = [(H(n), {n: 1.0}) for n in brows]
+            for i in range(22, 27):
+                pts[idx(i, s)] = along(ctrl, frac(i, 22, 26))
+        else:
+            fallback.append(f"brow .{s}")
+
+        # Outer lips: centre bone, the side bones, then the corner.
+        corner = deform(f"c_lips_corner_mini.{s}") or deform(f"c_lips_smile.{s}")
+        if corner:
+            cp = (H(corner), {corner: 1.0})
+            pts[idx(54, s)] = cp
+            for lip, centre, c_idx, idxs in (("top", "c_lips_top.x", 51, (52, 53)),
+                                             ("bot", "c_lips_bot.x", 57, (56, 55))):
+                ctrl = ([(H(centre), {centre: 1.0})]
+                        + [(H(n), {n: 1.0}) for n in
+                           sorted(side_bones(f"c_lips_{lip}", s), key=lambda n: out(H(n)))]
+                        + [cp])
+                for i in idxs:
+                    pts[idx(i, s)] = along(ctrl, frac(i, c_idx, 54))
+        else:
+            fallback.append(f"lip corner .{s}")
+
+    pts[51] = (H("c_lips_top.x"), {"c_lips_top.x": 1.0})
+    pts[57] = (H("c_lips_bot.x"), {"c_lips_bot.x": 1.0})
+
+    # Inner lips sit between the outer ones at the template's spacing and ride
+    # the lip they belong to, so they part when the jaw opens.
+    pts[62] = (pts[51][0].lerp(pts[57][0], drop(62, 51, 57)), dict(pts[51][1]))
+    pts[66] = (pts[51][0].lerp(pts[57][0], drop(66, 51, 57)), dict(pts[57][1]))
+    seam = (pts[62][0] + pts[66][0]) * 0.5
+    for s in ("l", "r"):
+        a, b, c = idx(52, s), idx(56, s), idx(54, s)
+        if a in pts and b in pts:
+            pts[idx(63, s)] = (pts[a][0].lerp(pts[b][0], drop(63, 52, 56)), dict(pts[a][1]))
+            pts[idx(65, s)] = (pts[a][0].lerp(pts[b][0], drop(65, 52, 56)), dict(pts[b][1]))
+        if c in pts:
+            t = 1.0 - abs(tmpl[64][0]) / abs(tmpl[54][0])
+            pts[idx(64, s)] = (pts[c][0].lerp(seam, t), dict(pts[c][1]))
+
+    # Scale for everything placed from the template: height from the nose tip
+    # to the chin, width from the cheeks.
+    tip = H(FACE_RIG_NOSE_TIP)
+    chin = deform(FACE_RIG_CHIN)
+    eye_up = (upc(pts[FACE_PUPIL_L][0]) + upc(pts[FACE_PUPIL_R][0])) * 0.5
+    if chin:
+        s_up = (upc(tip) - upc(H(chin))) / -tmpl[8][1]
+    else:
+        s_up = (eye_up - upc(tip)) / tmpl[FACE_PUPIL_L][1]
+    cheeks = [deform(f"c_cheek_inflate.{s}") for s in ("l", "r")]
+    if all(cheeks):
+        s_lat = sum(out(H(n)) for n in cheeks) / 2 / abs(tmpl[FACE_CHEEK_CONTOUR][0])
+    else:
+        s_lat = s_up
+
+    # Nose: tip and base on their bones, the bridge on the line up from the
+    # tip through the bridge bone, the nostrils from the template.
+    pts[FACE_NOSE_TIP] = (tip, {FACE_RIG_NOSE_TIP: 1.0})
+    bridge = deform(FACE_RIG_NOSE_BRIDGE)
+    top = H(bridge) if bridge else tip + up * (eye_up - upc(tip))
+    bridge_w = {bridge: 1.0} if bridge else dict(head_w)
+    for i in (27, 28, 29):
+        u = upc(tip) + (eye_up - upc(tip)) * tmpl[i][1] / tmpl[27][1]
+        t = (u - upc(tip)) / max(1e-9, upc(top) - upc(tip))
+        w = bridge_w if i != 29 else _blend(bridge_w, {FACE_RIG_NOSE_TIP: 1.0}, 0.5)
+        pts[i] = (tip.lerp(top, t), dict(w))
+    base = deform(FACE_RIG_NOSE_BASE)
+    base_w = {base: 1.0} if base else {FACE_RIG_NOSE_TIP: 1.0}
+    base_p = H(base) if base else tip + (left * tmpl[33][0] * s_lat
+                                         + up * tmpl[33][1] * s_up
+                                         + forward * tmpl[33][2] * s_up)
+    pts[33] = (base_p, dict(base_w))
+    for i in (31, 32, 34, 35):
+        d = [tmpl[i][k] - tmpl[33][k] for k in range(3)]
+        p = base_p + left * d[0] * s_lat + up * d[1] * s_up + forward * d[2] * s_up
+        w = base_w if i in (32, 34) else _blend(base_w, head_w, 0.5)
+        pts[i] = (p, dict(w))
+
+    # Jaw contour, anchored on the chin: head at the top, jaw from the mouth
+    # down, a blend between.
+    anchor = H(chin) if chin else tip + up * tmpl[8][1] * s_up
+    for i in range(17):
+        tl, tu, tf = tmpl[i]
+        p = (left * (mid + tl * s_lat)
+             + up * (upc(anchor) + (tu - tmpl[8][1]) * s_up)
+             + forward * (fwd(anchor) + (tf - tmpl[8][2]) * s_up))
+        w_jaw = min(1.0, max(0.0, (-tu - 10.0) / 40.0))
+        w = _blend(head_w, jaw_w, w_jaw)
+        if chin and i == 8:
+            p, w = H(chin), {chin: 1.0}
+        elif chin and i in (7, 9):
+            w = _blend(jaw_w, {chin: 1.0}, 0.5)
+        pts[i] = (p, w)
+
+    # Anything still missing (a region with no bones): template, from the tip.
+    lower = set(range(55, 60)) | {65, 66, 67}
+    for i, (tl, tu, tf) in tmpl.items():
+        if i not in pts:
+            p = tip + left * tl * s_lat + up * tu * s_up + forward * tf * s_up
+            pts[i] = (p, dict(jaw_w if i in lower else head_w))
+
+    ear_up = eye_up - 10.0 * s_up
+    head_fwd = fwd(H(HEAD_BONE))
+    body = {0: pts[FACE_NOSE_TIP], 14: pts[FACE_PUPIL_R], 15: pts[FACE_PUPIL_L]}
+    for kp, sign in ((16, -1.0), (17, 1.0)):
+        p = (left * (mid + sign * FACE_EAR_MM * s_lat) + up * ear_up
+             + forward * head_fwd)
+        body[kp] = (p, dict(head_w))
+
+    return {"landmarks": pts, "body": body,
+            "width": (pts[16][0] - pts[0][0]).length, "fallback": fallback}
+
+
 def figure_height(arm_obj):
     """Height of the FIGURE, measured only across mapped keypoints.
 
@@ -477,9 +754,12 @@ def stick_radii(height, output_height_px, frame_fraction):
 
 
 def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
-                      with_face=True):
+                      with_face=True, face_bones=True):
     """One vertex per keypoint, one 2-vertex edge per limb, each vertex weighted
-    to the bone it follows. Returns (object, report)."""
+    to the bone(s) it follows. Returns (object, report).
+
+    face_bones: on a rig with ARP's face module, place and weight the face on
+    the facial bones (face_rig_points) instead of the head-bound template."""
     joint_r, body_r, hand_r = stick_radii(height, output_height_px, frame_fraction)
     face_r = joint_r * FACE_PX / JOINT_PX
 
@@ -487,8 +767,18 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
     colors, radii, kinds = [], [], []
     missing, rebound = [], {}
     face = face_points(arm_obj, height)
-    landmarks, to_world = face_landmarks(arm_obj, height) if with_face else ({}, None)
-    if landmarks:
+    face_w = {kp: HEAD_BONE for kp in face}
+    rig_face = face_rig_points(arm_obj) if (with_face and face_bones) else None
+    landmark_w = {}
+    if rig_face:
+        landmarks = {i: p for i, (p, _) in rig_face["landmarks"].items()}
+        landmark_w = {i: w for i, (_, w) in rig_face["landmarks"].items()}
+        face = {kp: p for kp, (p, _) in rig_face["body"].items()}
+        face_w = {kp: w for kp, (_, w) in rig_face["body"].items()}
+        to_world = None
+    else:
+        landmarks, to_world = face_landmarks(arm_obj, height) if with_face else ({}, None)
+    if landmarks and not rig_face:
         # A real detection puts the COCO eye keypoints on the pupils. The
         # hand-set FACE_OFFSETS eyes sit about 1cm low and 2cm back of where
         # this template's pupils land, which is invisible on its own but reads
@@ -497,8 +787,8 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
 
     def add_vertex(bone, end, rgb, radius, kind, at=None, bind_to=None):
         """`at`/`bind_to` are for derived keypoints (the face), which sit at no
-        bone endpoint and so cannot be resolved by position — they ride the head
-        bone rigidly instead."""
+        bone endpoint and so cannot be resolved by position. bind_to is a bone
+        name (weight 1) or a {bone: weight} blend."""
         p = Vector(at) if at is not None else bone_point(arm_obj, bone, end)
         if p is None:
             return None
@@ -514,7 +804,8 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
                 rebound.setdefault(bone, bind)
         i = len(verts)
         verts.append(p)
-        groups.setdefault(bind, []).append(i)
+        for b, w in (bind.items() if isinstance(bind, dict) else ((bind, 1.0),)):
+            groups.setdefault(b, []).append((i, w))
         colors.append(rgb)
         radii.append(radius)
         kinds.append(kind)
@@ -548,7 +839,7 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
     body_map = dict(BODY_KP)
     if face and arm_obj.data.bones.get(HEAD_BONE) is not None:
         for kp, pos in face.items():
-            body_map[kp] = {"at": pos, "bind_to": HEAD_BONE,
+            body_map[kp] = {"at": pos, "bind_to": face_w[kp],
                             "bone": HEAD_BONE, "end": "head"}
     else:
         missing.append(f"no {HEAD_BONE!r} bone — face keypoints 0 and 14-17 skipped")
@@ -569,7 +860,7 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
         for idx in sorted(landmarks):
             face_vert[idx] = add_vertex(HEAD_BONE, "head", FACE_RGB, face_r,
                                         FACE_KIND, at=landmarks[idx],
-                                        bind_to=HEAD_BONE)
+                                        bind_to=landmark_w.get(idx, HEAD_BONE))
 
     old = bpy.data.objects.get(SOURCE_MESH)
     if old:
@@ -587,9 +878,15 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
     bpy.context.scene.collection.objects.link(obj)
     obj.matrix_world = arm_obj.matrix_world.copy()
 
-    for bone, idxs in groups.items():
+    for bone, entries in groups.items():
         vg = obj.vertex_groups.new(name=bone)
-        vg.add(idxs, 1.0, "REPLACE")
+        for i, w in entries:
+            vg.add([i], w, "REPLACE")
+    # Read back by install_radius_drivers for the face-size gate, so the gate
+    # measures the face that was actually built.
+    if face_vert:
+        obj["op_face_width"] = (rig_face["width"] if rig_face
+                                else FACE_WIDTH_MM * face_scale(height))
 
     for name, data, kind in (("op_color", colors, "FLOAT_COLOR"),
                              ("radius", radii, "FLOAT"),
@@ -606,7 +903,7 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
     # landmarks first and head.x then carries the result — an expression holds
     # through any head pose, and each key is an ordinary animatable slider.
     shape_keys = []
-    if face_vert:
+    if face_vert and not rig_face:
         obj.shape_key_add(name="Basis", from_mix=False)
         for name, offsets in face_expressions_mm().items():
             key = obj.shape_key_add(name=name, from_mix=False)
@@ -621,7 +918,9 @@ def build_source_mesh(arm_obj, height, output_height_px, frame_fraction,
 
     return obj, {"verts": len(verts), "edges": len(edges), "missing": missing,
                  "rebound": rebound, "face_landmarks": len(face_vert),
-                 "shape_keys": shape_keys}
+                 "shape_keys": shape_keys,
+                 "face_source": ("ARP face bones" if rig_face else "template"),
+                 "face_fallback": rig_face["fallback"] if rig_face else []}
 
 
 def build_material():
@@ -643,6 +942,44 @@ def build_material():
         except TypeError:
             continue
     return mat
+
+
+NODE_FACE_LIFT, NODE_FACE_LIFT_GATE = "OP_FaceLift", "OP_FaceLiftGate"
+
+
+def gate_face_lift(ng):
+    """Make the face lift render-only. Returns True if it changed the group.
+
+    Idempotent, and finds the lift in groups built before it had a name (the
+    SCALE node fed by the NORMALIZE of the to-camera vector), so --drive-only
+    can retrofit it without a rebuild that would reset the expression keys.
+    """
+    lift = ng.nodes.get(NODE_FACE_LIFT)
+    if lift is None:
+        for node in ng.nodes:
+            if (node.bl_idname == "ShaderNodeVectorMath" and node.operation == "SCALE"
+                    and node.inputs[0].is_linked
+                    and node.inputs[0].links[0].from_node.bl_idname == "ShaderNodeVectorMath"
+                    and node.inputs[0].links[0].from_node.operation == "NORMALIZE"):
+                lift = node
+                lift.name = NODE_FACE_LIFT
+                break
+    if lift is None:
+        return False
+    scale = lift.inputs["Scale"]
+    if scale.is_linked:
+        return False
+    gate = ng.nodes.new("GeometryNodeSwitch")
+    gate.name = NODE_FACE_LIFT_GATE
+    gate.input_type = "FLOAT"
+    gate.location = lift.location + Vector((-200.0, -160.0))
+    viewport = ng.nodes.new("GeometryNodeIsViewport")
+    viewport.location = gate.location + Vector((-200.0, 0.0))
+    ng.links.new(viewport.outputs[0], gate.inputs["Switch"])
+    gate.inputs["False"].default_value = scale.default_value
+    gate.inputs["True"].default_value = 0.0
+    ng.links.new(gate.outputs[0], scale)
+    return True
 
 
 def build_node_group(material, joint_radius, body_radius, hand_radius,
@@ -719,6 +1056,12 @@ def build_node_group(material, joint_radius, body_radius, hand_radius,
         # sticks win. Sliding each landmark a few centimetres along its own view
         # ray toward the camera puts it in front without moving where it
         # projects; the cost is a dot 2-3% larger at portrait distance.
+        #
+        # "Without moving where it projects" holds only from the scene camera.
+        # From any other view the slide is seen side-on: with the camera low
+        # and to one side, a straight-on viewport showed the whole face 1.7cm
+        # off the head. So it is render-only (gate_face_lift); the viewport
+        # shows the dots where they really are.
         cam = n("GeometryNodeInputActiveCamera")
         cam_info = n("GeometryNodeObjectInfo")
         cam_info.transform_space = "RELATIVE"
@@ -730,6 +1073,7 @@ def build_node_group(material, joint_radius, body_radius, hand_radius,
         unit = n("ShaderNodeVectorMath"); unit.operation = "NORMALIZE"
         ng.links.new(to_cam.outputs["Vector"], unit.inputs[0])
         lift = n("ShaderNodeVectorMath"); lift.operation = "SCALE"
+        lift.name = NODE_FACE_LIFT
         lift.inputs["Scale"].default_value = face_lift
         ng.links.new(unit.outputs["Vector"], lift.inputs[0])
         lifted = n("GeometryNodeSetPosition")
@@ -743,6 +1087,7 @@ def build_node_group(material, joint_radius, body_radius, hand_radius,
         ng.links.new(gin.outputs[FACE_TOGGLE], face_iop.inputs["Selection"])
         face_realize = n("GeometryNodeRealizeInstances")
         ng.links.new(face_iop.outputs["Instances"], face_realize.inputs["Geometry"])
+        gate_face_lift(ng)
         ng.links.new(face_realize.outputs["Geometry"], join.inputs["Geometry"])
 
     # --- limbs: one tube per 2-vertex edge, one branch per stick width ---
@@ -951,7 +1296,7 @@ def install_radius_drivers(obj, arm_obj, camera=None, max_pixels=None,
         raise RuntimeError(f"{obj.name!r} has no OP_Generator nodes modifier")
     ng = mod.node_group
     sockets = radius_sockets(ng)
-    face_w = FACE_WIDTH_MM * face_scale(figure_height(arm_obj))
+    face_w = obj.get("op_face_width") or FACE_WIDTH_MM * face_scale(figure_height(arm_obj))
 
     if ng.animation_data is None:
         ng.animation_data_create()
@@ -1208,8 +1553,40 @@ def setup_scene(src_obj):
 # conversion then has to hide from every view layer. --from skips all of it:
 # start empty and bring over only what the generator needs.
 
-CS_COLLECTION = "OPii_cs"   # the rig's custom bone shapes, where ARP keeps them
 SHOT_COLLECTION = "SHOT"
+ARP_MARKER_BONE = "c_traj"   # every Auto-Rig Pro control rig has it
+RIG_CANDIDATES = ("OPii_rig", "rig")   # the OPii kit's name, then ARP's default
+
+
+def cs_collection_name(rig_name):
+    """Where the custom bone shapes go: ARP's own '<character>_cs' naming."""
+    return rig_name[:-4] + "_cs" if rig_name.endswith("_rig") else "cs_grp"
+
+
+def pick_rig(requested=None):
+    """Settle RIG_OBJECT for a file that is already open.
+
+    --rig wins; else the module default if present; else the one armature in
+    the file with ARP's marker bone. Ambiguity is an error, not a guess.
+    """
+    global RIG_OBJECT
+    if requested:
+        if bpy.data.objects.get(requested) is None:
+            raise RuntimeError(f"--rig: no object named {requested!r}")
+        RIG_OBJECT = requested
+        return RIG_OBJECT
+    for name in RIG_CANDIDATES:
+        obj = bpy.data.objects.get(name)
+        if obj is not None and obj.type == "ARMATURE":
+            RIG_OBJECT = name
+            return RIG_OBJECT
+    arp = [o.name for o in bpy.data.objects
+           if o.type == "ARMATURE" and o.data.bones.get(ARP_MARKER_BONE)]
+    if len(arp) != 1:
+        raise RuntimeError("cannot tell which armature is the rig "
+                           f"(Auto-Rig Pro armatures: {arp or 'none'}); pass --rig NAME")
+    RIG_OBJECT = arp[0]
+    return RIG_OBJECT
 
 
 def _make_shot_camera(arm_obj):
@@ -1230,7 +1607,26 @@ def _make_shot_camera(arm_obj):
     return cam
 
 
-def fresh_from(src_path, keep_action=False):
+def ensure_shot_camera(arm_obj):
+    """The camera the radius drivers read: SHOT_CAM, else the scene camera,
+    else a new front-on SHOT_CAM in a SHOT collection. Returns (camera, made)."""
+    scene = bpy.context.scene
+    cam = bpy.data.objects.get(CAMERA_OBJECT) or scene.camera
+    made = cam is None
+    if made:
+        cam = _make_shot_camera(arm_obj)
+    if not cam.users_collection:
+        col = bpy.data.collections.get(SHOT_COLLECTION)
+        if col is None:
+            col = bpy.data.collections.new(SHOT_COLLECTION)
+            scene.collection.children.link(col)
+        col.objects.link(cam)
+    if scene.camera is None:
+        scene.camera = cam
+    return cam, made
+
+
+def fresh_from(src_path, keep_action=False, rig_name=None):
     """Replace the open file with an empty one holding only the rig.
 
     Appends the armature (which pulls in its custom bone shapes, its only
@@ -1241,16 +1637,23 @@ def fresh_from(src_path, keep_action=False):
 
     The kit's baked action is dropped unless keep_action, so the rig starts
     at rest instead of in whatever pose the kit was saved in.
+
+    rig_name picks the armature; without it the first of RIG_CANDIDATES the
+    source has. Sets RIG_OBJECT for the rest of the build.
     """
+    global RIG_OBJECT
     src_path = Path(src_path).resolve()
     if not src_path.is_file():
         raise RuntimeError(f"--from: no such file {src_path}")
 
     bpy.ops.wm.read_homefile(use_empty=True)
     with bpy.data.libraries.load(str(src_path), link=False) as (src, dst):
-        if RIG_OBJECT not in src.objects:
+        names = [rig_name] if rig_name else list(RIG_CANDIDATES)
+        found = next((n for n in names if n in src.objects), None)
+        if found is None:
             raise RuntimeError(f"--from: {src_path.name} has no object named "
-                               f"{RIG_OBJECT!r}")
+                               f"{' or '.join(map(repr, names))}; pass --rig NAME")
+        RIG_OBJECT = found
         dst.objects = [n for n in (RIG_OBJECT, CAMERA_OBJECT) if n in src.objects]
 
     scene = bpy.context.scene
@@ -1266,7 +1669,7 @@ def fresh_from(src_path, keep_action=False):
             arm_col.objects.link(node)
         node = node.parent
 
-    cs_col = bpy.data.collections.new(CS_COLLECTION)
+    cs_col = bpy.data.collections.new(cs_collection_name(RIG_OBJECT))
     scene.collection.children.link(cs_col)
     cs_col.hide_viewport = cs_col.hide_render = True
     shapes = {pb.custom_shape for pb in rig.pose.bones if pb.custom_shape}
@@ -1285,13 +1688,7 @@ def fresh_from(src_path, keep_action=False):
             pb.rotation_euler = (0.0, 0.0, 0.0)
             pb.scale = (1.0, 1.0, 1.0)
 
-    cam = bpy.data.objects.get(CAMERA_OBJECT)
-    made_cam = cam is None
-    if made_cam:
-        cam = _make_shot_camera(rig)
-    shot_col = bpy.data.collections.new(SHOT_COLLECTION)
-    scene.collection.children.link(shot_col)
-    shot_col.objects.link(cam)
+    cam, made_cam = ensure_shot_camera(rig)
     scene.camera = cam
 
     if scene.world is None:
@@ -1303,7 +1700,8 @@ def fresh_from(src_path, keep_action=False):
 
 
 def convert(frame_fraction=DEFAULT_FRAME_FRACTION, output_height_px=None,
-            max_pixels=None, with_face=True, face_min_px=DEFAULT_FACE_MIN_PX):
+            max_pixels=None, with_face=True, face_min_px=DEFAULT_FACE_MIN_PX,
+            face_bones=True):
     arm_obj = bpy.data.objects.get(RIG_OBJECT)
     if arm_obj is None:
         raise RuntimeError(f"no armature object named {RIG_OBJECT!r}")
@@ -1316,7 +1714,8 @@ def convert(frame_fraction=DEFAULT_FRAME_FRACTION, output_height_px=None,
 
     material = build_material()
     obj, report = build_source_mesh(arm_obj, height, output_height_px,
-                                    frame_fraction, with_face=with_face)
+                                    frame_fraction, with_face=with_face,
+                                    face_bones=face_bones)
     has_face = bool(report["face_landmarks"])
     ng = build_node_group(material, joint_r, body_r, hand_r,
                           face_radius=joint_r * FACE_PX / JOINT_PX if has_face else None,
@@ -1326,6 +1725,9 @@ def convert(frame_fraction=DEFAULT_FRAME_FRACTION, output_height_px=None,
 
     vl = setup_scene(obj)
     print(f"isolated on view layer {vl.name!r} (collection {RENDER_COLLECTION!r})")
+    cam, made_cam = ensure_shot_camera(arm_obj)
+    if made_cam:
+        print(f"no camera in the file: made a front-on {cam.name!r}")
 
     print(f"figure {height:.3f} tall; sticks START sized for a {output_height_px}px "
           f"GENERATION with the figure filling {frame_fraction:.0%} of frame")
@@ -1336,10 +1738,16 @@ def convert(frame_fraction=DEFAULT_FRAME_FRACTION, output_height_px=None,
     if has_face:
         gate = (f"drawn once the face is {face_min_px:.0f}px wide in the map"
                 if face_min_px and face_min_px > 0 else "always drawn")
-        print(f"face: {report['face_landmarks']} landmarks on {HEAD_BONE!r}, {gate}; "
-              f"'{FACE_TOGGLE}' checkbox on the OP_Generator modifier turns it off")
-        print(f"  expressions (shape keys on {SOURCE_MESH}): "
-              f"{', '.join(report['shape_keys'])}")
+        print(f"face: {report['face_landmarks']} landmarks from {report['face_source']}, "
+              f"{gate}; '{FACE_TOGGLE}' checkbox on the OP_Generator modifier turns it off")
+        if report["shape_keys"]:
+            print(f"  expressions (shape keys on {SOURCE_MESH}): "
+                  f"{', '.join(report['shape_keys'])}")
+        else:
+            print("  expressions: pose the face with the rig's facial controls")
+        if report["face_fallback"]:
+            print(f"  no bones for {', '.join(report['face_fallback'])}: "
+                  "those landmarks use the scaled template")
     print(f"radii now DRIVEN from {info['camera']!r} at bone "
           f"{info['anchor_bone']!r}; sizing mode: {info['mode']}")
     print(f"  frame_fraction is no longer baked, and the output height is read "
@@ -1380,6 +1788,10 @@ def main():
     face_min_px = DEFAULT_FACE_MIN_PX
     if "--face-min-px" in argv:
         face_min_px = float(argv[argv.index("--face-min-px") + 1])
+    # On a rig with ARP's face module the face follows the facial bones;
+    # --no-face-bones forces the head-bound template and its shape keys.
+    face_bones = "--no-face-bones" not in argv
+    rig_name = argv[argv.index("--rig") + 1] if "--rig" in argv else None
 
     from_path = None
     if "--from" in argv:
@@ -1390,7 +1802,9 @@ def main():
         # is about to be replaced by an empty one, so there is no "beside the
         # source" to resolve against.
         from_path = Path(argv[argv.index("--from") + 1]).resolve()
-        fresh_from(from_path, keep_action="--keep-action" in argv)
+        fresh_from(from_path, keep_action="--keep-action" in argv, rig_name=rig_name)
+    else:
+        pick_rig(rig_name)
 
     src = from_path or Path(bpy.data.filepath)
     if "--out" in argv:
@@ -1425,10 +1839,13 @@ def main():
         _, changed = isolate_view_layers(bpy.context.scene, obj)
         print("view layers: " + ("; ".join(changed) if changed
                                  else "already isolated"))
+        gated = gate_face_lift(obj.modifiers["OP_Generator"].node_group)
+        print("face lift: " + ("now render-only" if gated
+                               else "already render-only (or no face)"))
     else:
         convert(frame_fraction=frame_fraction, output_height_px=render_h,
                 max_pixels=max_pixels, with_face=with_face,
-                face_min_px=face_min_px)
+                face_min_px=face_min_px, face_bones=face_bones)
 
     bpy.ops.wm.save_as_mainfile(filepath=str(dst))
     print(f"\nsaved -> {dst}")

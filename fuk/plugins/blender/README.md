@@ -213,20 +213,49 @@ window exists. Currently wired for the Qwen (control-union) models.
 ## OpenPose rig
 
 `openpose_gn_prototype.py` builds an OpenPose skeleton with Geometry Nodes on top
-of an Auto-Rig Pro character: body, both hands and a 70-point face with keyable
-expressions, in the COCO-18 / DWPose colours FUK's preprocessor emits. Nothing is
+of an Auto-Rig Pro character: body, both hands and a 70-point face, in the
+COCO-18 / DWPose colours FUK's preprocessor emits.
+
+The face depends on the rig. With ARP's **face module** on, every landmark sits on
+and follows the facial bones, so you pose the face with ARP's own controls (jaw,
+lips, lids, brows, eye aim) and the map matches what the mesh does. Without it
+(the OPii kit), the face is a template riding the head bone, with expression
+sliders as shape keys on `OP_source`; `--no-face-bones` forces that mode. Nothing is
 baked, so it regenerates per frame, which is what a control *video* needs. Stick
 and dot radii are driven from the camera so they hold their pixel width at any
 distance or resolution. It puts the skeleton on its own `OpenPose` view layer; pick
 that layer under *Control ▸ OpenPose ▸ Rig Layer*.
 
-The rig (the OPii kit) is third-party and not in this repo. It lives locally in
-`newRig/` (gitignored):
+### The base rig
+
+`newRig/OP_base.blend` is the skeleton every shot poses: an Auto-Rig Pro human
+with the face module, built to anthropometric proportions for a 1.75 m adult
+(Drillis & Contini, via Winter), with its neutral face on the calibrated face
+template. In FUK the character comes from the model and its LoRAs, so this rig
+is the constant; there is no beauty mesh to fit it to. Pose the body and the
+face with ARP's controls (add ARP's picker from its panel if you want one).
 
 | file | what |
 | --- | --- |
-| `newRig/OPii_Rig.blend` | **source** kit, as downloaded. Never edit in place |
-| `newRig/OPii_OP.blend` | **built** rig: armature, bone shapes, shot camera and the generator, nothing else |
+| `newRig/OP_base_rig.blend` | the ARP rig alone, from `build_op_base_rig.py` |
+| `newRig/OP_base.blend` | that rig plus the OpenPose generator: **use this one** |
+| `newRig/OPii_Rig.blend`, `OPii_OP.blend` | the old OPii kit rig, kept for older test shots |
+
+`newRig/` is gitignored. Both base files are rebuilt from tracked scripts:
+
+```bash
+# needs Auto-Rig Pro, and a window: ARP's operators fail under --background
+blender --window-geometry 0 0 900 700 \
+    --python build_op_base_rig.py -- newRig/OP_base_rig.blend
+blender --background --factory-startup --python openpose_gn_prototype.py -- \
+    --from newRig/OP_base_rig.blend --out newRig/OP_base.blend
+```
+
+Why not ARP's stock human or the OPii kit: they share one body (OPii is ARP's
+human with a shorter head), with upper arms about 25% short, shoulders about 40%
+narrow and long shins. `build_op_base_rig.py` keeps ARP's bone directions and
+changes only lengths and widths, and puts the neck base on the shoulder line,
+because OpenPose's neck keypoint is the midpoint of the shoulders.
 
 ### Rebuilding
 
@@ -235,8 +264,19 @@ Run from this folder:
 ```bash
 blender --background --factory-startup \
     --python openpose_gn_prototype.py -- \
-    --from newRig/OPii_Rig.blend --out newRig/OPii_OP.blend
+    --from newRig/OPii_Rig.blend --out newRig/OPii_OP.blend   # the old OPii rig
 ```
+
+For your own ARP character, run it on the character's file instead (no `--from`).
+It finds the rig itself: `OPii_rig`, else `rig`, else the one ARP armature in the
+file, or name it with `--rig NAME`. It makes a `SHOT_CAM` if the file has no camera.
+Rebuild with `--in-place` after changing the rig's bones in ARP (Match to Rig,
+moved face references): the generator records where the bones sit at rest.
+
+The face dots are slid toward the scene camera so they draw over the sticks, as
+the detectors draw them. That slide is render-only: the viewport shows the dots
+where they really are. `--drive-only` adds this to files built before it, without
+touching their expression keys.
 
 `--from` starts an empty file and appends only the armature (with its custom bone
 shapes) and `SHOT_CAM`, so the kit's characters, props and legacy stick-figure
@@ -244,8 +284,8 @@ generators never come across. If the source has no `SHOT_CAM`, a front-on one is
 made. The kit's baked action is dropped so the rig starts at rest
 (`--keep-action` keeps it). The ARP picker is not copied; regenerate it from
 Auto-Rig Pro if you want it. Other flags (`--no-face`, `--face-min-px`,
-`--max-pixels`, `--drive-only`, `--in-place`) are listed in the script's
-docstring.
+`--max-pixels`, `--drive-only`, `--in-place`, `--rig`, `--no-face-bones`) are
+listed in the script's docstring.
 
 ## Requirements / notes
 
