@@ -753,6 +753,15 @@ class VideoGenerationRequest(BaseModel):
     outpaint_align_x: Optional[float] = None
     outpaint_align_y: Optional[float] = None
     outpaint_feather: Optional[int] = None  # px blended inside the source edge
+    # Wan Animate inputs (frame folders or video files). The model applies the
+    # pose only when it also has the face clip. control_path still reaches the
+    # pose slot through the model's parameter_map; an explicit
+    # animate_pose_video wins. These were posted by the video tab but had no
+    # field here, so pydantic dropped them and Animate never saw them.
+    animate_pose_video: Optional[str] = None
+    animate_face_video: Optional[str] = None
+    animate_inpaint_video: Optional[str] = None
+    animate_mask_video: Optional[str] = None
     lora: Optional[str] = None
     lora_multiplier: float = 1.0
     loras: Optional[List[Dict[str, Any]]] = None  # Multi-LoRA stack (LTX-2 camera moves, IC-LoRAs)
@@ -1550,6 +1559,12 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         image_path_abs = resolve_input_path(request.image_path)
         end_image_path_abs = resolve_input_path(request.end_image_path)
         control_path_abs = resolve_input_path(request.control_path)
+        animate_abs = {
+            name: resolve_input_path(getattr(request, name))
+            for name in ("animate_pose_video", "animate_face_video",
+                         "animate_inpaint_video", "animate_mask_video")
+            if getattr(request, name)
+        }
         extra_frames_abs = [
             {"path": resolve_input_path(f.path), "frame": f.frame}
             for f in (request.extra_frames or []) if f.path
@@ -1560,6 +1575,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             "end_image_path": f"{request.end_image_path} -> {end_image_path_abs}",
             **{f"extra_frame@{f['frame']}": str(f["path"]) for f in extra_frames_abs},
             "control_path": f"{request.control_path} -> {control_path_abs}",
+            **{name: str(path) for name, path in animate_abs.items()},
         })
         
         # Copy control inputs for reference
@@ -1626,6 +1642,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             sliding_window_stride=request.sliding_window_stride,
             tea_cache_l1_thresh=request.tea_cache_l1_thresh,
             tea_cache_model_id=request.tea_cache_model_id,
+            **animate_abs,
         )
 
         # Extract thumbnail from generated video

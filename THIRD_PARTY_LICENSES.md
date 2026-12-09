@@ -256,6 +256,8 @@ common place to get caught out — VGGT below is exactly that case.
 | Krea 2 Raw / Turbo | `krea/krea-2-*` | Krea 2 Community | ✅ under $1M revenue |
 | LTX-2.5 22B (dev + distilled DiT, VAEs, LoRAs) | `Lightricks/LTX-2.5`, `Lightricks/LTX-2.5-22b-*` | LTX-2.x Community (2026-08-11) | ✅ under $10M revenue — see below |
 | LTX-2.5 SDR-To-HDR IC-LoRA | `Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR` | LTX-2.x Community | ✅ same |
+| LTX-2.3 Union Control IC-LoRA (pose / depth / canny, used on 2.5) | `Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control` | LTX-2 Community (2026-01-05) | ✅ same $10M threshold — checked in the licence text embedded in the safetensors |
+| LTX-2.5 Layout-To-Render IC-LoRA | `Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render` | LTX-2.x Community | ✅ same |
 | **Qwen-Video-Edit** | `yunpeng1998/Qwen-Video-Edit` (ModelScope) | **None declared** | ⚠️ unknown — research only |
 | **Qwen-Image-2.1** | `Qwen/Qwen-Image-2.1` | **Qwen Research Licence** | ❌ non-commercial only |
 | **Qwen-Image-2.1 Fun ControlNet-Union** | `alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union` | **Qwen Research Licence** (inherited) | ❌ same |

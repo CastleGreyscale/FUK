@@ -136,27 +136,104 @@ def _pull_image(image: dict, props) -> None:
 
 
 def _pull_video(video: dict, props) -> None:
-    """Copy `tabs.video`'s VACE slot into the video props.
+    """Copy `tabs.video`'s slot for Blender's video model into the video props.
 
-    Same slot rule as the image side: Blender reads the task it generates with
-    (VIDEO_TASK), inheriting the web UI's active task once if that slot is empty.
+    The model is the shot's `blender_video_task` (what Blender last generated
+    with), else the one already in the panel. Same slot rule as the image side:
+    inheriting the web UI's active task once if that slot is empty.
     """
-    settings = _settings_for(video, props_mod.VIDEO_TASK)
+    task = video.get("blender_video_task")
+    if task in props_mod.VIDEO_MODELS and task != props.video_task:
+        _PULLING.add(id(props))
+        try:
+            props.video_task = task
+        finally:
+            _PULLING.discard(id(props))
+    settings = _settings_for(video, props.video_task)
     _field = _fielder(settings, video)
 
     props.video_prompt = _field("prompt") or ""
     props.video_negative_prompt = _field("negative_prompt") or ""
 
-    if _field("steps", None) is not None:
-        props.video_steps = int(_field("steps"))
-    if _field("guidance_scale", None) is not None:
-        props.video_guidance = float(_field("guidance_scale"))
+    # Steps/CFG come only from this model's OWN slot (else its defaults): the
+    # inherited slot is another family's, and Wan I2V's CFG 4 is wrong for
+    # MiniMax or Animate, which want 1.0. The prompt inherits; these do not.
+    own = (video.get("modelSettings") or {}).get(props.video_task)
+    spec = props_mod.VIDEO_MODELS.get(props.video_task, {})
+    own = own if isinstance(own, dict) else {}
+    steps = own.get("steps", spec.get("steps"))
+    cfg = own.get("guidance_scale", spec.get("cfg"))
+    if not isinstance(video.get("modelSettings"), dict):   # old flat format
+        steps = video.get("steps", steps)
+        cfg = video.get("guidance_scale", cfg)
+    if steps is not None:
+        props.video_steps = int(steps)
+    if cfg is not None:
+        props.video_guidance = float(cfg)
 
     _pull_seed(props, props_mod.VIDEO_SEED_FIELDS, _field)
 
     pct = video.get("blender_video_percentage")
     if isinstance(pct, int) and 10 <= pct <= 100:
         props.video_percentage = pct
+    _pull_ltx(video, props)
+
+
+def _pull_ltx(video: dict, props) -> None:
+    """LTX's IC-LoRA choice (Blender-only, flat on the tab) and two-stage (the
+    web tab's own field, in the ltx2 slot)."""
+    ic = video.get("blender_ltx_ic")
+    if ic in props_mod.LTX_IC_LORAS:
+        props.ltx_ic = ic
+    strength = video.get("blender_ltx_ic_strength")
+    if isinstance(strength, (int, float)):
+        props.ltx_ic_strength = float(strength)
+    slot = (video.get("modelSettings") or {}).get("ltx2")
+    if isinstance(slot, dict) and "use_two_stage_pipeline" in slot:
+        props.video_two_stage = bool(slot["use_two_stage_pipeline"])
+
+
+def ltx_shot_loras(props) -> list:
+    """The LoRAs the loaded shot's ltx2 slot stacks (set in the web video tab),
+    minus any IC-LoRA: Blender picks that one itself, and two IC-LoRAs at once
+    would need two control clips."""
+    data = _LOADED.get(props.shot_file) if props.shot_file else None
+    video = ((data or {}).get("tabs", {}) or {}).get("video", {}) or {}
+    slot = (video.get("modelSettings") or {}).get("ltx2")
+    stack = (slot.get("loras") or []) if isinstance(slot, dict) else []
+    out = []
+    for entry in stack:
+        if not isinstance(entry, dict) or entry.get("bypass"):
+            continue
+        key = entry.get("key") or entry.get("name") or ""
+        if not key or key.rsplit("/", 1)[-1].startswith("IC_"):
+            continue
+        out.append({"key": key, "multiplier": float(entry.get("multiplier", 1.0))})
+    return out
+
+
+# Props being filled from a shot right now: their video_task update must not
+# also apply settings, or it would read the slot before _pull_video does.
+_PULLING = set()
+
+
+def apply_video_model_settings(props) -> None:
+    """Steps/CFG for the newly selected video model: the loaded shot's slot for
+    it if there is one, else the model's defaults (props.VIDEO_MODELS)."""
+    if id(props) in _PULLING:
+        return
+    spec = props_mod.VIDEO_MODELS.get(props.video_task, {})
+    steps, cfg = spec.get("steps"), spec.get("cfg")
+    data = _LOADED.get(props.shot_file) if props.shot_file else None
+    video = ((data or {}).get("tabs", {}) or {}).get("video", {}) or {}
+    slot = (video.get("modelSettings") or {}).get(props.video_task)
+    if isinstance(slot, dict):
+        steps = slot.get("steps", steps)
+        cfg = slot.get("guidance_scale", cfg)
+    if steps is not None:
+        props.video_steps = int(steps)
+    if cfg is not None:
+        props.video_guidance = float(cfg)
 
 
 def pull(client, filename: str, props) -> dict:
@@ -184,7 +261,7 @@ def _writable(client, filename: str, props, video=False):
         _LOADED[filename] = data
 
     name = "video" if video else "image"
-    model = props_mod.VIDEO_TASK if video else props.model
+    model = props.video_task if video else props.model
     tab = data.setdefault("tabs", {}).setdefault(name, {})
 
     # Write into Blender's own model slot. `activeModel` is only filled in when the
@@ -233,13 +310,18 @@ def push(client, filename: str, props) -> dict:
     image["blender_auto_shot"] = bool(props.auto_shot)
 
     _, video, vtarget = _writable(client, filename, props, video=True)
-    vtarget["task"] = props_mod.VIDEO_TASK
+    vtarget["task"] = props.video_task
     vtarget["prompt"] = props.video_prompt
     vtarget["negative_prompt"] = props.video_negative_prompt
     vtarget["steps"] = int(props.video_steps)
     vtarget["guidance_scale"] = float(props.video_guidance)
     _write_seed(vtarget, props, props_mod.VIDEO_SEED_FIELDS)
     video["blender_video_percentage"] = int(props.video_percentage)
+    video["blender_video_task"] = props.video_task
+    video["blender_ltx_ic"] = props.ltx_ic
+    video["blender_ltx_ic_strength"] = float(props.ltx_ic_strength)
+    if props.video_task == "ltx2":
+        vtarget["use_two_stage_pipeline"] = bool(props.video_two_stage)
 
     client.save_shot(filename, data)
     props.status = f"Saved {filename}"

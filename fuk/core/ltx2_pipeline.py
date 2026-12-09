@@ -29,14 +29,13 @@ Every image away from frame 0 is the same kind of soft reference token, so a
 clip can be steered through several poses rather than just toward one.
 
 Function variants are LoRAs on one shared 42GB base rather than separate
-checkpoints. LTX-2's twelve (seven camera moves, five in-context controls) were
-19B and do not load here; upstream has reissued exactly one for 2.5 so far, the
-IC pixel spatial upscaler, and it is the only ltx2 entry left in
-defaults_loras.json.
+checkpoints. LTX-2's 19B adapters do not load here, but the 22B LTX-2.3 ones
+do (same DiT layout, checked layer by layer) — Lightricks lists the 2.3 Union
+Control as the pose/depth/canny control for 2.5.
 
 An in-context LoRA additionally takes a driving video via `control_path`,
-passed to the pipeline as `in_context_videos` — for the current one, a
-low-resolution clip that comes back re-rendered at 2x.
+passed to the pipeline as `in_context_videos`. The scale it is encoded at is
+read from the LoRA's metadata unless the call names one.
 
 Three sampling modes, selected per model entry or per call:
   - one-stage (default): plain denoise at the requested size.
@@ -91,7 +90,8 @@ class LTX2PipelineRunner(PipelineRunner):
         input_images_strength: float = 1.0,
         # In-context control video, for the IC-LoRAs
         control_path: Optional[Path] = None,
-        in_context_downsample_factor: int = 2,
+        # None = read it from the IC-LoRA(s), as upstream does (see below).
+        in_context_downsample_factor: Optional[int] = None,
         # Sampling mode
         use_two_stage_pipeline: Optional[bool] = None,
         use_distilled_pipeline: Optional[bool] = None,
@@ -216,6 +216,9 @@ class LTX2PipelineRunner(PipelineRunner):
         # the stage-1 size divided by in_context_downsample_factor — see
         # _load_control_video for why that has to be matched exactly.
         if control_path:
+            if in_context_downsample_factor is None:
+                in_context_downsample_factor = self._reference_downscale_factor(
+                    lora, lora_multiplier, loras)
             ctx = self._load_control_video(
                 pipe, control_path, width, height, num_frames,
                 in_context_downsample_factor, two_stage)
@@ -419,6 +422,36 @@ class LTX2PipelineRunner(PipelineRunner):
             _log(self.log_prefix,
                  f"  Input images → frame indexes {indexes} at {width}x{height}")
         return frames, indexes
+
+    def _reference_downscale_factor(self, lora, lora_multiplier, loras):
+        """How far the in-context clip is shrunk against the output, per the LoRAs.
+
+        Each IC-LoRA was trained with its reference at one scale and says which
+        in its safetensors metadata (`reference_downscale_factor`; the `ref0.5`
+        in a filename is the same fact). Union Control wants 2, Clean Plate and
+        the other 2.5 adapters 1, and a LoRA that says nothing is 1. Same rule
+        as upstream ltx_pipelines.ic_lora: two active LoRAs that disagree is an
+        error, since the clip can only be encoded at one size.
+        """
+        import json
+        import struct
+        factor = 1
+        for path, _alpha in self.backend._resolve_lora_specs(lora, lora_multiplier, loras):
+            try:
+                with open(path, "rb") as f:
+                    n = struct.unpack("<Q", f.read(8))[0]
+                    meta = json.loads(f.read(n)).get("__metadata__") or {}
+                scale = int(float(meta.get("reference_downscale_factor", 1)))
+            except (OSError, ValueError, struct.error):
+                continue
+            if scale != 1:
+                if factor not in (1, scale):
+                    raise ValueError(
+                        f"IC-LoRAs disagree on reference_downscale_factor: {factor} vs "
+                        f"{scale} ({Path(path).name}); run them separately")
+                factor = scale
+        _log(self.log_prefix, f"  In-context reference scale 1/{factor} (from LoRA metadata)")
+        return factor
 
     def _load_control_video(self, pipe, path, width, height, num_frames,
                             downsample_factor, two_stage):

@@ -18,6 +18,8 @@ import bpy
 
 from . import shot as shot_mod
 from . import framing as framing_mod
+from . import props as props_mod
+from . import render as render_mod
 from . import render as render_mod
 
 
@@ -257,7 +259,9 @@ class FUK_PT_control(_FukSubPanel, bpy.types.Panel):
                 and props.canny_view_layer not in layers):
             layout.label(text="This control needs a Canny Layer", icon="ERROR")
         # Video renders the control as a sequence, which rules out the derived maps.
-        if props.mode == "video":
+        # (LTX's Layout-To-Render ignores the control pass: it renders a playblast.)
+        if props.mode == "video" and not (props.video_task == "ltx2"
+                                          and props.ltx_ic == "layout"):
             if props.control_source not in render_mod.SEQUENCE_CONTROLS:
                 layout.label(text="Video needs depth / normals / openpose / canny", icon="ERROR")
             elif props.control_source == "canny" and props.canny_view_layer not in layers:
@@ -336,6 +340,21 @@ class FUK_PT_video_generation(_VideoPanel, bpy.types.Panel):
         props = context.scene.fuk
         scene = context.scene
 
+        layout.prop(props, "video_task", text="Model")
+        spec = props_mod.VIDEO_MODELS[props.video_task]
+        for line in textwrap.wrap(spec["help"], 40):
+            layout.label(text=line)
+        if props.video_task == "ltx2":
+            box = layout.box()
+            box.prop(props, "ltx_ic")
+            row = box.row(align=True)
+            row.prop(props, "ltx_ic_strength")
+            row.prop(props, "video_two_stage")
+            what = ("Renders a Workbench playblast (shading: Render Properties)"
+                    if props.ltx_ic == "layout" else
+                    "Renders the Control pass (depth / pose / canny)")
+            for line in textwrap.wrap(what, 40):
+                box.label(text=line)
         row = layout.row(align=True)
         row.prop(props, "video_steps")
         row.prop(props, "video_guidance")
@@ -359,15 +378,30 @@ class FUK_PT_video_render(_VideoPanel, bpy.types.Panel):
         props = context.scene.fuk
         scene = context.scene
 
+        spec = props_mod.VIDEO_MODELS[props.video_task]
+        animate = props.video_task == "wan_animate_a14b"
         frames = scene.frame_end - scene.frame_start + 1
+        used = render_mod.grid_length(frames, (*spec["grid"], spec["min_frames"]))
         layout.label(text=f"Range {scene.frame_start}–{scene.frame_end} "
                           f"({frames}f @ {scene.render.fps}fps)")
+        if frames < spec["min_frames"]:
+            layout.label(text=f"{spec['label']} needs {spec['min_frames']}+ frames", icon="ERROR")
+        elif used != frames:
+            layout.label(text=f"{spec['label']} uses the first {used}f", icon="INFO")
+        if scene.render.fps != spec["fps"]:
+            layout.label(text=f"Plays back at {spec['fps']}fps", icon="INFO")
+        if animate and not props.openpose_view_layer:
+            layout.label(text="Set the Rig Layer under Control", icon="ERROR")
         col = layout.column(align=True)
-        col.enabled = (not props.busy) and bool(props.last_result)
+        col.enabled = ((not props.busy) and bool(props.last_result)
+                       and frames >= spec["min_frames"]
+                       and not (animate and not props.openpose_view_layer))
         col.scale_y = 1.3
         col.operator("fuk.generate_video", text="Generate Video", icon="RENDER_ANIMATION")
         if not props.last_result:
-            layout.label(text="Generate a still first (VACE reference)", icon="INFO")
+            role = {"wan_animate_a14b": "the character", "ltx2": "the first frame",
+                    "minimax_h3_control": "the first frame"}.get(props.video_task, "the reference")
+            layout.label(text=f"Generate a still first ({role})", icon="INFO")
 
 
 CLASSES = (

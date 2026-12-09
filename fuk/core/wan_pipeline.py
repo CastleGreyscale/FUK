@@ -22,6 +22,9 @@ from pipeline_base import PipelineRunner, _log, _lora_label
 from perf_monitor import record_timing
 import outpaint as _outpaint
 
+# Wan Animate's face clip: what its motion encoder was built for.
+ANIMATE_FACE_SIZE = 512
+
 
 def attention_backend() -> str:
     """Report which attention kernel the Wan DiT blocks will actually use.
@@ -495,7 +498,12 @@ class WanPipelineRunner(PipelineRunner):
         # Animate video inputs — load as raw frame data
         if model_param in ("animate_pose_video", "animate_face_video",
                           "animate_inpaint_video", "animate_mask_video"):
-            video_data = self._load_video_data(value, height, width)
+            # The face clip feeds Animate's motion encoder, which is built for
+            # 512x512 face crops (WanAnimateAdapter: Generator(size=512)), not
+            # the video canvas. The other three are canvas-sized like the output.
+            fh, fw = ((ANIMATE_FACE_SIZE, ANIMATE_FACE_SIZE)
+                      if model_param == "animate_face_video" else (height, width))
+            video_data = self._load_video_data(value, fh, fw)
             if video_data:
                 raw_frames = video_data.raw_data()
                 _log(self.log_prefix, f"  Mapped {semantic_name} → {model_param} ({len(raw_frames)} frames)")

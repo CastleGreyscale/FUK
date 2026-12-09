@@ -129,32 +129,80 @@ the .blend; the **Connect** button reads *Connected* once it's reached the serve
 Shortcuts (3D View): **Ctrl+Shift+P** runs a Quick Preview, **Ctrl+Shift+L** toggles
 Live. (Rebind in Blender's Keymap editor under *3D View*.)
 
-### Video (Wan-VACE)
+### Video
 
-Animate a still with your scene's motion. Workflow:
+Animate a still with your scene's motion. Pick the **Model** at the top of the video
+Generation panel:
 
-1. Generate a **still** first (image flow) — it becomes the VACE **reference** (the look).
+| Model | Still is | Control clip | Notes |
+|---|---|---|---|
+| **Wan VACE** (`wan_vace_a14b`) | the reference (the look) | any native pass | the default |
+| **Wan Animate** (`wan_animate_a14b`) | the character | the OpenPose rig, always | needs the Rig Layer set; face clip cut from the still |
+| **MiniMax-H3 Control** (`minimax_h3_control`) | the first frame | any native pass | makes audio too; 17n+5 frames, 22 minimum |
+| **LTX-2.5** (`ltx2`) | the first frame | Union: any native pass. Layout: a Workbench playblast | makes audio too; 8n+1 frames; an IC-LoRA does the steering (below) |
+
+Steps and CFG are kept per model in the shot's `modelSettings`, so switching models
+brings back that model's own values (or its defaults: VACE 20/5, Animate 20/1,
+MiniMax 50/1, LTX 30/3).
+
+Workflow:
+
+1. Generate a **still** first (image flow) — its role depends on the model (table above).
 2. Set the scene **frame range** (the motion) and pick a **depth / normals / openpose**
-   control.
+   control. (Wan Animate ignores this and always uses the rig.)
 3. Flip the header toggle to **Video** and write the video's **own prompt and seed**
    (*Copy from Image* if you want the still's). These live in `tabs.video`, so they are
    completely independent of the image tab's — changing one never disturbs the other.
 4. Press **Generate Video**. The addon renders the control pass over the whole frame
    range into a folder (depth is normalized over a *global* range so it doesn't
-   flicker) and runs `wan_vace_a14b` with `vace_video` = that sequence and
-   `vace_reference_image` = your still.
+   flicker) and sends it with the still; each model's `parameter_map` routes them
+   (`vace_video`/`vace_reference_image`, `animate_pose_video`/`input_image`,
+   `control_video`/`keyframes`).
 5. The result follows the **Result** mode, same as stills: in *Viewport* the mp4 becomes
    the camera's background clip, so scrubbing the timeline plays the generated video
    over your scene and the opacity slider works on it exactly as it does for an image.
    The other modes load it into the **Video Sequencer**. The seed it used is written
    straight back into `tabs.video`, as with stills.
 
+**Wan Animate's face.** Animate needs real face pixels beside the pose, which a
+skeleton doesn't have. The addon projects the rig's 70 face landmarks onto the still
+at the frame the still was generated on, cuts a square around them (1.5× the
+landmark box), scales it to 512×512 and holds it for every frame. So the expression
+is the still's, the motion is the rig's. The pose clip is rendered with the face dots
+off. In a wide full-body shot the face may be only ~50px in the still, which makes a
+soft face clip; the addon warns under 128px.
+
+**LTX-2.5 and its IC-LoRAs.** LTX reads a control clip only through an in-context
+LoRA, picked under the model as **IC-LoRA**:
+
+- **Union Control** — pose, depth and canny in one adapter, fed the Control pass
+  rendered over the range (the same passes the other models take). It's the 22B
+  LTX-2.3 file (`IC_Union_Control`); Lightricks lists it as the 2.5 pose/depth
+  control, and every layer matches the 2.5 DiT.
+- **Layout-To-Render** — fed a plain playblast: the active view layer through
+  Workbench, shaded by the scene's Workbench settings, with the OpenPose skeleton
+  stripped as for every pass. It keeps the layout's motion and camera and paints it
+  in the still's look. *It sees geometry only* — with the OpenPose base rig (no body
+  mesh) the character isn't in it, so use it for sets, props and camera, or with
+  proxy meshes; character motion is Union's job.
+
+**Strength** (default 1.0) and **Two-Stage** (denoise at half size, upscale, refine —
+how Lightricks run every IC-LoRA example; on by default) sit beside it. Any non-IC
+LoRAs stacked in the shot's LTX slot in the web tab are sent along; IC ones there are
+replaced by Blender's pick. The scale the control clip is encoded at is read from
+the LoRA's own metadata (Union 1/2, Layout 1/1). Both LoRAs are gated on
+HuggingFace and must be downloaded (Model Manager, LTX-2.5 row).
+
 Notes: video is slow (minutes) and runs on demand — no live mode. Control must be a
 native pass (depth/normals/openpose-rig); canny/estimated openpose aren't supported for
-sequences. Requires the **wan_vace_a14b** weights on the server. Esc stops *waiting* but
-video isn't abortable mid-render yet (unlike images).
+sequences. Requires the chosen model's weights on the server. Each model plays frames
+back at its own rate (all 24fps): a 30fps scene comes back faster, and the panel says
+so. Esc stops *waiting* but video isn't abortable mid-render yet (unlike images).
 
-**Frame count is trimmed to 4n+1.** Wan only runs at those lengths and rounds up
+Not offered, because they take no control clip: `wan_i2v`/`wan_inp`, MiniMax
+FL2VA/Ref2VA, and `qwen_video_edit`.
+
+**Frame count is trimmed to the model's grid** — 4n+1 for Wan, 17n+5 for MiniMax, 8n+1 for LTX. Wan only runs at those lengths and rounds up
 internally; a control sequence of any other length lands on a different temporal grid
 than the latents, and VACE silently zero-pads it rather than erroring. Up to 3 trailing
 frames are dropped so the control matches exactly. The server applies the same rule to

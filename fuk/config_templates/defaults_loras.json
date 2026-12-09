@@ -42,89 +42,108 @@
       }
     },
     {
-      "_ltx2_comment": "The ltx2 entries below are the point of LTX-2's design: one 35GB base transformer plus a small LoRA per function, instead of a separate fused checkpoint for every camera move. Camera_* come from Lightricks/LTX-2-19b-LoRA-Camera-Control-* (0.3GB for the dolly moves, 2.1GB for jib and static). IC_* are the in-context LoRAs and additionally need a driving video passed as control_path: IC_Union_Control takes a depth/pose/edge video to steer structure, IC_Canny/Depth/Pose_Control take that one preprocessor's video, and IC_Detailer re-renders a low-detail video with more detail. The 'ltx2/' path prefix plus 'ltx2' in 'model' is what marks these as belonging to that model: the Model Manager lists them as optional downloads under the LTX-2 row, one tick each, and download_models.sh fetches the whole set into <defined_loras_path>/ltx2/ and symlinks them — so delete the ones you do not want before a headless run. 'repo' is the upstream HuggingFace repo; it is derived from the filename when omitted."
-    },
-    {
-      "name": "Camera_Dolly_In",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-dolly-in.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Dolly-In",
+      "name": "IC_Pixel_Spatial_Upscaler",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "dolly in",
-      "inject_text": "Dolly-in shot: the camera smoothly moves closer to the subject."
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
-      "name": "Camera_Dolly_Out",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-dolly-out.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Dolly-Out",
+      "name": "IC_Clean_Plate",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-clean-plate-1.0.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Clean-Plate",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "dolly out",
-      "inject_text": "Dolly-out shot: the camera smoothly pulls back away from the subject."
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
-      "name": "Camera_Dolly_Left",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-dolly-left.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Dolly-Left",
+      "name": "IC_Colorization",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-colorization-0.9.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Colorization",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "dolly left",
-      "inject_text": "Dolly-left shot: the camera tracks smoothly to the left."
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
-      "name": "Camera_Dolly_Right",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-dolly-right.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Dolly-Right",
+      "name": "IC_Deblur",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-deblur-0.9.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Deblur",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "dolly right",
-      "inject_text": "Dolly-right shot: the camera tracks smoothly to the right."
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
-      "name": "Camera_Jib_Up",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-jib-up.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Jib-Up",
+      "name": "IC_Decompression",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-decompression-0.9.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Decompression",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "jib up",
-      "inject_text": "Jib-up shot: the camera cranes smoothly upward."
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
-      "name": "Camera_Jib_Down",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-jib-down.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Jib-Down",
+      "name": "IC_Ingredients",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "jib down",
-      "inject_text": "Jib-down shot: the camera cranes smoothly downward."
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
-      "name": "Camera_Static",
-      "path": "ltx2/ltx-2-19b-lora-camera-control-static.safetensors",
-      "repo": "Lightricks/LTX-2-19b-LoRA-Camera-Control-Static",
+      "name": "IC_Water_Simulation",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-water-simulation-0.9.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Water-Simulation",
       "model": [
         "ltx2"
       ],
       "default_strength": 1.0,
-      "trigger_word": "static",
-      "inject_text": "Static shot: the camera is locked off and does not move."
+      "trigger_word": "",
+      "inject_text": ""
+    },
+    {
+      "name": "Cinemagraph",
+      "path": "ltx2/ltx-2.5-22b-lora-cinemagraph-0.9.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-LoRA-Cinemagraph",
+      "model": [
+        "ltx2"
+      ],
+      "default_strength": 1.0,
+      "trigger_word": "",
+      "inject_text": ""
+    },
+    {
+      "name": "Slow_Motion_Control",
+      "path": "ltx2/ltx-2.5-22b-lora-slow-motion-control-1.0.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-LoRA-Slow-Motion-Control",
+      "model": [
+        "ltx2"
+      ],
+      "default_strength": 1.0,
+      "trigger_word": "",
+      "inject_text": ""
     },
     {
       "name": "IC_Union_Control",
-      "path": "ltx2/ltx-2-19b-ic-lora-union-control-ref0.5.safetensors",
-      "repo": "Lightricks/LTX-2-19b-IC-LoRA-Union-Control",
+      "path": "ltx2/ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors",
+      "repo": "Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control",
       "model": [
         "ltx2"
       ],
@@ -133,42 +152,9 @@
       "inject_text": ""
     },
     {
-      "name": "IC_Detailer",
-      "path": "ltx2/ltx-2-19b-ic-lora-detailer.safetensors",
-      "repo": "Lightricks/LTX-2-19b-IC-LoRA-Detailer",
-      "model": [
-        "ltx2"
-      ],
-      "default_strength": 1.0,
-      "trigger_word": "",
-      "inject_text": ""
-    },
-    {
-      "name": "IC_Canny_Control",
-      "path": "ltx2/ltx-2-19b-ic-lora-canny-control.safetensors",
-      "repo": "Lightricks/LTX-2-19b-IC-LoRA-Canny-Control",
-      "model": [
-        "ltx2"
-      ],
-      "default_strength": 1.0,
-      "trigger_word": "",
-      "inject_text": ""
-    },
-    {
-      "name": "IC_Depth_Control",
-      "path": "ltx2/ltx-2-19b-ic-lora-depth-control.safetensors",
-      "repo": "Lightricks/LTX-2-19b-IC-LoRA-Depth-Control",
-      "model": [
-        "ltx2"
-      ],
-      "default_strength": 1.0,
-      "trigger_word": "",
-      "inject_text": ""
-    },
-    {
-      "name": "IC_Pose_Control",
-      "path": "ltx2/ltx-2-19b-ic-lora-pose-control.safetensors",
-      "repo": "Lightricks/LTX-2-19b-IC-LoRA-Pose-Control",
+      "name": "IC_Layout_To_Render",
+      "path": "ltx2/ltx-2.5-22b-ic-lora-layout-to-render-1.0.safetensors",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render",
       "model": [
         "ltx2"
       ],
@@ -177,5 +163,5 @@
       "inject_text": ""
     }
   ],
-  "_ltx2_lora_comment": "One 42GB base DiT plus a small LoRA per function, instead of a separate fused checkpoint for each. Nine entries, all Lightricks LTX-2.5 22b adapters: seven in-context (IC_*), which need a driving clip passed as control_path, and two plain prompt-driven ones (Cinemagraph, Slow_Motion_Control), which do not. Upstream's examples pair these with the distilled DiT at 8 steps and cfg 1.0. The twelve LTX-2 entries that used to live here — seven Camera_* moves and five IC_* controls, all Lightricks/LTX-2-19b-* — were deleted with the 2.5 swap: they are 19B adapters and will not load on the 22B DiT, and Lightricks has not reissued them. The \"ltx2/\" path prefix plus \"ltx2\" in \"model\" is what makes the Model Manager list an entry as an optional download under the ltx2 row and makes download_models.py fetch it at the end of a headless run. \"repo\" is the upstream HuggingFace repo — derived from the filename when omitted, but ltx2_lora_repo only strips an '-x2-1.0'-style tag, so a plain '-0.9'/'-1.0' version tail or a non-IC 'lora-' stem derives wrong or not at all: every entry here carries \"repo\" explicitly. All nine repos are gated on HuggingFace, so an unauthenticated download_models.py run cannot fetch them. CAVEAT: the IC LoRAs other than IC_Pixel_Spatial_Upscaler declare reference_downscale_factor 1 in their safetensors metadata, but ltx2_pipeline.generate hardcodes in_context_downsample_factor=2 and nothing plumbs it per-LoRA, so they currently run at the wrong reference scale."
+  "_ltx2_lora_comment": "One 42GB base DiT plus a small LoRA per function, instead of a separate fused checkpoint for each. Eleven entries, all Lightricks 22b adapters: nine in-context (IC_*), which need a driving clip passed as control_path, and two plain prompt-driven ones (Cinemagraph, Slow_Motion_Control), which do not. Upstream's examples pair these with the distilled DiT at 8 steps and cfg 1.0. The twelve LTX-2 entries that used to live here — seven Camera_* moves and five IC_* controls, all Lightricks/LTX-2-19b-* — were deleted with the 2.5 swap: they are 19B adapters and will not load on the 22B DiT. The 22B LTX-2.3 adapters DO load (same DiT layout, every lora_A/B shape checked against the 2.5 DiT), and Lightricks lists the 2.3 Union Control as the 2.5 pose/depth/canny control — so IC_Union_Control is a 2.3 file on purpose. IC_Layout_To_Render takes a plain viewport playblast (Blender/Unreal) and renders it in the look of the first frame. The \"ltx2/\" path prefix plus \"ltx2\" in \"model\" is what makes the Model Manager list an entry as an optional download under the ltx2 row and makes download_models.py fetch it at the end of a headless run. \"repo\" is the upstream HuggingFace repo — derived from the filename when omitted, but ltx2_lora_repo only strips an '-x2-1.0'-style tag, so a plain '-0.9'/'-1.0' version tail or a non-IC 'lora-' stem derives wrong or not at all: every entry here carries \"repo\" explicitly. All of these repos are gated on HuggingFace, so an unauthenticated download_models.py run cannot fetch them. Reference scale: each IC LoRA declares reference_downscale_factor in its safetensors metadata (Union Control 2, matching its 'ref0.5' tag; the 2.5 adapters 1; missing means 1), and ltx2_pipeline reads it from the active LoRAs unless the call passes in_context_downsample_factor."
 }

@@ -134,8 +134,50 @@ IMAGE_SEED_FIELDS = ("seed_mode", "seed", "last_used_seed")
 VIDEO_SEED_FIELDS = ("video_seed_mode", "video_seed", "video_last_used_seed")
 _SEED_TEXT_FIELDS = IMAGE_SEED_FIELDS[1:] + VIDEO_SEED_FIELDS[1:]
 
-# The one video task the Blender control path drives; also the shot's modelSettings key.
-VIDEO_TASK = "wan_vace_a14b"
+# Video models the Blender control path can drive: each takes a motion signal
+# rendered from the scene. The key is the FUK task and the shot's modelSettings
+# key. `grid` is the model's frame grid (frames = factor*n + remainder, at least
+# `min_frames`): the control sequence is trimmed onto it so what is sent is what
+# runs, rather than the runner rounding up and padding the control. steps/cfg
+# are the defaults used when the shot has no slot for the model yet.
+VIDEO_MODELS = {
+    "wan_vace_a14b": dict(
+        label="Wan VACE", grid=(4, 1), min_frames=5, steps=20, cfg=5.0, fps=24,
+        help="Any native control pass, with the last still as the reference"),
+    "wan_animate_a14b": dict(
+        label="Wan Animate", grid=(4, 1), min_frames=5, steps=20, cfg=1.0, fps=24,
+        help="Pose from the OpenPose rig; the face clip is cropped from the last still"),
+    "minimax_h3_control": dict(
+        label="MiniMax-H3 Control", grid=(17, 5), min_frames=22, steps=50, cfg=1.0, fps=24,
+        help="Any native control pass, with the last still as the first frame; makes audio"),
+    "ltx2": dict(
+        label="LTX-2.5", grid=(8, 1), min_frames=9, steps=30, cfg=3.0, fps=24,
+        help="An IC-LoRA steers it: Union (the control pass) or Layout (a viewport "
+             "playblast); the still is the first frame; makes audio"),
+}
+
+# LTX-2.5's in-context LoRAs, by what drives them. The value is the registry
+# name in defaults_loras.json (ltx2/<name>), sent in the request's `loras`.
+LTX_IC_LORAS = {
+    "union": "ltx2/IC_Union_Control",
+    "layout": "ltx2/IC_Layout_To_Render",
+}
+LTX_IC_ITEMS = [
+    ("union", "Union Control",
+     "Pose / depth / canny: the Control pass, rendered over the range"),
+    ("layout", "Layout-To-Render",
+     "A plain viewport playblast of the scene, rendered in the look of the still"),
+]
+VIDEO_MODEL_ITEMS = [(k, v["label"], v["help"]) for k, v in VIDEO_MODELS.items()]
+VIDEO_TASK = "wan_vace_a14b"   # the default, and the task old shots/blends used
+
+
+def _video_task_changed(self, context):
+    """Switching model swaps in that model's steps/CFG: from the shot's slot
+    for it if the loaded shot has one, else the model's defaults. The prompt and
+    seed stay as typed."""
+    from . import shot as shot_mod
+    shot_mod.apply_video_model_settings(self)
 
 
 def _sanitize_seed(self, context):
@@ -172,7 +214,7 @@ class FukProps(bpy.types.PropertyGroup):
     mode: bpy.props.EnumProperty(
         name="Mode",
         items=[("image", "Image", "Still image generation"),
-               ("video", "Video", "Wan-VACE video generation")],
+               ("video", "Video", "Control-driven video generation")],
         default="image",
     )
 
@@ -255,7 +297,12 @@ class FukProps(bpy.types.PropertyGroup):
                     "(decodes a few mid-diffusion frames — adds a little time)",
     )
 
-    # --- video (Wan-VACE) — mirrors tabs.video, independent of the image fields ---
+    # --- video — mirrors tabs.video, independent of the image fields ---
+    video_task: bpy.props.EnumProperty(
+        name="Video Model", items=VIDEO_MODEL_ITEMS, default=VIDEO_TASK,
+        update=_video_task_changed,
+        description="Which FUK video model the control sequence drives",
+    )
     video_prompt: bpy.props.StringProperty(name="Video Prompt", default="")
     video_negative_prompt: bpy.props.StringProperty(name="Video Negative", default="")
     video_seed_mode: bpy.props.EnumProperty(
@@ -266,6 +313,19 @@ class FukProps(bpy.types.PropertyGroup):
     )
     video_last_used_seed: bpy.props.StringProperty(
         name="Video Last Seed", default="", update=_sanitize_seed)
+    ltx_ic: bpy.props.EnumProperty(
+        name="IC-LoRA", items=LTX_IC_ITEMS, default="union",
+        description="Which in-context LoRA steers LTX-2.5, and so what is rendered for it",
+    )
+    ltx_ic_strength: bpy.props.FloatProperty(
+        name="Strength", default=1.0, min=0.0, max=2.0,
+        description="IC-LoRA strength (Lightricks' default is full, 1.0)",
+    )
+    video_two_stage: bpy.props.BoolProperty(
+        name="Two-Stage", default=True,
+        description="Denoise at half size, upscale the latent 2x and refine. Lightricks' "
+                    "IC-LoRA examples all run this way",
+    )
     video_percentage: bpy.props.IntProperty(
         name="Video %", default=50, min=10, max=100,
         description="Resolution percentage for the video render (scales the control "
@@ -273,7 +333,7 @@ class FukProps(bpy.types.PropertyGroup):
     )
     video_steps: bpy.props.IntProperty(
         name="Video Steps", default=20, min=1, max=100,
-        description="Diffusion steps for the Wan-VACE video generation",
+        description="Diffusion steps for the video generation",
     )
     video_guidance: bpy.props.FloatProperty(
         name="Video Guidance", default=5.0, min=0.0, max=30.0,
@@ -325,6 +385,10 @@ class FukProps(bpy.types.PropertyGroup):
     connected: bpy.props.BoolProperty(name="Connected", default=False)
     busy: bpy.props.BoolProperty(name="Busy", default=False)
     last_result: bpy.props.StringProperty(name="Last Result", default="", subtype="FILE_PATH")
+    # Scene frame the last still's control was rendered at: Wan Animate crops the
+    # face clip out of that still, at where the rig's face was on that frame.
+    # -1 = unknown (a still from before this was recorded).
+    last_result_frame: bpy.props.IntProperty(name="Last Result Frame", default=-1)
     # Whether the current result is already a FUK history entry (Full auto-saves;
     # Quick Preview does not). Drives the Save-to-History button.
     result_persisted: bpy.props.BoolProperty(name="Saved", default=False)

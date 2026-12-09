@@ -526,11 +526,175 @@ def render_passes(context, out_dir, control_source, preview=False,
 SEQUENCE_CONTROLS = {"depth", "normals", "openpose", "canny", *COMBINED_SOURCES}
 
 
+def grid_length(n, frame_grid):
+    """Longest length <= n on the grid (factor*k + remainder, >= min); n if none."""
+    factor, remainder, min_frames = frame_grid
+    if n < min_frames:
+        return n
+    return n - ((n - remainder) % factor)
+
+
+# The OpenPose generator's modifier and its face checkbox (openpose_gn_prototype.py).
+_GENERATOR_MODIFIER = "OP_Generator"
+_FACE_SOCKET = "Face"
+
+
+def _mod_inputs(mod):
+    """Where a geometry nodes modifier keeps its input values: in Blender 5.x
+    modifier.properties.inputs, one struct per socket with the value in its
+    `.value`; before that, ID properties on the modifier itself."""
+    props = getattr(mod, "properties", None)
+    return getattr(props, "inputs", None) if props is not None else None
+
+
+def _get_input(mod, ident):
+    ins = _mod_inputs(mod)
+    return getattr(ins, ident).value if ins is not None else mod[ident]
+
+
+def _set_input(mod, ident, value):
+    ins = _mod_inputs(mod)
+    if ins is not None:
+        getattr(ins, ident).value = value
+    else:
+        mod[ident] = value
+
+
+def _has_input(mod, ident):
+    ins = _mod_inputs(mod)
+    if ins is not None:
+        return ident in ins.keys()
+    return ident in mod.keys()
+
+
+def _generator_mods():
+    """(modifier, Face socket identifier) for every OpenPose generator in the file."""
+    found = []
+    for obj in bpy.data.objects:
+        mod = obj.modifiers.get(_GENERATOR_MODIFIER)
+        if mod is None or mod.type != "NODES" or mod.node_group is None:
+            continue
+        for item in mod.node_group.interface.items_tree:
+            if (getattr(item, "in_out", "") == "INPUT"
+                    and item.name == _FACE_SOCKET and _has_input(mod, item.identifier)):
+                found.append((mod, item.identifier))
+    return found
+
+
+def _set_pose_face(on):
+    """Set every generator's Face checkbox; returns what to restore."""
+    snap = []
+    for mod, ident in _generator_mods():
+        snap.append((mod, ident, _get_input(mod, ident)))
+        _set_input(mod, ident, bool(on))
+        mod.id_data.update_tag()
+    return snap
+
+
+def _face_points_at(context, frame):
+    """World positions of the rig's face landmarks at `frame`, or [].
+
+    Read from the generator's source mesh with the Geometry Nodes modifier off,
+    so the vertices (and their op_kind attribute) are the Armature-deformed
+    keypoints rather than the realised spheres.
+    """
+    scene = context.scene
+    face_kind = 3.0          # FACE_KIND in openpose_gn_prototype.py
+    out = []
+    prev = scene.frame_current
+    toggled = []
+    try:
+        for mod, _ in _generator_mods():
+            toggled.append((mod, mod.show_viewport))
+            mod.show_viewport = False
+        scene.frame_set(frame)
+        dg = context.evaluated_depsgraph_get()
+        for mod, _ in toggled:
+            obj = mod.id_data
+            ev = obj.evaluated_get(dg)
+            mesh = ev.to_mesh()
+            try:
+                kind = mesh.attributes.get("op_kind")
+                if kind is None:
+                    continue
+                mw = ev.matrix_world
+                out.extend(mw @ v.co for v, k in zip(mesh.vertices, kind.data)
+                           if abs(k.value - face_kind) < 0.5)
+            finally:
+                ev.to_mesh_clear()
+    finally:
+        for mod, shown in toggled:
+            mod.show_viewport = shown
+        scene.frame_set(prev)
+    return out
+
+
+# Wan Animate's face clip: 512x512 crops, the face filling the middle with room
+# for the hairline and chin (the margin is a judgement, not a published value).
+FACE_CLIP_SIZE = 512
+FACE_CLIP_MARGIN = 1.5
+
+
+def face_clip_from_still(context, still_path, frame, out_dir, n_frames):
+    """Wan Animate's face clip, cut from the reference still.
+
+    Animate needs real face pixels next to the pose clip, and a skeleton has
+    none. The still does: it was generated from the rig's pose at `frame`, so
+    the face sits where the rig's face landmarks project on that frame. That
+    crop, held for every frame, keeps the expression the still has while the
+    pose clip drives the motion. Returns the folder of frames.
+    """
+    import shutil
+    from bpy_extras.object_utils import world_to_camera_view
+    import OpenImageIO as oiio
+
+    scene = context.scene
+    cam = scene.camera
+    if cam is None:
+        raise RuntimeError("Wan Animate needs a scene camera to place the face crop")
+    pts = _face_points_at(context, frame)
+    if not pts:
+        raise RuntimeError("Wan Animate crops the face from the still at the rig's face "
+                           "landmarks, and none were found — is the rig's Face option on?")
+    uv = [world_to_camera_view(scene, cam, p) for p in pts]
+    src = oiio.ImageBuf(still_path)
+    spec = src.spec()
+    if src.has_error or spec.width == 0:
+        raise RuntimeError(f"Could not read the reference still: {src.geterror()}")
+    w, h = spec.width, spec.height
+    xs = [c.x * w for c in uv]
+    ys = [(1.0 - c.y) * h for c in uv]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    side = max(max(xs) - min(xs), max(ys) - min(ys)) * FACE_CLIP_MARGIN
+    side = int(max(16, min(side, w, h)))
+    x0 = int(round(min(max(cx - side / 2, 0), w - side)))
+    y0 = int(round(min(max(cy - side / 2, 0), h - side)))
+    roi = oiio.ROI(x0, x0 + side, y0, y0 + side, 0, 1, 0, 3)
+    crop = oiio.ImageBufAlgo.cut(src, roi)
+    face = oiio.ImageBufAlgo.resize(
+        crop, roi=oiio.ROI(0, FACE_CLIP_SIZE, 0, FACE_CLIP_SIZE, 0, 1, 0, 3))
+
+    face_dir = os.path.join(out_dir, "face")
+    shutil.rmtree(face_dir, ignore_errors=True)
+    os.makedirs(face_dir, exist_ok=True)
+    first = os.path.join(face_dir, "f_0000.png")
+    if not face.write(first):
+        raise RuntimeError(f"Could not write the face clip: {face.geterror()}")
+    for i in range(1, n_frames):
+        shutil.copyfile(first, os.path.join(face_dir, f"f_{i:04d}.png"))
+    return {"face_dir": face_dir, "box": (x0, y0, side), "still_size": (w, h)}
+
+
 def render_control_sequence(context, out_dir, control_source, openpose_view_layer="",
-                            percentage=100, canny_view_layer=""):
+                            percentage=100, canny_view_layer="", frame_grid=(4, 1, 5),
+                            pose_face=True):
     """Render the control pass over the scene frame range into a folder of PNGs — the
-    VACE control 'video'. Returns {control_dir, frames, width, height, fps}.
+    control 'video'. Returns {control_dir, frames, width, height, fps}.
     `percentage` scales the render resolution (and thus the output video size).
+
+    `frame_grid` is the model's (factor, remainder, min_frames): the sequence is
+    trimmed to the longest length on that grid. `pose_face=False` hides the rig's
+    face landmarks for the render (Wan Animate takes the face as a separate clip).
 
     Depth is normalized over a GLOBAL range across the sequence so it doesn't flicker.
     Supports native controls (depth, normals, openpose rig layer, and depth + openpose
@@ -587,8 +751,11 @@ def render_control_sequence(context, out_dir, control_source, openpose_view_laye
     temp_group = None
     layer_use_snap = []
     isolated = []
+    face_snap = []
     try:
         isolated = _isolate_pose_geometry(view_layer, pose_vl)
+        if want_pose and not pose_face:
+            face_snap = _set_pose_face(False)
 
         # A sequencer strip would replace the render and skip the compositor entirely —
         # see the note in render_passes. Doubly important here: the FUK_result strip we
@@ -643,12 +810,12 @@ def render_control_sequence(context, out_dir, control_source, openpose_view_laye
             raise RuntimeError(f"Control passes disagree on length: {lengths}")
         exrs = next(iter(seqs.values()), [])
 
-        # Wan only runs at 4n+1 frames and rounds UP internally. A control sequence of
-        # any other length lands on a different temporal grid than the latents, and
-        # VaceWanModel silently zero-pads the control tokens to fit — the control then
-        # drifts out of sync instead of erroring. Drop the trailing frames (at most 3)
-        # so what we send is exactly what the model will run.
-        usable = len(exrs) - ((len(exrs) - 1) % 4) if len(exrs) >= 5 else len(exrs)
+        # Each model runs only at factor*n + remainder frames and rounds UP. A control
+        # sequence of any other length lands on a different temporal grid than the
+        # latents: Wan's VaceWanModel silently zero-pads the control tokens and the
+        # control drifts out of sync; MiniMax holds the last control frame. Drop the
+        # trailing frames so what we send is exactly what the model will run.
+        usable = grid_length(len(exrs), frame_grid)
         seqs = {k: v[:usable] for k, v in seqs.items()}
         exrs = exrs[:usable]
 
@@ -688,4 +855,90 @@ def render_control_sequence(context, out_dir, control_source, openpose_view_laye
         if temp_group is not None:
             bpy.data.node_groups.remove(temp_group)
         _restore_layer_collections(view_layer, isolated)
+        for mod, ident, value in face_snap:
+            _set_input(mod, ident, value)
         shutil.rmtree(exr_dir, ignore_errors=True)
+
+
+def render_playblast_sequence(context, out_dir, openpose_view_layer="", percentage=100,
+                              frame_grid=(8, 1, 9)):
+    """A playblast of the frame range: the active view layer through Workbench, the
+    look the viewport's solid mode gives, as a folder of PNGs. What LTX-2.5's
+    Layout-To-Render IC-LoRA takes ("a 3D viewport animation or playblast"): it
+    keeps the layout's motion and camera and paints it in the still's look.
+
+    Shading is the scene's own Workbench settings (Render Properties), so the
+    playblast can be styled there. The OpenPose skeleton is stripped from the
+    layer for the render, as for every other pass. Same return as
+    render_control_sequence.
+    """
+    import shutil
+    scene = context.scene
+    view_layer = context.view_layer
+    pose_vl = _pose_layer(scene, openpose_view_layer)
+    control_dir = os.path.join(out_dir, "control")
+    raw_dir = os.path.join(out_dir, "_playblast")
+    for d in (control_dir, raw_dir):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d, exist_ok=True)
+
+    rs = scene.render
+    snap = {
+        "engine": rs.engine, "pct": rs.resolution_percentage, "filepath": rs.filepath,
+        "ffmt": rs.image_settings.file_format, "cmode": rs.image_settings.color_mode,
+        "use_comp": rs.use_compositing, "use_seq": rs.use_sequencer,
+        "film": rs.film_transparent, "frame": scene.frame_current,
+        "view": scene.view_settings.view_transform, "look": scene.view_settings.look,
+        "layer_use": view_layer.use,
+    }
+    # Only the active layer renders, so the output file is its image and not
+    # whichever layer the writer picks.
+    layer_use_snap = [(vl, vl.use) for vl in scene.view_layers if vl != view_layer]
+    isolated = []
+    try:
+        isolated = _isolate_pose_geometry(view_layer, pose_vl)
+        for vl, _ in layer_use_snap:
+            vl.use = False
+        view_layer.use = True
+        rs.engine = "BLENDER_WORKBENCH"
+        rs.use_compositing = False
+        rs.use_sequencer = False       # never feed a previous FUK_result back in
+        rs.film_transparent = False
+        rs.resolution_percentage = max(10, min(100, int(percentage)))
+        rs.image_settings.file_format = "PNG"
+        rs.image_settings.color_mode = "RGB"
+        # Standard, not AgX/Filmic: a playblast is display-referred as it stands.
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+        rs.filepath = os.path.join(raw_dir, "pb_")
+
+        bpy.ops.render.render(animation=True)
+
+        frames = sorted(glob.glob(os.path.join(raw_dir, "pb_*.png")))
+        usable = grid_length(len(frames), frame_grid)
+        for i, src in enumerate(frames[:usable]):
+            shutil.move(src, os.path.join(control_dir, f"f_{i:04d}.png"))
+        return {
+            "control_dir": control_dir,
+            "frames": usable,
+            "width": int(rs.resolution_x * rs.resolution_percentage / 100),
+            "height": int(rs.resolution_y * rs.resolution_percentage / 100),
+            "fps": rs.fps,
+        }
+    finally:
+        rs.engine = snap["engine"]
+        rs.resolution_percentage = snap["pct"]
+        rs.filepath = snap["filepath"]
+        rs.image_settings.file_format = snap["ffmt"]
+        rs.image_settings.color_mode = snap["cmode"]
+        rs.use_compositing = snap["use_comp"]
+        rs.use_sequencer = snap["use_seq"]
+        rs.film_transparent = snap["film"]
+        scene.view_settings.view_transform = snap["view"]
+        scene.view_settings.look = snap["look"]
+        scene.frame_current = snap["frame"]
+        view_layer.use = snap["layer_use"]
+        for vl, use in layer_use_snap:
+            vl.use = use
+        _restore_layer_collections(view_layer, isolated)
+        shutil.rmtree(raw_dir, ignore_errors=True)

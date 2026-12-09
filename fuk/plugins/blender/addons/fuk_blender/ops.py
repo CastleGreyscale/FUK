@@ -541,7 +541,7 @@ class FUK_OT_resolve_preview(bpy.types.Operator):
     def execute(self, context):
         props = context.scene.fuk
         prompt_attr, _, resolved_attr = _prompt_attrs(self.video)
-        model = props_mod.VIDEO_TASK if self.video else props.model
+        model = props.video_task if self.video else props.model
         # "Exactly as generation will" includes the shot description, measured
         # where generation would measure it.
         frame = context.scene.frame_start if self.video else None
@@ -658,6 +658,7 @@ class FUK_OT_generate(bpy.types.Operator):
     _last_preview = ""    # last diffusion-preview URL displayed
     _cancelling = False   # an Esc-stop is in progress
     _shot = None          # (phrase, facts) prepended to this run's prompt
+    _frame = -1           # scene frame the control was rendered at
 
     def invoke(self, context, event):
         props = context.scene.fuk
@@ -667,6 +668,7 @@ class FUK_OT_generate(bpy.types.Operator):
         if not props.shot_file:
             self.report({"ERROR"}, "No shot selected — Connect and Load a shot first")
             return {"CANCELLED"}
+        self._frame = context.scene.frame_current
 
         folder = _abs_folder(props)
         client = _client(context)
@@ -821,6 +823,7 @@ class FUK_OT_generate(bpy.types.Operator):
                 self._client.download(png_url, dest)
                 img = viewer_mod.load_result_image(dest)
                 props.last_result = dest
+                props.last_result_frame = self._frame
                 # Displaying mutates the camera (background image) and emits geometry
                 # updates — suspend live detection across it so it isn't seen as an edit.
                 _live_suspend(True)
@@ -889,7 +892,8 @@ class FUK_OT_generate_video(bpy.types.Operator):
     bl_idname = "fuk.generate_video"
     bl_label = "Generate Video"
     bl_description = ("Render the control-pass sequence over the frame range and run "
-                     "Wan-VACE, using the last generated still as the reference")
+                     "the selected video model, using the last generated still as the "
+                     "reference")
 
     _timer = None
     _client = None
@@ -907,7 +911,19 @@ class FUK_OT_generate_video(bpy.types.Operator):
             return {"CANCELLED"}
         ref = bpy.path.abspath(props.last_result) if props.last_result else ""
         if not ref or not os.path.exists(ref):
-            self.report({"ERROR"}, "No reference still yet — generate an image first (it's the VACE reference)")
+            self.report({"ERROR"}, "No reference still yet — generate an image first "
+                                   "(it's the video's reference)")
+            return {"CANCELLED"}
+        task = props.video_task
+        spec = props_mod.VIDEO_MODELS[task]
+        animate = task == "wan_animate_a14b"
+        ltx = task == "ltx2"
+        playblast = ltx and props.ltx_ic == "layout"
+        # Animate's pose clip is the rig itself, whatever the image control is.
+        source = "openpose" if animate else props.control_source
+        if animate and not props.openpose_view_layer:
+            self.report({"ERROR"}, "Wan Animate needs the OpenPose rig: set the Rig Layer "
+                                   "under Control")
             return {"CANCELLED"}
 
         folder = _abs_folder(props)
@@ -917,22 +933,43 @@ class FUK_OT_generate_video(bpy.types.Operator):
         try:
             client.set_project_folder(folder)
             shot_mod.load_current(client, props.shot_file)
-            props.status = "Rendering control sequence…"
-            seq = render_mod.render_control_sequence(
-                context, out_dir, props.control_source, props.openpose_view_layer,
-                percentage=props.video_percentage, canny_view_layer=props.canny_view_layer)
+            grid = (*spec["grid"], spec["min_frames"])
+            if playblast:
+                props.status = "Rendering playblast…"
+                seq = render_mod.render_playblast_sequence(
+                    context, out_dir, props.openpose_view_layer,
+                    percentage=props.video_percentage, frame_grid=grid)
+            else:
+                props.status = "Rendering control sequence…"
+                seq = render_mod.render_control_sequence(
+                    context, out_dir, source, props.openpose_view_layer,
+                    percentage=props.video_percentage,
+                    canny_view_layer=props.canny_view_layer, frame_grid=grid,
+                    # Animate takes the face as its own clip; its pose clip has no face dots.
+                    pose_face=not animate)
             if not seq["frames"]:
                 raise FukError("No frames rendered — check the scene frame range")
+            if seq["frames"] < spec["min_frames"]:
+                raise FukError(f"{spec['label']} needs at least {spec['min_frames']} frames; "
+                               f"the range gives {seq['frames']}")
+            if seq["fps"] != spec["fps"]:
+                # Control frames map 1:1 onto output frames, so a 30fps scene
+                # comes back playing faster at the model's rate. Not an error.
+                self.report({"WARNING"}, f"Scene is {seq['fps']}fps; {spec['label']} plays "
+                                         f"the frames back at {spec['fps']}fps")
             # One description for the clip, read at its first frame. A move that
             # changes the shot size part-way through is not followed.
             video_shot = shot_description(context, props, frame=context.scene.frame_start)
             payload = {
-                "task": props_mod.VIDEO_TASK,
+                "task": task,
                 "prompt": framing_mod.compose(video_shot[1], props.video_prompt),
                 "negative_prompt": framing_mod.compose_negative(
                     video_shot[1], props.video_negative_prompt) or None,
                 "framing": shot_framing(video_shot),
+                # VACE: the reference. MiniMax: the first keyframe. Animate: the
+                # character image. Each model's parameter_map routes it.
                 "image_path": ref,
+                # VACE/MiniMax: the control clip. Animate: the pose clip.
                 "control_path": seq["control_dir"],
                 "video_length": seq["frames"],
                 "width": seq["width"],
@@ -941,7 +978,29 @@ class FUK_OT_generate_video(bpy.types.Operator):
                 "guidance_scale": float(props.video_guidance),
                 "seed": _effective_seed(props, props_mod.VIDEO_SEED_FIELDS),
             }
-            props.status = f"Submitting {seq['frames']}f video to FUK…"
+            if ltx:
+                # The IC-LoRA is what reads control_path; without it LTX would
+                # just animate the still. Any other LoRAs the shot's LTX slot
+                # stacks (set in the web tab) ride along. The reference scale
+                # the clip is encoded at comes from the LoRA's own metadata.
+                payload["loras"] = shot_mod.ltx_shot_loras(props) + [{
+                    "key": props_mod.LTX_IC_LORAS[props.ltx_ic],
+                    "multiplier": float(props.ltx_ic_strength),
+                }]
+                payload["use_two_stage_pipeline"] = bool(props.video_two_stage)
+            if animate:
+                props.status = "Cropping the face clip from the still…"
+                frame = (props.last_result_frame if props.last_result_frame >= 0
+                         else context.scene.frame_start)
+                face = render_mod.face_clip_from_still(
+                    context, ref, frame, out_dir, seq["frames"])
+                payload["animate_face_video"] = face["face_dir"]
+                if face["box"][2] < 128:
+                    # Upscaled to 512 from this little, the face clip is mostly blur.
+                    self.report({"WARNING"}, f"The face is only {face['box'][2]}px in the "
+                                             "still; Animate's face will be soft. A closer "
+                                             "shot or a larger still helps")
+            props.status = f"Submitting {seq['frames']}f {spec['label']} video to FUK…"
             resp = client.generate_video(payload)
             self._gen_id = resp.get("generation_id", "")
             if not self._gen_id:
