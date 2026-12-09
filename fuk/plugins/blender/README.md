@@ -210,56 +210,42 @@ display live (like the progressive preview during diffusion). It adds a little t
 Works in Viewport/Image Editor modes; in New Window mode previews appear once the
 window exists. Currently wired for the Qwen (control-union) models.
 
-## OpenPose rigs
+## OpenPose rig
 
-Rigs you append into your scene and put on the OpenPose rig layer. Only two
-`.blend` files are tracked — the irreplaceable source and the finished rig.
-Everything in between is rebuilt by the scripts beside them.
+`openpose_gn_prototype.py` builds an OpenPose skeleton with Geometry Nodes on top
+of an Auto-Rig Pro character: body, both hands and a 70-point face with keyable
+expressions, in the COCO-18 / DWPose colours FUK's preprocessor emits. Nothing is
+baked, so it regenerates per frame, which is what a control *video* needs. Stick
+and dot radii are driven from the camera so they hold their pixel width at any
+distance or resolution. It puts the skeleton on its own `OpenPose` view layer; pick
+that layer under *Control ▸ OpenPose ▸ Rig Layer*.
+
+The rig (the OPii kit) is third-party and not in this repo. It lives locally in
+`newRig/` (gitignored):
 
 | file | what |
 | --- | --- |
-| `Body25_COCO18.blend` | body rig, recoloured to the COCO-18 convention |
-| `Hand.blend` | **source** hand rig, as downloaded — never edit in place |
-| `Hand_OP21_posable.blend` | **finished** hand rig: correct colours, anatomical proportions, a forearm, joint limits and per-finger curl controls |
+| `newRig/OPii_Rig.blend` | **source** kit, as downloaded. Never edit in place |
+| `newRig/OPii_OP.blend` | **built** rig: armature, bone shapes, shot camera and the generator, nothing else |
 
-### Rebuilding the hand rig
+### Rebuilding
 
-Run from this folder. **Order matters** — the arm step needs the wrist bone that
-step 2 adds, and the curl handles have to be placed *after* the bones are
-rescaled or they land against the old proportions:
+Run from this folder:
 
 ```bash
-# 1. colours: the palette the pose encoder actually reads
-blender Hand.blend --background --factory-startup \
-    --python openpose_hand21.py -- --out Hand_OP21.blend
-
-# 2. wrist bone only (the four finger chains ship unparented)
-blender Hand_OP21.blend --background --factory-startup \
-    --python hand_rig_constraints.py -- --no-limits --out step1.blend
-
-# 3. anatomical proportions + forearm
-blender step1.blend --background --factory-startup \
-    --python hand_rig_anatomy.py -- --arm forearm --out step2.blend
-
-# 4. joint limits + per-finger curl controls
-blender step2.blend --background --factory-startup \
-    --python hand_rig_constraints.py -- --preset anatomical --curl \
-    --out Hand_OP21_posable.blend
+blender --background --factory-startup \
+    --python openpose_gn_prototype.py -- \
+    --from newRig/OPii_Rig.blend --out newRig/OPii_OP.blend
 ```
 
-Each script takes `--out PATH` or `--inplace`, and a relative `--out` resolves
-against the *source* `.blend`, not the working directory.
-
-`hand_rig_constraints.py` also has a `--preset hinge` (safety rails only, no
-anatomical ranges) if the full preset fights a particular pose. Dial a bone's
-constraint **Influence** down rather than deleting it.
-
-### Experimental
-
-`openpose_gn_prototype.py` builds the skeleton with Geometry Nodes on top of an
-Auto-Rig Pro character instead of using a purpose-built diagram rig. Nothing is
-baked, so it regenerates per frame — the shape a control *video* needs. It wants
-an ARP rig that is not in this repo, and it covers body plus one hand, no face.
+`--from` starts an empty file and appends only the armature (with its custom bone
+shapes) and `SHOT_CAM`, so the kit's characters, props and legacy stick-figure
+generators never come across. If the source has no `SHOT_CAM`, a front-on one is
+made. The kit's baked action is dropped so the rig starts at rest
+(`--keep-action` keeps it). The ARP picker is not copied; regenerate it from
+Auto-Rig Pro if you want it. Other flags (`--no-face`, `--face-min-px`,
+`--max-pixels`, `--drive-only`, `--in-place`) are listed in the script's
+docstring.
 
 ## Requirements / notes
 

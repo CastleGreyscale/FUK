@@ -3,8 +3,24 @@
 PROTOTYPE: build an OpenPose control-map generator on top of an Auto-Rig Pro
 character, driven entirely by Geometry Nodes.
 
+    # clean build: an empty file holding only the rig, its bone shapes and
+    # the shot camera (relative paths resolve against the working directory)
+    blender --background --factory-startup \
+        --python openpose_gn_prototype.py -- \
+        --from newRig/OPii_Rig.blend --out newRig/OPii_OP.blend
+
+    # convert in place of the kit file: keeps everything else it carries
     blender OPii_Rig.blend --background --factory-startup \
         --python openpose_gn_prototype.py -- --out OPii_OP.blend
+
+    --from PATH        build into a fresh empty file from the rig in PATH
+    --keep-action      with --from, keep the source's baked action (default:
+                       drop it, so the rig starts at rest)
+    --no-face          body and hands only
+    --face-min-px N    hide the face below N px wide (0 = always draw)
+    --max-pixels N     size sticks for the model's stage-1 budget
+    --drive-only       re-install the radius drivers in a converted file
+    --in-place         full rebuild inside a converted file
 
 The point of the prototype is the ARCHITECTURE, not coverage. Compare it with
 the approach used on Hand.blend, where every sphere and tube was a real object,
@@ -1186,6 +1202,106 @@ def setup_scene(src_obj):
     return vl
 
 
+# --- clean build: the rig alone, in an empty file ------------------------------
+# The kit the rig ships in carries three characters, a dozen props, its own
+# stick-figure generators and render layers for them, all of which the
+# conversion then has to hide from every view layer. --from skips all of it:
+# start empty and bring over only what the generator needs.
+
+CS_COLLECTION = "OPii_cs"   # the rig's custom bone shapes, where ARP keeps them
+SHOT_COLLECTION = "SHOT"
+
+
+def _make_shot_camera(arm_obj):
+    """A front-on camera framing the figure, for sources that have none."""
+    height = figure_height(arm_obj)
+    _, forward, _ = figure_axes(arm_obj)
+    data = bpy.data.cameras.new(CAMERA_OBJECT)
+    data.lens = 50.0
+    cam = bpy.data.objects.new(CAMERA_OBJECT, data)
+    # Far enough that the figure fills DEFAULT_FRAME_FRACTION of the shorter
+    # side on a landscape frame; the radius drivers make the exact value moot.
+    fov = 2.0 * math.atan(data.sensor_width / 2.0 / data.lens) * 9.0 / 16.0
+    dist = height / DEFAULT_FRAME_FRACTION / 2.0 / math.tan(fov / 2.0)
+    centre = arm_obj.matrix_world @ Vector((0.0, 0.0, height * 0.5))
+    fwd_world = (arm_obj.matrix_world.to_3x3() @ forward).normalized()
+    cam.location = centre + fwd_world * dist
+    cam.rotation_euler = (-fwd_world).to_track_quat("-Z", "Y").to_euler()
+    return cam
+
+
+def fresh_from(src_path, keep_action=False):
+    """Replace the open file with an empty one holding only the rig.
+
+    Appends the armature (which pulls in its custom bone shapes, its only
+    outside dependency) and the shot camera, if the source has one. Nothing
+    else from the source comes across: no meshes, props, lights, texts or
+    view layers. The ARP picker (rig_ui / cam_ui) is left behind too; it is
+    regenerated from Auto-Rig Pro itself.
+
+    The kit's baked action is dropped unless keep_action, so the rig starts
+    at rest instead of in whatever pose the kit was saved in.
+    """
+    src_path = Path(src_path).resolve()
+    if not src_path.is_file():
+        raise RuntimeError(f"--from: no such file {src_path}")
+
+    bpy.ops.wm.read_homefile(use_empty=True)
+    with bpy.data.libraries.load(str(src_path), link=False) as (src, dst):
+        if RIG_OBJECT not in src.objects:
+            raise RuntimeError(f"--from: {src_path.name} has no object named "
+                               f"{RIG_OBJECT!r}")
+        dst.objects = [n for n in (RIG_OBJECT, CAMERA_OBJECT) if n in src.objects]
+
+    scene = bpy.context.scene
+    rig = bpy.data.objects[RIG_OBJECT]
+
+    # The armature and its parent chain (ARP parents the rig to an empty
+    # *_grp) go straight into OP_armature, which isolate_view_layers expects.
+    arm_col = bpy.data.collections.new(ARMATURE_COLLECTION)
+    scene.collection.children.link(arm_col)
+    node = rig
+    while node is not None:
+        if node.name not in arm_col.objects:
+            arm_col.objects.link(node)
+        node = node.parent
+
+    cs_col = bpy.data.collections.new(CS_COLLECTION)
+    scene.collection.children.link(cs_col)
+    cs_col.hide_viewport = cs_col.hide_render = True
+    shapes = {pb.custom_shape for pb in rig.pose.bones if pb.custom_shape}
+    for shape in shapes:
+        if not shape.users_collection:
+            cs_col.objects.link(shape)
+
+    if not keep_action and rig.animation_data and rig.animation_data.action:
+        action = rig.animation_data.action
+        rig.animation_data.action = None
+        if action.users == 0:
+            bpy.data.actions.remove(action)
+        for pb in rig.pose.bones:
+            pb.location = (0.0, 0.0, 0.0)
+            pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+            pb.rotation_euler = (0.0, 0.0, 0.0)
+            pb.scale = (1.0, 1.0, 1.0)
+
+    cam = bpy.data.objects.get(CAMERA_OBJECT)
+    made_cam = cam is None
+    if made_cam:
+        cam = _make_shot_camera(rig)
+    shot_col = bpy.data.collections.new(SHOT_COLLECTION)
+    scene.collection.children.link(shot_col)
+    shot_col.objects.link(cam)
+    scene.camera = cam
+
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("World")
+
+    print(f"fresh file from {src_path.name}: {RIG_OBJECT!r} + {len(shapes)} bone "
+          f"shapes, camera {cam.name!r} ({'made' if made_cam else 'appended'}), "
+          f"action {'kept' if keep_action else 'dropped'}")
+
+
 def convert(frame_fraction=DEFAULT_FRAME_FRACTION, output_height_px=None,
             max_pixels=None, with_face=True, face_min_px=DEFAULT_FACE_MIN_PX):
     arm_obj = bpy.data.objects.get(RIG_OBJECT)
@@ -1265,11 +1381,24 @@ def main():
     if "--face-min-px" in argv:
         face_min_px = float(argv[argv.index("--face-min-px") + 1])
 
-    src = Path(bpy.data.filepath)
+    from_path = None
+    if "--from" in argv:
+        if "--drive-only" in argv or "--in-place" in argv:
+            raise RuntimeError("--from builds a new file; it cannot be combined "
+                               "with --drive-only or --in-place")
+        # Relative to the working directory, like any CLI path: the open file
+        # is about to be replaced by an empty one, so there is no "beside the
+        # source" to resolve against.
+        from_path = Path(argv[argv.index("--from") + 1]).resolve()
+        fresh_from(from_path, keep_action="--keep-action" in argv)
+
+    src = from_path or Path(bpy.data.filepath)
     if "--out" in argv:
         dst = Path(argv[argv.index("--out") + 1])
         if not dst.is_absolute():
-            dst = src.parent / dst
+            dst = (Path.cwd() if from_path else src.parent) / dst
+    elif from_path:
+        dst = src.with_name(src.stem + "_OP.blend")
     elif "--drive-only" in argv or "--in-place" in argv:
         # --in-place is a full rebuild of the source mesh, node group and
         # drivers inside an already-converted file. Needed for anything that

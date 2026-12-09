@@ -82,18 +82,15 @@ fuk/vendor/patches/.orig-*/
 **/*.blend1
 
 # Third-party rigs live here for local use only and are not FUK's to ship:
-# newRig/ is an Auto-Rig Pro character (ARP is a commercial addon) plus a
-# Gumroad rig whose licence we have not established. 40MB, and none of it is
-# needed to build or run the bridge.
+# newRig/ holds the OPii kit (an Auto-Rig Pro character from Gumroad, licence
+# not established) and the OPii_OP.blend that openpose_gn_prototype.py --from
+# builds out of it. None of it is needed to build or run the bridge.
 fuk/plugins/blender/newRig/
 
-# Derived rigs. Every one of these is rebuilt from Hand.blend by the scripts
-# beside it, so only the irreplaceable source (Hand.blend) and the finished rig
-# (Hand_OP21_posable.blend) are tracked. See README "OpenPose rigs" for the
-# rebuild chain — the order matters.
-fuk/plugins/blender/Hand_OP21.blend
-fuk/plugins/blender/Hand_OP21_rigged.blend
-fuk/plugins/blender/Hand_OP21_anatomical.blend
+# Superseded rigs and scripts parked for deletion (the old BODY_25 / 21-point
+# hand diagram rigs, the GN prototype's kit-laden blends, a partial copy of
+# ARP's picker code). Local only; delete the folder once nothing is missed.
+fuk/plugins/blender/_delete/
 
 # Addon archives are build output, not source. A committed zip also goes stale
 # silently: the one removed here was five weeks behind and still shipped the

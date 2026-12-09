@@ -256,6 +256,10 @@ code, kbd { font-family: var(--mono); }
     white-space: nowrap; pointer-events: none; transition: opacity .4s ease;
 }
 .stage-hint.gone { opacity: 0; }
+/* Exposure demo: highlights tend to sit at the top of frame (sky, moon,
+   practicals), so its labels go to the bottom and the hint to the top. */
+.stage-label.b { top: auto; bottom: .6rem; }
+.stage-hint.t { bottom: auto; top: .75rem; }
 
 .readout {
     display: flex; gap: .4rem 1.25rem; flex-wrap: wrap; align-items: center;
@@ -531,3 +535,6 @@ a.card:hover { border-color: #3a3a46; transform: translateY(-2px); }
     padding: .4rem .55rem; border-radius: 5px; border: 1px solid var(--line); background: rgba(255,255,255,.02);
 }
 .demo-tags:empty { display: none; }
+
+/* Legend swatch in the exposure demo's over-white readout */
+.readout .swatch { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .35rem; vertical-align: -1px; }

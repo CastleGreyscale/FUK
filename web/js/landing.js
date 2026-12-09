@@ -306,73 +306,154 @@
     });
 
     /* =====================================================================
-       Exposure: 8-bit SDR vs 32-bit float
+       Exposure: float vs 8-bit, side by side at one exposure
+       Wipe view: float left of the handle, 8-bit right of it. 8-bit is the
+       baked SDR original when there is one, otherwise this frame clamped and
+       quantised the way an 8-bit file would store it.
+       Over-white view: the frame dimmed to grey, with every pixel stored
+       above 1.0 coloured by how many stops over white it sits.
        ===================================================================== */
+    const STOP_BANDS = [ // [lower bound in stops over 1.0, colour, legend]
+        [0, [255, 214, 64], '+0–1'],
+        [1, [255, 140, 26], '+1–2'],
+        [2, [240, 60, 48], '+2–3'],
+        [3, [214, 51, 255], '+3 stops'],
+    ];
+    const bandOf = (stops) => { let b = 0; for (let k = 1; k < STOP_BANDS.length; k++) if (stops >= STOP_BANDS[k][0]) b = k; return b; };
+
     const expo = document.getElementById('expo-demo');
     if (expo && expo.dataset.scene) whenNear(expo, (s) => {
         const { W, H } = s, N = W * H;
-        // The 8-bit side: the baked SDR original when there is one, otherwise
-        // what an 8-bit delivery of this frame keeps (clamp to 1, quantise).
         const sdr = new Float32Array(N * 3);
         if (s.sdr) for (let i = 0; i < N * 3; i++) sdr[i] = fromSRGB8[s.sdr[i]];
         else for (let i = 0; i < N * 3; i++) sdr[i] = fromSRGB8[disp(s.beauty[i])];
-        const peak = s.meta.peak, clipped = s.meta.clippedFraction;
+        const peak = s.meta.peak, over = s.meta.clippedFraction;
 
-        const canvas = expo.querySelector('canvas');
+        // Stops over white per pixel (-1 = at or below 1.0); fixed, so computed once.
+        const stops = new Float32Array(N);
+        const bandArea = new Float64Array(STOP_BANDS.length);
+        for (let i = 0; i < N; i++) {
+            const m = Math.max(s.beauty[i * 3], s.beauty[i * 3 + 1], s.beauty[i * 3 + 2]);
+            stops[i] = m > 1 ? Math.log2(m) : -1;
+            if (m > 1) bandArea[bandOf(stops[i])]++;
+        }
+
+        const stage = expo.querySelector('.stage');
+        const canvas = stage.querySelector('canvas');
         canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext('2d');
         const img = ctx.createImageData(W, H), px = img.data;
+        const handle = stage.querySelector('.wipe-handle');
+        const labelL = stage.querySelector('.stage-label.l');
+        const labelR = stage.querySelector('.stage-label.r');
+        const hint = stage.querySelector('.stage-hint');
         const slider = expo.querySelector('input[type="range"]');
         const outEv = expo.querySelector('output');
         const out = expo.querySelector('.readout');
-        const label = expo.querySelector('.stage-label.l');
-        const hint = expo.querySelector('.stage-hint');
-        const buttons = expo.querySelectorAll('[data-depth]');
-        let src = 'float', last = null;
+        const buttons = [...expo.querySelectorAll('[data-view]')];
+        let view = 'wipe', split = 0.5, last = null;
+
+        // Start the handle across the frame's main highlight, so one light is
+        // seen both ways on load. Weight each column by how far over white its
+        // pixels sit, smooth, and take the peak.
+        if (peak > 1) {
+            const col = new Float32Array(W);
+            for (let i = 0; i < N; i++) if (stops[i] >= 0) col[i % W] += 1 + stops[i];
+            let best = -1, bestX = W / 2;
+            const r = Math.max(4, W >> 6);
+            for (let x = 0; x < W; x++) {
+                let sum = 0;
+                for (let k = Math.max(0, x - r); k <= Math.min(W - 1, x + r); k++) sum += col[k];
+                if (sum > best) { best = sum; bestX = x; }
+            }
+            split = Math.min(0.9, Math.max(0.1, bestX / W));
+        }
 
         function draw() {
             const ev = parseFloat(slider.value), gain = Math.pow(2, ev);
-            const buf = src === 'float' ? s.beauty : sdr;
-            for (let i = 0, j = 0; i < N; i++, j += 4) {
-                px[j] = disp(buf[i * 3] * gain);
-                px[j + 1] = disp(buf[i * 3 + 1] * gain);
-                px[j + 2] = disp(buf[i * 3 + 2] * gain);
-                px[j + 3] = 255;
+            if (view === 'wipe') {
+                const sx = Math.round(split * W);
+                for (let y = 0; y < H; y++) {
+                    for (let x = 0; x < W; x++) {
+                        const i = y * W + x, j = i * 4, buf = x < sx ? s.beauty : sdr;
+                        px[j] = disp(buf[i * 3] * gain);
+                        px[j + 1] = disp(buf[i * 3 + 1] * gain);
+                        px[j + 2] = disp(buf[i * 3 + 2] * gain);
+                        px[j + 3] = 255;
+                    }
+                }
+            } else {
+                for (let i = 0, j = 0; i < N; i++, j += 4) {
+                    if (stops[i] >= 0) {
+                        const c = STOP_BANDS[bandOf(stops[i])][1];
+                        px[j] = c[0]; px[j + 1] = c[1]; px[j + 2] = c[2];
+                    } else {
+                        const l = 0.2126 * s.beauty[i * 3] + 0.7152 * s.beauty[i * 3 + 1] + 0.0722 * s.beauty[i * 3 + 2];
+                        px[j] = px[j + 1] = px[j + 2] = disp(l * gain) * 0.55;
+                    }
+                    px[j + 3] = 255;
+                }
             }
             ctx.putImageData(img, 0, 0);
+            const wipe = view === 'wipe';
+            handle.hidden = !wipe;
+            labelR.hidden = !wipe;
+            handle.style.left = (split * 100) + '%';
+            labelL.textContent = wipe ? 'EXR · float' : 'stored above 1.0';
+            stage.classList.toggle('wipe', wipe);
+            stage.setAttribute('aria-valuenow', Math.round(split * 100));
+            buttons.forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === view));
             outEv.textContent = (ev > 0 ? '+' : '') + ev.toFixed(1);
-            label.textContent = src === 'float' ? 'EXR · float' : 'SDR · 8-bit';
             if (last) probe(last.x, last.y); else summary();
         }
 
         function summary() {
-            out.innerHTML = src === 'float'
-                ? (peak > 1
-                    ? `<span>peak <b>${peak.toFixed(2)}</b></span><span class="ok">${Math.log2(peak).toFixed(1)} stops above 1.0 preserved</span>`
-                    : `<span>peak <b>${peak.toFixed(3)}</b></span>`)
-                : `<span>peak <b>1.000</b></span><span class="warn">${(100 * clipped).toFixed(1)}% of pixels clipped at 1.0. That detail is gone</span>`;
+            if (view === 'stops') {
+                out.innerHTML = STOP_BANDS.map(([, c, name], k) =>
+                    `<span><i class="swatch" style="background:rgb(${c})"></i>${name} <b>${(100 * bandArea[k] / N).toFixed(2)}%</b></span>`).join('');
+                return;
+            }
+            out.innerHTML = peak > 1
+                ? `<span>float peak <b>${peak.toFixed(2)}</b></span><span class="ok">${Math.log2(peak).toFixed(1)} stops over white kept</span>` +
+                  `<span class="warn">8-bit: ${(100 * over).toFixed(1)}% of the frame clipped</span>`
+                : `<span>peak <b>${peak.toFixed(3)}</b></span><span>Nothing stored above 1.0 in this frame</span>`;
         }
 
         function probe(x, y) {
-            const i = y * W + x, buf = src === 'float' ? s.beauty : sdr;
-            const v = [buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2]];
-            const clip = src !== 'float' && v.every((c) => c >= 0.999);
+            const i = y * W + x;
+            const f = [s.beauty[i * 3], s.beauty[i * 3 + 1], s.beauty[i * 3 + 2]];
+            const b = [sdr[i * 3], sdr[i * 3 + 1], sdr[i * 3 + 2]];
             out.innerHTML =
                 `<span>px <b>${x},${y}</b></span>` +
-                `<span>stored <b>${fmt(v[0])} ${fmt(v[1])} ${fmt(v[2])}</b></span>` +
-                (clip ? '<span class="warn">clipped</span>' : (Math.max(...v) > 1 ? '<span class="ok">above white</span>' : ''));
+                `<span>float <b>${fmt(f[0])} ${fmt(f[1])} ${fmt(f[2])}</b></span>` +
+                `<span>8-bit <b>${fmt(b[0])} ${fmt(b[1])} ${fmt(b[2])}</b></span>` +
+                (stops[i] >= 0 ? `<span class="ok">+${stops[i].toFixed(1)} stops over white</span>` : '');
         }
 
-        buttons.forEach((b) => b.addEventListener('click', () => {
-            src = b.dataset.depth;
-            buttons.forEach((o) => o.setAttribute('aria-pressed', o === b));
-            draw();
-        }));
+        buttons.forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; draw(); }));
         slider.addEventListener('input', () => { hint.classList.add('gone'); draw(); });
 
-        const stage = expo.querySelector('.stage');
-        stage.addEventListener('pointermove', (e) => { const p = stagePixel(stage, e, W, H); last = p; probe(p.x, p.y); });
-        stage.addEventListener('pointerleave', () => { last = null; summary(); });
+        let dragging = false;
+        stage.addEventListener('pointerdown', (e) => {
+            if (view !== 'wipe') return;
+            dragging = true; stage.setPointerCapture(e.pointerId);
+            const p = stagePixel(stage, e, W, H); split = p.fx; last = p; draw();
+            hint.classList.add('gone');
+        });
+        stage.addEventListener('pointermove', (e) => {
+            const p = stagePixel(stage, e, W, H); last = p;
+            if (dragging) { split = p.fx; draw(); } else probe(p.x, p.y);
+        });
+        const end = () => { dragging = false; };
+        stage.addEventListener('pointerup', end);
+        stage.addEventListener('pointercancel', end);
+        stage.addEventListener('pointerleave', () => { if (!dragging) { last = null; summary(); } });
+        stage.addEventListener('keydown', (e) => {
+            if (view !== 'wipe' || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+            e.preventDefault();
+            split = Math.min(1, Math.max(0, split + (e.key === 'ArrowRight' ? 0.05 : -0.05)));
+            draw(); hint.classList.add('gone');
+        });
 
         fileLabel(expo, s, 'exposure check');
         draw();

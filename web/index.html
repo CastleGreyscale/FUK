@@ -45,7 +45,7 @@
     <link rel="icon" href="./favicon.ico" sizes="48x48">
     <link rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link rel="stylesheet" href="./css/header.css">
-    <link rel="stylesheet" href="./css/landing.css">
+    <link rel="stylesheet" href="./css/landing.css?v=3">
     <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
@@ -182,19 +182,21 @@
         <div class="demo reveal" id="expo-demo" data-scene="./demo/passes_example.bin">
             <div class="demo-bar">
                 <span class="demo-file"><b>generated.exr</b> · loading…</span>
-                <div class="seg" role="group" aria-label="Bit depth">
-                    <button type="button" data-depth="float" class="hot" aria-pressed="true">Float</button>
-                    <button type="button" data-depth="sdr" class="hot" aria-pressed="false">8-bit SDR</button>
+                <div class="seg" role="group" aria-label="View">
+                    <button type="button" data-view="wipe" aria-pressed="true">Float | 8-bit</button>
+                    <button type="button" data-view="stops" aria-pressed="false">Over white</button>
                 </div>
             </div>
-            <div class="stage">
+            <div class="stage wipe" tabindex="0" role="slider" aria-label="Wipe position between float and 8-bit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
                 <canvas aria-hidden="true"></canvas>
-                <span class="stage-label l">EXR · float</span>
-                <span class="stage-hint">Drag exposure &darr;</span>
+                <div class="wipe-handle" style="left:50%"></div>
+                <span class="stage-label l b">EXR · float</span>
+                <span class="stage-label r b">SDR · 8-bit</span>
+                <span class="stage-hint t">Drag to wipe · pull exposure down</span>
             </div>
             <div class="slider-row">
                 <label for="expo">Exposure</label>
-                <input id="expo" type="range" min="-5" max="3" step="0.1" value="-2">
+                <input id="expo" type="range" min="-6" max="2" step="0.1" value="-2">
                 <output for="expo">-2.0</output>
             </div>
             <div class="readout">&nbsp;</div>
@@ -204,7 +206,7 @@
             <div class="section-head">
                 <div class="eyebrow" data-n="02">Colour &amp; range</div>
                 <h2>Highlights you can still grade.</h2>
-                <p>Pull the exposure down. In float, the practical lamp keeps its shape. In 8-bit it flattens to grey, because the detail was thrown away at 1.0. The frame is a FUK generation run through the SDR&rarr;HDR pass.</p>
+                <p>Pull the exposure down. In float, highlights keep their shape and colour. In 8-bit they flatten to grey, because everything above 1.0 was thrown away. Switch to <b>Over white</b> to see where that range lives. The frame is a FUK generation run through the SDR&rarr;HDR pass.</p>
             </div>
             <ul class="ticks">
                 <li><span><b>Latent &rarr; EXR.</b> Decodes straight to float, skipping the 8-bit round trip.</span></li>
@@ -563,6 +565,6 @@
 </footer>
 
 <script src="./js/header.js" defer></script>
-<script src="./js/landing.js?v=2" defer></script>
+<script src="./js/landing.js?v=3" defer></script>
 </body>
 </html>
