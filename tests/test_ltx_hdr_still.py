@@ -17,8 +17,9 @@ from PIL import Image
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "fuk"))
 
-from core import ltx_hdr_backend as hdr  # noqa: E402
-from fuk import paths as fuk_paths  # noqa: E402
+from core import ltx_hdr_backend as hdr
+
+from fuk import paths as fuk_paths
 
 
 def _probe(clip: Path):
