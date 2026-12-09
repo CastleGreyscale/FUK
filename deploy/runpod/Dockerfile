@@ -44,7 +44,9 @@ RUN rm -f fuk/config fuk/ui/data && mkdir -p fuk/config/tools fuk/ui/data
 # index (e.g. --build-arg FUK_TORCH_INDEX=cu126) for older hosts.
 ARG FUK_TORCH_INDEX=cu132
 # --no-models: weights live on the volume (prefetch.sh), never in the image.
-RUN FUK_TORCH_INDEX="$FUK_TORCH_INDEX" bash setup.sh --no-models
+# UV_NO_CACHE: setup.sh installs with uv, whose download cache (~7 GB of
+# wheels, torch included) would otherwise be baked into this layer for nothing.
+RUN FUK_TORCH_INDEX="$FUK_TORCH_INDEX" UV_NO_CACHE=1 bash setup.sh --no-models
 
 # Keep what setup.sh produced as the seed for a fresh volume, then clear the
 # directories so nothing at runtime reads the baked-in copies by mistake.

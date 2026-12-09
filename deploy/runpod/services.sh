@@ -40,6 +40,11 @@ fuk_env() {
     export HOME="$(pod_home)"
     export HF_HOME="$W/hf"
     export HF_XET_HIGH_PERFORMANCE=1
+    # FUK's folders, pinned to the volume. Without these FUK uses the in-repo
+    # links (fuk/outputs etc.) only once they hold files, so a fresh volume's
+    # outputs and UI data would land under $HOME/.local/share instead.
+    export FUK_CONFIG_DIR="$W/config" FUK_DATA_DIR="$W/data"
+    export FUK_OUTPUTS_DIR="$W/outputs" FUK_CACHE_DIR="$W/cache"
     # RunPod secrets arrive as env vars; ssh sessions don't inherit the
     # container's environment, so entrypoint.sh saves them here.
     if [ -f "$W/.pod_env" ]; then
@@ -48,7 +53,10 @@ fuk_env() {
 }
 
 backend_pid()  { pgrep -f "fuk/ui/fuk_web_server.py" | head -1; }
-frontend_pid() { pgrep -f "vite --host" | head -1; }
+# Matches what `npm run dev -- --port 3000` runs (FUK's dev script is plain
+# `vite`, localhost-only; the SSH tunnel reaches it there).
+FRONTEND_MATCH="vite --port 3000"
+frontend_pid() { pgrep -f "$FRONTEND_MATCH" | head -1; }
 
 start() {
     fuk_env
@@ -73,7 +81,7 @@ start() {
 
 stop() {
     pkill -f "fuk/ui/fuk_web_server.py" && echo "backend stopped"
-    pkill -f "vite --host" && echo "frontend stopped"
+    pkill -f "$FRONTEND_MATCH" && echo "frontend stopped"
     # The SeedVR2 / LTX-HDR engines run as children; don't leave one holding VRAM.
     pkill -f "ltx_hdr_runner.py" 2>/dev/null
     pkill -f "inference_cli.py" 2>/dev/null
