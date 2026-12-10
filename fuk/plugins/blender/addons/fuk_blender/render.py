@@ -220,7 +220,7 @@ def _global_depth_range(exr_paths, far):
     lo, hi = float("inf"), float("-inf")
     for p in exr_paths:
         ch = _read_exr(p)[..., 0].astype(np.float32)
-        valid = _depth_valid_mask(ch, far)
+        valid = _depth_valid_mask(ch, far) & (ch > 0)
         if valid.any():
             lo = min(lo, float(ch[valid].min()))
             hi = max(hi, float(ch[valid].max()))
@@ -244,17 +244,28 @@ def _exr_to_rgb(exr_path, mode, far=1e9, depth_range=None):
         # keeps a smooth gradient instead of crushing to near-black against a
         # white void (the "pure black and white" failure).
         ch = a[..., 0].astype(np.float32)
-        valid = _depth_valid_mask(ch, far)
+        valid = _depth_valid_mask(ch, far) & (ch > 0)
         if depth_range is not None:
             lo, hi = depth_range
         elif valid.any():
             lo, hi = float(ch[valid].min()), float(ch[valid].max())
         else:
             lo, hi = 0.0, 1.0
-        norm = np.clip((ch - lo) / (hi - lo), 0.0, 1.0) if hi > lo else np.zeros_like(ch)
-        # Match the Depth-Anything convention the control model expects:
-        # near = white, far = black. Invert, and push the empty background to far.
-        depth = 1.0 - norm
+        # Normalise INVERSE depth (disparity), not Z. That is what the depth
+        # estimators the control model was trained on output (Depth Anything:
+        # near = white, far = black, falling off as 1/z), and it puts the
+        # contrast where the subject is. Linear Z spends the whole range on the
+        # far end: a ground plane running out to 300 m squeezed everything
+        # within 20 m of the camera into the top few percent, a near-flat white
+        # field with no structure to latch onto.
+        lo = max(lo, 1e-4)
+        if hi > lo:
+            inv_near, inv_far = 1.0 / lo, 1.0 / hi
+            safe = np.where(valid, ch, hi)
+            depth = np.clip((1.0 / safe - inv_far) / (inv_near - inv_far), 0.0, 1.0)
+        else:
+            depth = np.zeros_like(ch)
+        # The empty background is the far end.
         depth[~valid] = 0.0
         rgb = np.stack([depth, depth, depth], axis=-1)
     elif mode == "normals":

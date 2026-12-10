@@ -188,6 +188,19 @@ class QwenPipelineRunner(PipelineRunner):
         _refine_arg = kwargs.get("control_refine_denoise")
         refine_denoise = float(_refine_arg if _refine_arg is not None
                                else defaults.get("control_refine_denoise", 0.4))
+        # 0 would refine nothing and 1 would throw stage 1 away entirely.
+        refine_denoise = min(0.95, max(0.05, refine_denoise))
+        # Drop the control LoRA for the refine pass (see suspend_model_lora).
+        # An explicit None means "not set", not False.
+        _drop_arg = kwargs.get("control_refine_drop_lora")
+        refine_drop_lora = bool(_drop_arg if _drop_arg is not None
+                                else defaults.get("control_refine_drop_lora", True))
+        # Hold the user's LoRAs out of stage 1 and bring them in for the refine
+        # only (see below). Off by default: a LoRA trained WITH control (the
+        # crazyAL route) belongs in stage 1, it is what lands the pose.
+        _defer_arg = kwargs.get("control_defer_loras")
+        defer_loras_wanted = bool(_defer_arg if _defer_arg is not None
+                                  else defaults.get("control_defer_loras", False))
         if two_stage:
             stage1_w, stage1_h = self._fit_pixel_budget(width, height, budget)
             _log(self.log_prefix,
@@ -226,7 +239,32 @@ class QwenPipelineRunner(PipelineRunner):
         if eligen_alpha is not None:
             self.backend.override_model_lora_alpha(pipe, cache_key, eligen_alpha)
 
-        self.apply_loras(pipe, cache_key, lora, lora_multiplier, loras)
+        # On a two-stage run the user's LoRAs can be held back for the refine.
+        #
+        # In-context control IS a LoRA on the DiT, and user LoRAs add their deltas
+        # to the same weights (W' = W + sum(alpha_i * B_i A_i)), so they compete
+        # directly: a style or character LoRA at 0.7 can drown the control out and
+        # the pose stops landing, with nothing in the logs to say why. A LoRA
+        # trained with control doesn't fight it, which is why this is opt-in;
+        # anything else (a style LoRA, a character trained without control) does.
+        #
+        # Deferring removes the conflict instead of balancing it: stage 1 runs
+        # control alone and settles pose and composition; the refine runs the
+        # LoRAs over the result, by which point the pose is in the pixels. With
+        # the control LoRA also dropped for the refine, the two never meet.
+        user_lora_specs = self.backend._resolve_lora_specs(lora, lora_multiplier, loras)
+        defer_loras = bool(two_stage and defer_loras_wanted and user_lora_specs)
+        if defer_loras:
+            _log(self.log_prefix,
+                 f"Two-stage: holding {len(user_lora_specs)} user LoRA(s) back for the "
+                 f"refine pass — " + ", ".join(Path(p).stem for p, _ in user_lora_specs))
+            self.apply_loras(pipe, cache_key, None, lora_multiplier, None)
+        else:
+            if defer_loras_wanted and user_lora_specs and not two_stage:
+                _log(self.log_prefix, "Defer LoRAs is on but this run is single-pass "
+                                      "(at or under the control budget) — LoRAs apply "
+                                      "throughout", "warning")
+            self.apply_loras(pipe, cache_key, lora, lora_multiplier, loras)
 
         # --- Build pipe() kwargs ---
         pipe_kwargs = dict(
@@ -317,6 +355,7 @@ class QwenPipelineRunner(PipelineRunner):
         # sees, and installing it up front would hand back stage 1's latent.
         preview_cleanup = None
         latent_path, cleanup_hook = None, None
+        model_lora_suspended = False
 
         def _install_final_hooks(total_steps):
             nonlocal preview_cleanup, latent_path, cleanup_hook
@@ -362,6 +401,19 @@ class QwenPipelineRunner(PipelineRunner):
                     (width, height), _PILImage.Resampling.LANCZOS)
                 pipe_kwargs["denoising_strength"] = refine_denoise
 
+                # Dropping the context image is only half of "dump the control":
+                # the control LoRA's deltas are still on the DiT and would shape
+                # every refine step. Take it off too, so the refine is the base
+                # model plus the user's LoRAs. Restored in the finally below.
+                if refine_drop_lora:
+                    model_lora_suspended = self.backend.suspend_model_lora(
+                        pipe, cache_key,
+                        user_specs=user_lora_specs if defer_loras else None)
+                if defer_loras and not model_lora_suspended:
+                    # Control LoRA stays (asked to, or it's fused): stack the
+                    # deferred LoRAs onto it the usual way.
+                    self.apply_loras(pipe, cache_key, lora, lora_multiplier, loras)
+
                 # Scale the refine pass's step count by how much of the trajectory
                 # it actually runs. denoising_strength only moves the STARTING
                 # sigma — set_timesteps_qwen_image still emits num_inference_steps
@@ -403,7 +455,10 @@ class QwenPipelineRunner(PipelineRunner):
                     "cfg_scale": effective_cfg,
                     "denoising_strength": denoise,
                     **({"control_two_stage": f"{stage1_w}x{stage1_h} -> {width}x{height}",
-                        "control_refine_denoise": refine_denoise} if two_stage else {}),
+                        "control_refine_denoise": refine_denoise,
+                        "control_refine_lora_dropped": model_lora_suspended,
+                        "control_loras_deferred": defer_loras}
+                       if two_stage else {}),
                 },
                 exponential_shift_mu_used=effective_shift_mu,
             )
@@ -418,6 +473,10 @@ class QwenPipelineRunner(PipelineRunner):
             self.release_pipeline_vram(pipe)
             raise
         finally:
+            # Before anything else unwinds: the cached pipeline must leave this
+            # call with the LoRA stack its bookkeeping describes, cancelled or not.
+            if model_lora_suspended:
+                self.backend.resume_model_lora(pipe, cache_key)
             if preview_cleanup:
                 preview_cleanup()
             if cleanup_hook:

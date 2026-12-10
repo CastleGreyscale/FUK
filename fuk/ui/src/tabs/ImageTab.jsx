@@ -81,6 +81,9 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     eligen_source: imageDefaults.eligen_source ?? '',
     eligen_alpha: imageDefaults.eligen_alpha ?? 1.0,
     control_scale: imageDefaults.control_scale ?? 1.0,
+    control_refine_drop_lora: imageDefaults.control_refine_drop_lora ?? true,
+    control_refine_denoise: imageDefaults.control_refine_denoise ?? 0.4,
+    control_defer_loras: imageDefaults.control_defer_loras ?? false,
     inpaint_image_path: imageDefaults.inpaint_image_path ?? '',
     inpaint_mask_path: imageDefaults.inpaint_mask_path ?? '',
     inpaint_feather: imageDefaults.inpaint_feather ?? 16,
@@ -420,6 +423,9 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
       eligen_source: formData.eligen_source || null,
       eligen_alpha: (formData.eligen_source || modelSupports(formData.model, 'context_image')) ? (formData.eligen_alpha ?? 1.0) : null,
       control_scale: modelSupports(formData.model, 'controlnet') ? (formData.control_scale ?? 1.0) : null,
+      control_refine_drop_lora: modelSupports(formData.model, 'context_image') ? (formData.control_refine_drop_lora ?? true) : null,
+      control_refine_denoise: modelSupports(formData.model, 'context_image') ? (formData.control_refine_denoise ?? 0.4) : null,
+      control_defer_loras: modelSupports(formData.model, 'context_image') ? (formData.control_defer_loras ?? false) : null,
       // A mask means nothing without the picture it was painted on.
       inpaint_image_path: canInpaint ? (formData.inpaint_image_path || null) : null,
       inpaint_mask_path: canInpaint && formData.inpaint_image_path ? (formData.inpaint_mask_path || null) : null,
@@ -605,6 +611,10 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
       if (meta.denoising_strength != null) updates.detail_bias          = meta.denoising_strength;
       if (meta.exponential_shift_mu != null) updates.exponential_shift_mu = meta.exponential_shift_mu;
       if (meta.control_scale != null)     updates.control_scale         = meta.control_scale;
+      // Only a two-stage run recorded a real choice; a single pass never refines.
+      if (meta.control_refine_lora_dropped != null) updates.control_refine_drop_lora = meta.control_refine_lora_dropped;
+      if (meta.control_refine_denoise != null)      updates.control_refine_denoise   = meta.control_refine_denoise;
+      if (meta.control_loras_deferred != null)      updates.control_defer_loras      = meta.control_loras_deferred;
       // Prefer full loras array; fall back to legacy single lora field
       if (meta.loras?.length > 0) {
         updates.loras = meta.loras;
@@ -930,6 +940,66 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                         min={0}
                         max={2}
                       />
+                    </div>
+                  </div>
+                )}
+
+                {modelSupports(formData.model, 'context_image') && (
+                  <div className="fuk-form-group-compact fuk-mt-2">
+                    <label className="fuk-checkbox-group">
+                      <input
+                        type="checkbox"
+                        className="fuk-checkbox"
+                        checked={formData.control_refine_drop_lora ?? true}
+                        disabled={generating}
+                        onChange={(e) => setFormData({...formData, control_refine_drop_lora: e.target.checked})}
+                      />
+                      <div>
+                        <span className="fuk-label" title="Above about 1 MP, control runs in two stages: structure at the control LoRA's trained size, then a refine at full size. On, the refine runs without the control LoRA, which keeps skin and faces photoreal. Off keeps it on for the refine too. Has no effect on a single-pass run.">
+                          Drop control LoRA for the full-res refine
+                        </span>
+                      </div>
+                    </label>
+
+                    <label className="fuk-checkbox-group fuk-mt-2">
+                      <input
+                        type="checkbox"
+                        className="fuk-checkbox"
+                        checked={formData.control_defer_loras ?? false}
+                        disabled={generating}
+                        onChange={(e) => setFormData({...formData, control_defer_loras: e.target.checked})}
+                      />
+                      <div>
+                        <span className="fuk-label" title="Hold your LoRAs out of the control stage and apply them in the full-res refine only, so they can't weaken the control. For style LoRAs and LoRAs trained without control. Leave off for a LoRA trained with control: it belongs in the control stage. Has no effect on a single-pass run.">
+                          Apply my LoRAs in the refine only
+                        </span>
+                      </div>
+                    </label>
+
+                    <div className="fuk-form-group-compact fuk-mt-2">
+                      <label className="fuk-label" title="How much of the image the full-res refine redoes. Higher gives the refine (and your LoRAs, if deferred) more say and the control stage less; too high and the pose starts to drift. Only applies above about 1 MP.">
+                        Refine Strength
+                      </label>
+                      <div className="fuk-input-inline">
+                        <input
+                          type="range"
+                          className="fuk-slider fuk-input--flex-2"
+                          value={formData.control_refine_denoise ?? 0.4}
+                          onChange={(e) => setFormData({...formData, control_refine_denoise: parseFloat(e.target.value)})}
+                          min={0.1}
+                          max={0.9}
+                          step={0.05}
+                        />
+                        <input
+                          type="number"
+                          className="fuk-input fuk-input--w-80"
+                          value={formData.control_refine_denoise ?? 0.4}
+                          onChange={(e) => setFormData({...formData, control_refine_denoise: parseFloat(e.target.value)})}
+                          step={0.05}
+                          min={0.1}
+                          max={0.9}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}

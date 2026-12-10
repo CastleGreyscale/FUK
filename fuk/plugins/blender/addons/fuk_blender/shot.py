@@ -412,6 +412,17 @@ def carried_summary(filename: str, model: str) -> list:
 
     if settings.get("eligen_source"):
         lines.append("EliGen masks  on")
+    if settings.get("control_refine_drop_lora") is False:
+        # Only the non-default is worth a line.
+        lines.append("Refine keeps control LoRA")
+    if settings.get("control_defer_loras"):
+        lines.append("LoRAs in refine only")
+    try:
+        refine = settings.get("control_refine_denoise")
+        if refine is not None and abs(float(refine) - 0.4) > 1e-6:
+            lines.append(f"Refine strength  {float(refine):.2f}")
+    except (TypeError, ValueError):
+        pass
     if settings.get("vram_preset"):
         lines.append(f"VRAM  {settings['vram_preset']}")
 
@@ -463,6 +474,18 @@ def generation_extras(client, filename: str, model: str) -> dict:
         extras["eligen_source"] = settings["eligen_source"]
     if settings.get("eligen_alpha") is not None:
         extras["eligen_alpha"] = settings["eligen_alpha"]
+
+    # Two-stage control: drop the control LoRA for the full-res refine (web UI
+    # checkbox). Unset leaves it to the server's default, which is on.
+    if settings.get("control_refine_drop_lora") is not None:
+        extras["control_refine_drop_lora"] = bool(settings["control_refine_drop_lora"])
+    if settings.get("control_defer_loras") is not None:
+        extras["control_defer_loras"] = bool(settings["control_defer_loras"])
+    try:
+        if settings.get("control_refine_denoise") is not None:
+            extras["control_refine_denoise"] = float(settings["control_refine_denoise"])
+    except (TypeError, ValueError):
+        pass
 
     # VRAM preset travels with the shot.
     if settings.get("vram_preset"):

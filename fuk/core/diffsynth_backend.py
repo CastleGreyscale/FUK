@@ -732,6 +732,73 @@ class DiffSynthBackend:
 
         self._active_user_loras.pop(cache_key, None)
 
+    def suspend_model_lora(self, pipeline, cache_key: str,
+                           user_specs: Optional[List[tuple]] = None) -> bool:
+        """Take the model-bundled LoRA off the DiT, keeping the user LoRAs.
+
+        For the refine pass of a two-stage control run: stage 1 put the
+        structure in the pixels, so the control LoRA has nothing left to do
+        there. Left on, its deltas still shape every refine step without the
+        context tokens they were trained against. The stock Control-Union
+        LoRA was trained on the original Qwen-Image, not 2512, so in practice
+        it drags skin and faces back toward the older model's plastic look.
+
+        Needs hot-loaded LoRAs (VRAM management on): a fused LoRA is baked
+        into the weights and clear_lora() cannot take it back out. Returns
+        True if the model LoRA was removed; the caller MUST then call
+        resume_model_lora, or the bookkeeping no longer matches the weights.
+
+        `user_specs` ((path, alpha) as _resolve_lora_specs gives them) replaces
+        the user LoRAs for this pass and is recorded as active, so
+        resume_model_lora restores it. That is how LoRAs deferred out of
+        stage 1 come in for the refine in the same rebuild. None keeps the
+        user LoRAs already loaded.
+        """
+        model_lora_cfg = self._model_lora_config.get(cache_key)
+        if not model_lora_cfg:
+            return False
+        dit = getattr(pipeline, "dit", None)
+        if dit is None or not getattr(dit, "vram_management_enabled", False):
+            _log("BACKEND", "Model LoRA is fused (no VRAM management) — it cannot be "
+                            "dropped for the refine pass; keeping it", "warning")
+            return False
+        try:
+            pipeline.clear_lora(verbose=0)
+        except Exception as e:
+            _log("BACKEND", f"clear_lora() while suspending model LoRA: {e}", "warning")
+            return False
+        if user_specs is not None:
+            if user_specs:
+                self._active_user_loras[cache_key] = list(user_specs)
+            else:
+                self._active_user_loras.pop(cache_key, None)
+        for lora_path, alpha in self._active_user_loras.get(cache_key, []):
+            pipeline.load_lora(dit, lora_path, alpha=alpha)
+        _log("BACKEND", f"Model LoRA dropped for this pass: {model_lora_cfg['model_id']}")
+        return True
+
+    def resume_model_lora(self, pipeline, cache_key: str):
+        """Put back exactly the stack suspend_model_lora took apart: the model
+        LoRA at its active alpha, then the user LoRAs, in the order recorded.
+        Restoring in full (rather than dropping the bookkeeping) means the next
+        generation with the same LoRAs still takes the no-reload fast path."""
+        model_lora_cfg = self._model_lora_config.get(cache_key)
+        if not model_lora_cfg:
+            return
+        try:
+            pipeline.clear_lora(verbose=0)
+            active_alpha = self._model_lora_alpha.get(cache_key, model_lora_cfg.get("alpha", 1.0))
+            self._load_model_lora(pipeline, model_lora_cfg, alpha_override=active_alpha)
+            for lora_path, alpha in self._active_user_loras.get(cache_key, []):
+                pipeline.load_lora(pipeline.dit, lora_path, alpha=alpha)
+        except Exception as e:
+            # Whatever is on the DiT now, it is not what the bookkeeping says.
+            # Fall back to the full rebuild: model LoRA back now, user LoRAs
+            # forgotten so the next apply_loras reloads them.
+            _log("BACKEND", f"Restoring model LoRA failed: {e} — rebuilding the stack",
+                 "error")
+            self.invalidate_lora_stack(pipeline, cache_key, "model LoRA restore failed")
+
     def override_model_lora_alpha(self, pipeline, cache_key: str, alpha: float):
         """
         Change the model-bundled LoRA alpha at runtime (e.g. EliGen strength slider).
