@@ -47,6 +47,7 @@ LICENCES = {
     "minimax_h3_control": "MiniMax H3 Community; territory-limited",
     "qwen_video_edit": "none declared; research only",
     "trellis": "MIT",
+    "trellis2": "MIT; loads gated DINOv3 (DINOv3 Licence)",
     "vggt": "CC-BY-NC-4.0",
 }
 

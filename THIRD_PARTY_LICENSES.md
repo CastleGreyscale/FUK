@@ -176,7 +176,12 @@ All of them are optional paths, not core infrastructure:
   `da3_metric_large` and `da3_base`, are Apache 2.0; only `da3_large` and
   `da3_giant` are CC-BY-NC.
 - **3D reconstruction** — TRELLIS (MIT, code *and* weights) covers the
-  image-to-3D case. VGGT is only needed for multi-view pose estimation.
+  image-to-3D case. TRELLIS.2 is MIT too, but its pipeline loads Meta's
+  DINOv3 encoder, which is under the DINOv3 License: commercial use is
+  allowed, the weights are gated, and redistributing them carries that
+  licence's terms. FUK swaps TRELLIS.2's default background remover
+  (briaai/RMBG-2.0, CC BY-NC 4.0) for the MIT BiRefNet, so no NC weights load.
+  VGGT is only needed for multi-view pose estimation.
 - **Image editing** — FLUX.2-dev is carried as an alternative to
   Qwen-Image-Edit, not as the primary path. `qwen_image_edit_2511` is Apache
   2.0 and covers the same job, so dropping FLUX costs an option rather than a
@@ -209,6 +214,7 @@ them — but they execute as part of the pipeline.
 | [Depth-Anything-3](https://github.com/DepthAnything/Depth-Anything-3) | Apache 2.0 | ✅ | |
 | [segment-anything-2](https://github.com/facebookresearch/sam2) | Apache 2.0 | ✅ | |
 | [TRELLIS](https://github.com/microsoft/TRELLIS) | MIT | ✅ | |
+| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) | MIT | ✅ | Includes o-voxel (MIT). Its env also builds [CuMesh](https://github.com/JeffreyXiang/CuMesh) and [FlexGEMM](https://github.com/JeffreyXiang/FlexGEMM) from source |
 | [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) | MIT | ✅ | **Unused** — superseded by FILM, see below |
 | [Real-ESRGAN (ncnn)](https://github.com/xinntao/Real-ESRGAN) | BSD-3-Clause | ✅ | Binary ships without a LICENSE file; terms are upstream's |
 | [VGGT](https://github.com/facebookresearch/vggt) | Meta research licence | ⚠️ | Code licence has no NC clause; **weights do** — see above |
@@ -251,6 +257,9 @@ common place to get caught out — VGGT below is exactly that case.
 | SAM 2.1 Hiera | `facebook/sam2.1-hiera-*` | Apache 2.0 | ✅ |
 | SAM 3 | `facebook/sam3` (via transformers) | SAM License | ✅ — royalty-free, no NC clause; covers weights. Bars military/weapons/ITAR end uses; redistribution must carry the licence. Gated on Hugging Face. |
 | TRELLIS image-large | `microsoft/TRELLIS-image-large` | MIT | ✅ |
+| TRELLIS.2 4B | `microsoft/TRELLIS.2-4B` | MIT | ✅ — also loads TRELLIS image-large's sparse-structure decoder |
+| DINOv3 ViT-L/16 | `facebook/dinov3-vitl16-pretrain-lvd1689m` | DINOv3 License | ✅ — commercial use allowed; gated on Hugging Face; redistribution must carry the licence; trade-control terms. TRELLIS.2's image encoder |
+| BiRefNet | `ZhengPeng7/BiRefNet` | MIT | ✅ — TRELLIS.2 background removal, in place of upstream's `briaai/RMBG-2.0` (CC BY-NC 4.0) |
 | FILM | `dajes/frame-interpolation-pytorch` | Apache 2.0 | ✅ |
 | Real-ESRGAN x4plus | xinntao release | BSD-3-Clause | ✅ |
 | Krea 2 Raw / Turbo | `krea/krea-2-*` | Krea 2 Community | ✅ under $1M revenue |

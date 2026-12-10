@@ -623,6 +623,30 @@
     "install": "bash fuk/core/threed/install_trellis_env.sh",
     "enabled": false
   },
+  "_trellis2_comment": "TRELLIS.2-4B (Microsoft, MIT): single image to a PBR-textured mesh (base colour, metallic, roughness, alpha) at up to 1536^3. Runs in its own isolated env like TRELLIS, and needs a 24 GB card even in its low-VRAM mode. No PLY: it has no Gaussian splat stage. Its pipeline also loads facebook/dinov3-vitl16-pretrain-lvd1689m, which is GATED (request access on Hugging Face, then `hf auth login`), and TRELLIS v1's sparse-structure decoder. rembg_model replaces the upstream background remover, briaai/RMBG-2.0 (gated, CC BY-NC 4.0), with the MIT BiRefNet; inputs with an alpha matte skip it entirely.",
+  "trellis2": {
+    "model_id": "microsoft/TRELLIS.2-4B",
+    "pipeline": "threed",
+    "category": "threed",
+    "type": "single_image",
+    "backend": "trellis2",
+    "name": "TRELLIS.2",
+    "description": "Single-image 3D with PBR materials: base colour, metallic, roughness",
+    "aliases": [
+      "trellis2-4b",
+      "trellis.2"
+    ],
+    "path": "/path/to/your/models/threed/TRELLIS.2-4B",
+    "supports": [
+      "glb",
+      "obj"
+    ],
+    "vram_gb_estimate": 24,
+    "rembg_model": "ZhengPeng7/BiRefNet",
+    "isolated_env": "fuk/vendor/TRELLIS2_ENV/env",
+    "install": "bash fuk/core/threed/install_trellis2_env.sh",
+    "enabled": false
+  },
   "vggt": {
     "model_id": "facebook/VGGT-1B",
     "pipeline": "threed",

@@ -8,8 +8,12 @@ dedicated photogrammetry.
 Two tiers, both loading from their own vendored repos rather than through the
 DiffSynth hub:
 
-    trellis   single image  → mesh          (isolated env, subprocess)
-    vggt      1..N images   → point cloud + mesh  (main venv)
+    trellis    single image  → mesh                (isolated env, subprocess)
+    trellis2   single image  → PBR-textured mesh   (its own isolated env)
+    vggt       1..N images   → point cloud + mesh  (main venv)
+
+A single_image entry picks its TRELLIS generation with "backend" in
+models.json ("trellis" when absent).
 
 The first-class input is the LoRA Dataset Builder's Qwen orbital views:
 synthetic multi-view → 3D is the workflow this exists for. Output is proxy
@@ -61,7 +65,7 @@ class ThreeDPipelineRunner(PipelineRunner):
 
             model_type = entry.get("type", "single_image")
             if model_type == "single_image":
-                status = trellis_backend.availability()
+                status = trellis_backend.availability(entry.get("backend"))
             else:
                 status = {
                     "available": vggt_backend.vendor_available(),
@@ -75,6 +79,7 @@ class ThreeDPipelineRunner(PipelineRunner):
                 "name": entry.get("name", key),
                 "description": entry.get("description", ""),
                 "type": model_type,
+                "backend": entry.get("backend", "trellis") if model_type == "single_image" else None,
                 "supports": entry.get("supports", ["glb"]),
                 "vram_gb_estimate": entry.get("vram_gb_estimate"),
                 "max_input_dim": entry.get("max_input_dim"),
@@ -103,7 +108,7 @@ class ThreeDPipelineRunner(PipelineRunner):
                 images inside it.
             output_path: Directory to write mesh.glb / pointcloud.ply /
                 reconstruction_meta.json into.
-            model: A models.json key or alias — "trellis" or "vggt".
+            model: A models.json key or alias: "trellis", "trellis2" or "vggt".
             export_formats: Any of glb, ply, obj. Defaults to ["glb"].
         """
         started = time.perf_counter()
@@ -132,6 +137,16 @@ class ThreeDPipelineRunner(PipelineRunner):
 
         kind = entry.get("type", "single_image")
 
+        # supports lists what the model can actually write: TRELLIS.2 has no
+        # splat stage, so it cannot produce a PLY at all.
+        supported = entry.get("supports", list(SUPPORTED_FORMATS))
+        not_here = [f for f in formats if f not in supported]
+        if not_here:
+            raise ValueError(
+                f"{entry.get('name', model_type)} cannot export {', '.join(not_here)}. "
+                f"It writes: {', '.join(supported)}"
+            )
+
         self.log_generation_header(
             "3D RECONSTRUCTION",
             model_type,
@@ -152,24 +167,21 @@ class ThreeDPipelineRunner(PipelineRunner):
                  f"Only {len(paths)} views — {MIN_RECOMMENDED_VIEWS}+ recommended for clean geometry",
                  "warning")
 
-        # These models sit at 12–16GB peak, which will not coexist with a
+        # These models sit at 12–24GB peak, which will not coexist with a
         # resident Qwen or Wan pipeline on a 24GB card. Same single-cached-
         # pipeline rule the rest of the backend follows.
         self._free_vram_for_reconstruction()
 
         if kind == "single_image":
+            backend = entry.get("backend", "trellis")
             result = trellis_backend.reconstruct(
                 image=paths[0],
                 output_dir=output_dir,
                 entry=entry,
                 export_formats=formats,
-                seed=int(kwargs.get("seed", 42)),
-                steps=int(kwargs.get("steps", 12)),
-                cfg_strength=float(kwargs.get("cfg_strength", 7.5)),
-                simplify=float(kwargs.get("simplify", 0.95)),
-                texture_size=int(kwargs.get("texture_size", 1024)),
-                fill_holes=bool(kwargs.get("fill_holes", True)),
+                backend=backend,
                 progress_callback=progress_callback,
+                **self._single_image_params(backend, entry, kwargs),
             )
         else:
             result = vggt_backend.reconstruct(
@@ -192,7 +204,8 @@ class ThreeDPipelineRunner(PipelineRunner):
         # The two tiers write the same filename with different contents:
         # TRELLIS's PLY is the Gaussian splat representation, VGGT's is a
         # plain XYZ+RGB cloud. Nothing downstream can tell them apart from
-        # the file alone, so say which one it is.
+        # the file alone, so say which one it is. (TRELLIS.2 never gets here
+        # with a PLY: supports rules it out above.)
         ply_kind = None
         if "ply" in formats:
             ply_kind = "splat" if kind == "single_image" else "points"
@@ -234,6 +247,36 @@ class ThreeDPipelineRunner(PipelineRunner):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _single_image_params(backend: str, entry: dict, kwargs: dict) -> Dict[str, Any]:
+        """The job settings each TRELLIS generation reads.
+
+        Seed, steps and guidance mean the same thing in both. The mesh
+        postprocessing differs: v1 simplifies by a fraction and fills holes,
+        v2 decimates to a face count, bakes PBR maps and picks a resolution.
+        """
+        params = {
+            "seed": int(kwargs.get("seed", 42)),
+            "steps": int(kwargs.get("steps", 12)),
+            "cfg_strength": float(kwargs.get("cfg_strength", 7.5)),
+        }
+        if backend == "trellis2":
+            params.update(
+                resolution=int(kwargs.get("resolution", 1024)),
+                decimation_target=int(kwargs.get("decimation_target", 500_000)),
+                # None means "this backend's default"; the request
+                # model leaves it unset so v1 and v2 can differ.
+                texture_size=int(kwargs.get("texture_size") or 2048),
+                rembg_model=entry.get("rembg_model"),
+            )
+        else:
+            params.update(
+                simplify=float(kwargs.get("simplify", 0.95)),
+                texture_size=int(kwargs.get("texture_size") or 1024),
+                fill_holes=bool(kwargs.get("fill_holes", True)),
+            )
+        return params
 
     def _resolve_inputs(self, input_images: Union[str, List[str]]) -> List[str]:
         """Normalise to a sorted list of existing image paths.

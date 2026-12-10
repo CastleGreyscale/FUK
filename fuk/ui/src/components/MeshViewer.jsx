@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 // ============================================================================
 // Matcap — generated rather than shipped, so there's no binary asset to host
@@ -99,6 +100,11 @@ const BASE_AMBIENT = 0.35;
 const BASE_KEY = 0.8;
 const BASE_FILL = 0.3;
 
+// Strength of the room environment that lights real PBR materials. The
+// direct lights still apply on top of it, so it only needs to supply the
+// reflections a metal has nothing else to show.
+const PBR_ENVIRONMENT_INTENSITY = 0.5;
+
 /**
  * Make a reconstructed GLB's material renderable without an environment map.
  *
@@ -108,17 +114,27 @@ const BASE_FILL = 0.3;
  * the environment, so in a scene with no env map it renders near-black
  * however hard the lights are driven. The texture is plain baked albedo, so
  * the mesh is never metal and the fix is to say so.
+ *
+ * TRELLIS.2 is different: it writes a real metallic/roughness texture, so
+ * its materials are left alone. Returns true when any material carried one,
+ * so the caller can light the scene for them.
  */
 function normaliseBakedMaterial(root) {
+  let hasPbrMaps = false;
   root.traverse((child) => {
     if (!child.isMesh || !child.material) return;
     const materials = Array.isArray(child.material) ? child.material : [child.material];
     materials.forEach((material) => {
       if (material.metalness === undefined) return;
+      if (material.metalnessMap || material.roughnessMap) {
+        hasPbrMaps = true;
+        return;
+      }
       material.metalness = 0;
       material.needsUpdate = true;
     });
   });
+  return hasPbrMaps;
 }
 
 // ============================================================================
@@ -230,6 +246,15 @@ export default function MeshViewer({
 
     const matcap = createMatcapTexture();
 
+    // Metal in a PBR material reflects its surroundings; with no environment
+    // it renders black. Built once here, applied only to assets with real
+    // metallic/roughness maps (see normaliseBakedMaterial).
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    const pbrEnvironment = pmrem.fromScene(room, 0.04).texture;
+    room.dispose();
+    pmrem.dispose();
+
     let frameId;
     const animate = () => {
       frameId = requestAnimationFrame(animate);
@@ -248,7 +273,7 @@ export default function MeshViewer({
     observer.observe(mount);
 
     stateRef.current = {
-      scene, camera, renderer, controls, matcap, grid,
+      scene, camera, renderer, controls, matcap, grid, pbrEnvironment,
       ambient, key, fill, model: null,
     };
 
@@ -259,6 +284,7 @@ export default function MeshViewer({
       grid.geometry.dispose();
       grid.material.dispose();
       matcap.dispose();
+      pbrEnvironment.dispose();
       renderer.dispose();
       // dispose() frees GPU resources but keeps the WebGL context alive.
       // This component remounts every time the Utilities sub-tab changes, and
@@ -280,12 +306,14 @@ export default function MeshViewer({
   // do nothing on VGGT's untextured geometry. Purely a preview setting;
   // nothing here touches the exported file.
   useEffect(() => {
-    const { ambient, key, fill, model } = stateRef.current;
+    const { ambient, key, fill, model, scene } = stateRef.current;
     if (!ambient) return;
 
     ambient.intensity = BASE_AMBIENT * brightness;
     key.intensity = BASE_KEY * brightness;
     fill.intensity = BASE_FILL * brightness;
+    // The PBR environment is part of the rig too (only set for TRELLIS.2).
+    scene.environmentIntensity = PBR_ENVIRONMENT_INTENSITY * brightness;
 
     model?.traverse((child) => {
       const material = child.userData?.matcapMaterial;
@@ -326,11 +354,12 @@ export default function MeshViewer({
       });
     }
 
-    const install = (object) => {
+    const install = (object, hasPbrMaps = false) => {
       if (cancelled) {
         disposeObject(object);
         return;
       }
+      scene.environment = hasPbrMaps ? stateRef.current.pbrEnvironment : null;
       if (stateRef.current.model) {
         scene.remove(stateRef.current.model);
         disposeObject(stateRef.current.model);
@@ -374,8 +403,8 @@ export default function MeshViewer({
           install(new THREE.Points(geometry, material));
         } else {
           const root = loaded.scene || loaded.scenes?.[0];
-          if (root) normaliseBakedMaterial(root);
-          install(root);
+          const hasPbrMaps = root ? normaliseBakedMaterial(root) : false;
+          install(root, hasPbrMaps);
         }
       },
       (event) => {

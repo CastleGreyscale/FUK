@@ -95,7 +95,7 @@ if [ -d "$DEST" ]; then
     # new files, but keep the built environment and any downloaded tools.
     ok "FUK $VERSION is already installed; replacing its files, keeping its environment"
     [ -d "$DEST/.venv" ] && mv "$DEST/.venv" "$SRC/.venv"
-    for keep in fuk/vendor/realesrgan-ncnn fuk/vendor/rife-ncnn fuk/vendor/TRELLIS_ENV; do
+    for keep in fuk/vendor/realesrgan-ncnn fuk/vendor/rife-ncnn fuk/vendor/TRELLIS_ENV fuk/vendor/TRELLIS2_ENV; do
         [ -d "$DEST/$keep" ] && [ ! -e "$SRC/$keep" ] && mv "$DEST/$keep" "$SRC/$keep"
     done
     rm -rf "$DEST"
