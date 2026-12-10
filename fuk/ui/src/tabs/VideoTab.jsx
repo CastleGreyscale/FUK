@@ -1165,6 +1165,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
           ))}
           disabled={generating}
           model={formData.task}
+          modelPipeline={selectedModel?.pipeline}
           loras={effectiveLoras}
           mode="video"
           framing={formData.framing}

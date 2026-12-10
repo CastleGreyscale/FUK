@@ -706,6 +706,18 @@ class ImageGenerationRequest(BaseModel):
     # ControlNet hint strength, for models that list `controlnet`. None = the
     # family default in defaults.json.
     control_scale: Optional[float] = None
+    # In-context control over its pixel budget runs two-stage: control at the
+    # LoRA's trained size, then a refine at full size. True takes the control
+    # LoRA off the DiT for that refine (structure is in the pixels by then);
+    # False keeps it on. None = the model's default (on).
+    control_refine_drop_lora: Optional[bool] = None
+    # How much of the trajectory the refine re-runs (its denoising strength).
+    # Higher hands more of the image to the refine's model and LoRAs and less
+    # to stage 1's control. None = the model's default (0.4).
+    control_refine_denoise: Optional[float] = None
+    # Hold the user's LoRAs out of stage 1 and apply them in the refine only,
+    # for LoRAs not trained with control. None = the model's default (off).
+    control_defer_loras: Optional[bool] = None
     # Inpainting, for models that list `inpaint`. The image is the picture being
     # repainted (it also sets the output size); the mask is white where the
     # model should repaint and black where the picture is kept.
@@ -1353,6 +1365,9 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
             eligen_source=eligen_source_abs,
             eligen_alpha=request.eligen_alpha,
             control_scale=request.control_scale,
+            control_refine_drop_lora=request.control_refine_drop_lora,
+            control_refine_denoise=request.control_refine_denoise,
+            control_defer_loras=request.control_defer_loras,
             input_image=inpaint_image,
             mask_path=inpaint_mask,
             inpaint_feather=request.inpaint_feather,
@@ -1407,6 +1422,13 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
             eligen_source=str(eligen_source_abs) if eligen_source_abs else None,
             eligen_alpha=request.eligen_alpha,
             control_scale=request.control_scale,
+            # What the runner did, not what was asked: None when the run was a
+            # single pass, False when the LoRA was kept (asked to, or fused).
+            control_two_stage=result.get("params", {}).get("control_two_stage"),
+            control_refine_lora_dropped=result.get("params", {}).get(
+                "control_refine_lora_dropped"),
+            control_refine_denoise=result.get("params", {}).get("control_refine_denoise"),
+            control_loras_deferred=result.get("params", {}).get("control_loras_deferred"),
             inpaint_image=str(inpaint_image) if inpaint_image else None,
             inpaint_mask=str(inpaint_mask) if inpaint_mask else None,
             inpaint_image_url=inpaint_image_url,

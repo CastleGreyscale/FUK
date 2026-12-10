@@ -26,9 +26,18 @@ const VIDEO_EXTS = ['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v'];
 
 // Quick-focus chips. Clicking one appends its phrase to the focus field (or
 // removes it if already present), letting the description concentrate on that
-// aspect. The field stays free-text — type anything in addition to these.
+// aspect. The field stays free-text — type anything in addition to these. In
+// strict mode the server reads the focus to decide what kind of tag this is
+// (tag_rules.py), so each chip's phrase maps cleanly onto one kind.
 const FOCUS_PRESETS = [
   { label: 'Subject', phrase: 'the main subject' },
+  { label: 'Face', phrase: 'the face' },
+  { label: 'Eyes', phrase: 'the eyes' },
+  { label: 'Hair', phrase: 'the hair' },
+  { label: 'Skin', phrase: 'the skin' },
+  { label: 'Makeup', phrase: 'the makeup' },
+  { label: 'Expression', phrase: 'the facial expression' },
+  { label: 'Pose', phrase: 'the pose' },
   { label: 'Wardrobe', phrase: 'wardrobe and clothing' },
   { label: 'Lighting', phrase: 'lighting' },
   { label: 'Setting', phrase: 'the setting and environment' },
@@ -60,6 +69,9 @@ export default function ImageDescribeTool({ project }) {
   const [running, setRunning] = useState(false);
   const [focus, setFocus] = useLocalStorage('fuk_describe_focus', '');
   const [detailed, setDetailed] = useLocalStorage('fuk_describe_detailed', false);
+  const [strict, setStrict] = useLocalStorage('fuk_describe_strict', true);
+  // What strict mode did on the last run: kinds, excluded, cleaned, warnings.
+  const [strictInfo, setStrictInfo] = useState(null);
   const [description, setDescription] = useLocalStorage('fuk_describe_description', '');
   const [error, setError] = useState(null);
   const [health, setHealth] = useState(null);
@@ -151,21 +163,28 @@ export default function ImageDescribeTool({ project }) {
     setRunning(true);
     setError(null);
     setDescription('');
+    setStrictInfo(null);
     try {
       const res = await fetch(`${API_URL}/llm/describe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image_path: imagePath, focus: focus.trim() || null, detailed }),
+        body: JSON.stringify({ image_path: imagePath, focus: focus.trim() || null, detailed, strict }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || `Request failed: ${res.status}`);
       setDescription(data.description || '');
+      setStrictInfo(data.strict ? {
+        kinds: data.focus_kinds || [],
+        excluded: data.excluded || [],
+        cleaned: data.cleaned || [],
+        warnings: data.warnings || [],
+      } : null);
     } catch (e) {
       setError(e.message);
     } finally {
       setRunning(false);
     }
-  }, [imagePath, running, focus, detailed]);
+  }, [imagePath, running, focus, detailed, strict]);
 
   const handleCopy = useCallback(async () => {
     if (!description) return;
@@ -181,6 +200,7 @@ export default function ImageDescribeTool({ project }) {
   const handleClear = useCallback(() => {
     setImagePath(null);
     setDescription('');
+    setStrictInfo(null);
     setError(null);
   }, []);
 
@@ -285,7 +305,7 @@ export default function ImageDescribeTool({ project }) {
             <span className="fuk-label">
               Focus on
               <span className="image-describe-focus-hint">
-                optional — concentrates the description on this; everything else is reduced to a brief aside
+                optional — concentrates the description on this (with Strict, describes only this)
               </span>
             </span>
             <div className="image-describe-focus-row">
@@ -341,6 +361,22 @@ export default function ImageDescribeTool({ project }) {
             </span>
           </label>
 
+          <label className="fuk-checkbox-group image-describe-detailed">
+            <input
+              type="checkbox"
+              className="fuk-checkbox"
+              checked={strict}
+              onChange={(e) => setStrict(e.target.checked)}
+              disabled={running}
+            />
+            <span className="fuk-checkbox-label">
+              Strict (tag-ready)
+              <span className="image-describe-focus-hint">
+                with a focus: describes only that element — no backdrop, no lighting, nothing another tag owns (a hair tag leaves out makeup, a face tag leaves out hair and eye colour)
+              </span>
+            </span>
+          </label>
+
           <button
             className="fuk-btn fuk-btn-primary fuk-btn-full image-describe-run"
             onClick={handleDescribe}
@@ -388,6 +424,20 @@ export default function ImageDescribeTool({ project }) {
               placeholder="Description will appear here. Select any span and click 'Tag selection' to save it as a prompt shorthand."
               spellCheck={false}
             />
+          )}
+
+          {strictInfo && !running && !error && (
+            <div className="image-describe-strict">
+              <span className="image-describe-focus-hint">
+                Strict · {strictInfo.kinds.join(', ')} — kept out: {strictInfo.excluded.join(', ') || 'nothing'}
+                {strictInfo.cleaned.length > 0 && ` · cleanup pass removed: ${strictInfo.cleaned.join(', ')}`}
+              </span>
+              {strictInfo.warnings.map(w => (
+                <span key={w.group} className="image-describe-strict-warning">
+                  Still mentions {w.label}: {w.matches.map(m => `“${m}”`).join(', ')}
+                </span>
+              ))}
+            </div>
           )}
         </div>
 
