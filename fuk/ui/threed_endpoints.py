@@ -1,8 +1,8 @@
 """
 3D Reconstruction API Endpoints
 
-Images in, proxy geometry out. Two tiers behind one endpoint: TRELLIS for a
-single image, VGGT for a multi-view set. The endpoint takes an arbitrary list
+Images in, proxy geometry out. Two tiers behind one endpoint: TRELLIS or
+TRELLIS.2 for a single image, VGGT for a multi-view set. The endpoint takes an arbitrary list
 of image paths, which is what lets the LoRA Dataset Builder's orbital views,
 a hand-picked selection, and (later) the Pi capture rig all feed the same
 route with no changes.
@@ -55,15 +55,23 @@ class ThreeDReconstructRequest(BaseModel):
     bg_luma: float = 0.62
     bg_sat: float = 0.10
 
-    # TRELLIS tuning
+    # TRELLIS and TRELLIS.2 tuning
     seed: int = 42
     steps: int = 12
     cfg_strength: float = 7.5
+    # Unset means the backend's own default: 1024 for TRELLIS, 2048 for
+    # TRELLIS.2, whose PBR maps need the extra resolution.
+    texture_size: Optional[int] = None
+
+    # TRELLIS only
     simplify: float = 0.95
-    texture_size: int = 1024
     # Hole filling renders the mesh from 1000 viewpoints; on a dense SLAT
     # mesh it dominates runtime. Off is the escape hatch for a slow run.
     fill_holes: bool = True
+
+    # TRELLIS.2 only
+    resolution: int = 1024                     # 512 | 1024 | 1536
+    decimation_target: int = 500_000           # faces after postprocessing
 
     vram_preset: Optional[str] = None
 
@@ -179,6 +187,8 @@ async def run_reconstruction(
             simplify=request.simplify,
             texture_size=request.texture_size,
             fill_holes=request.fill_holes,
+            resolution=request.resolution,
+            decimation_target=request.decimation_target,
         )
     except Exception as e:
         clear_vram(full=True)

@@ -1145,7 +1145,7 @@ export default function ModelManager() {
           {cat === 'threed' && (
             <div className="mm-sub mm-sub--card">
               <Info className="fuk-icon--sm" /> These acquire weights through
-              {' '}<code>install_trellis_env.sh</code> or on first use, so they have no
+              {' '}<code>install_trellis_env.sh</code> / <code>install_trellis2_env.sh</code> or on first use, so they have no
               download button here.
             </div>
           )}

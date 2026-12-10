@@ -198,7 +198,7 @@ cd FUK
 venv/bin/fuk dev    # or ./start.sh
 ```
 
-`setup.sh` keeps a checkout's config in the repo (`fuk/config`, `fuk/ui/data`), which is also what the RunPod image uses. Vendor pins live in `fuk/vendor_manifest.toml`; `fuk vendor status` checks them. `FUK_CUDA=cu126` picks the older CUDA build. The single-image 3D backend (TRELLIS, Linux only, about 18GB) is opt-in: `FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh`.
+`setup.sh` keeps a checkout's config in the repo (`fuk/config`, `fuk/ui/data`), which is also what the RunPod image uses. Vendor pins live in `fuk/vendor_manifest.toml`; `fuk vendor status` checks them. `FUK_CUDA=cu126` picks the older CUDA build. The single-image 3D backends are opt-in and Linux only: TRELLIS (about 18GB) with `FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh`, and TRELLIS.2 (PBR materials, needs a 24GB GPU and access to the gated DINOv3 weights on Hugging Face) with `FUK_INSTALL_TRELLIS2_ENV=1 ./setup.sh`.
 
 ---
 
@@ -525,7 +525,9 @@ All three are optional. A configuration with no restricted component in it —
 Qwen-Image for generation, Qwen-Image-Edit 2511 for editing, Wan for video, DA3
 for depth **and** normals, SAM2 for mattes, TRELLIS for 3D, Real-ESRGAN and
 SeedVR2 for upscaling, FILM for interpolation — covers the whole pipeline.
-Everything else in the stack is Apache 2.0, MIT, or BSD-3-Clause.
+Everything else in the stack is Apache 2.0, MIT, or BSD-3-Clause, except that
+TRELLIS.2 (MIT) loads Meta's DINOv3 encoder, whose own licence allows
+commercial use but gates the weights.
 
 FLUX.2-dev is carried as an *alternative* to Qwen-Image-Edit rather than as the
 primary editing path, so dropping it costs an option, not a capability.

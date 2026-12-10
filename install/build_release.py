@@ -42,8 +42,9 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=REPO / "release")
     ap.add_argument("--worktree", action="store_true",
                     help="include uncommitted and untracked (non-ignored) files — local tests")
-    ap.add_argument("--skip-vendor", nargs="*", default=["TRELLIS"],
-                    help="vendor trees to leave out (default: TRELLIS, Linux-only and optional)")
+    ap.add_argument("--skip-vendor", nargs="*", default=["TRELLIS", "TRELLIS2"],
+                    help="vendor trees to leave out (default: TRELLIS and TRELLIS2, "
+                         "Linux-only and optional)")
     args = ap.parse_args()
 
     dist = REPO / "fuk" / "ui" / "dist"

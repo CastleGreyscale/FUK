@@ -58,6 +58,17 @@ platforms = ["linux"]
 # (fuk/core/threed/install_trellis_env.sh). Absence is not a fault.
 optional = true
 
+[TRELLIS2]
+# TRELLIS.2-4B: single image to a PBR-textured mesh. Like TRELLIS it is
+# source-only with its own Linux-only env
+# (fuk/core/threed/install_trellis2_env.sh), which also builds o-voxel from
+# this tree. The only submodule is Eigen, for o-voxel.
+url = "https://github.com/microsoft/TRELLIS.2.git"
+sha = "75fbf0183001ed9876c8dbb35de6b68552ee08bd"  # main, 2026-06-05
+submodules = true
+platforms = ["linux"]
+optional = true
+
 [cuss]
 # Shared CUSS plumbing (paths, cuss.toml, doctor, config merge, SPA serving,
 # stylecheck, ui/base.css). DAMMIT pins the same repo: bump deliberately and

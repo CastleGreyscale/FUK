@@ -6,7 +6,7 @@ primary way to acquire and enable models. The script stays for headless runs.
 
 Two kinds of thing appear in the panel and they behave differently on purpose:
 
-  Tools    Ollama, SeedVR2, LTX SDR→HDR, TRELLIS, VGGT, SAM2, Depth-Anything-3.
+  Tools    Ollama, SeedVR2, LTX SDR→HDR, TRELLIS, TRELLIS.2, VGGT, SAM2, Depth-Anything-3.
            Status, green or red, exactly as they already report elsewhere in
            the app. They are installed by `fuk setup`, not from here, so the panel
            surfaces their existing availability checks and the hint each one
@@ -220,7 +220,8 @@ def _nand_refresh():
 
 # Pipelines whose entries are DiffSynth models with downloadable components.
 # threed entries are listed too, but their weights arrive through
-# install_trellis_env.sh or on first use, so they carry no components.
+# install_trellis_env.sh / install_trellis2_env.sh or on first use, so they
+# carry no components.
 _CATEGORY_BY_PIPELINE = {
     "qwen": "image",
     "flux2": "image",
@@ -429,7 +430,7 @@ def _model_status(models_root: Path, key: str, entry: dict,
             for mid in repos
         ],
         # threed entries have no components — their weights come from
-        # install_trellis_env.sh or on first use.
+        # the install_trellis*_env.sh scripts or on first use.
         "downloadable": bool(targets),
         "notes": entry.get("notes"),
         # Optional per-function LoRAs. Deliberately not folded into
@@ -862,6 +863,16 @@ def _tool_status(generation_backend, log) -> List[dict]:
         _trellis,
         docs_url="https://github.com/microsoft/TRELLIS")
 
+    def _trellis2():
+        from core.threed import trellis_backend
+        return trellis_backend.availability("trellis2")
+
+    add("trellis2", "TRELLIS.2 — single-image 3D, PBR",
+        "One image to a mesh with base colour, metallic and roughness maps. Needs 24 GB "
+        "and its own environment; its DINOv3 encoder is gated on Hugging Face.",
+        _trellis2,
+        docs_url="https://github.com/microsoft/TRELLIS.2")
+
     def _vggt():
         from core.threed import vggt_backend
         ok = vggt_backend.vendor_available()
@@ -1022,7 +1033,7 @@ def setup_model_manager_routes(
             raise HTTPException(
                 status_code=400,
                 detail=f"'{model_key}' has no downloadable components. "
-                       f"3D models acquire weights via install_trellis_env.sh or on first use.",
+                       f"3D models acquire weights via their install_trellis*_env.sh script or on first use.",
             )
 
         root = _models_root()

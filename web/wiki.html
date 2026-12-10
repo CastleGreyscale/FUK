@@ -1222,10 +1222,12 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     </thead>
                     <tbody>
                         <tr><td><strong>TRELLIS</strong></td><td>Single image</td><td>Textured GLB mesh with baked UVs</td><td>~12GB peak</td><td>~55s typical</td></tr>
+                        <tr><td><strong>TRELLIS.2</strong></td><td>Single image</td><td>GLB mesh with PBR maps: base colour, metallic, roughness</td><td>~3.3GB peak (low-VRAM mode)</td><td>~4.5 min at 1024 on a first run, which includes a one-time kernel compile</td></tr>
                         <tr><td><strong>VGGT</strong></td><td>1 to hundreds of images</td><td>GLB mesh + PLY point cloud + camera solve</td><td>~13GB peak</td><td>~10s inference</td></tr>
                     </tbody>
                 </table>
                 <p>TRELLIS decodes Structured 3D Latents into a mesh and bakes a texture onto it. VGGT is a single feed-forward transformer that returns camera parameters, dense depth and a 3D point cloud in one pass — no pairwise matching, no global bundle adjustment. Choose TRELLIS for a fast proxy from one image; choose VGGT when you have coverage.</p>
+                <p>TRELLIS.2 is the newer single-image model: 4B parameters, up to 1536³, and a real PBR material instead of a baked albedo, with metal and roughness in their own texture. Upstream asks for a 24GB card, but its low-VRAM mode keeps one stage on the GPU at a time, and a 1024 run peaked at 3.3GB on a 4090. It writes no PLY, because it has no Gaussian splat stage. Keep TRELLIS for smaller cards or when you want the splat.</p>
 
                 <h3>Image Count Guidance (VGGT)</h3>
                 <p>Angular spread matters more than raw count — clustered views give diminishing returns. The panel warns live as you add or remove views.</p>
@@ -1306,6 +1308,10 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>TRELLIS</td><td>Simplify</td><td>Share of faces removed during postprocessing</td></tr>
                         <tr><td>TRELLIS</td><td>Fill holes</td><td>Closes gaps by rendering the mesh from 1000 viewpoints. This is the slowest stage by far — turn it off first if a run is dragging.</td></tr>
                         <tr><td>TRELLIS</td><td>Texture size</td><td>Resolution of the baked texture (512 / 1024 / 2048)</td></tr>
+                        <tr><td>TRELLIS.2</td><td>Seed / Steps / Guidance</td><td>As TRELLIS. Guidance drives structure and shape; texture guidance stays at 1.0</td></tr>
+                        <tr><td>TRELLIS.2</td><td>Resolution</td><td>512³, 1024³ or 1536³. 1024 and 1536 sample shape at 512 first, then refine. 1536 is much slower</td></tr>
+                        <tr><td>TRELLIS.2</td><td>Face target</td><td>Faces left after postprocessing (50k–1M)</td></tr>
+                        <tr><td>TRELLIS.2</td><td>Texture size</td><td>Resolution of the base colour and metallic/roughness maps (1024 / 2048 / 4096)</td></tr>
                     </tbody>
                 </table>
                 <div class="wiki-note">
@@ -1316,6 +1322,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
 
                 <h3>Installation Note</h3>
                 <p>VGGT runs in FUK's main environment and needs no extra setup. TRELLIS requires CUDA extensions that conflict with FUK's PyTorch build, so it installs into its own isolated environment and runs as a subprocess — this keeps image and video generation safe from its dependencies. It is Linux only and needs a git checkout: run <code>FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh</code> (or <code>bash fuk/core/threed/install_trellis_env.sh</code>) once to build it. Until then TRELLIS shows as unavailable in the model list, with the missing pieces named; VGGT is unaffected.</p>
+                <p>TRELLIS.2 works the same way with its own environment: <code>FUK_INSTALL_TRELLIS2_ENV=1 ./setup.sh</code> or <code>bash fuk/core/threed/install_trellis2_env.sh</code>. One extra step: its image encoder, Meta's DINOv3, is gated on Hugging Face. Request access to <code>facebook/dinov3-vitl16-pretrain-lvd1689m</code> and run <code>hf auth login</code> first, or re-run the script once access is granted. Its background remover is swapped for the MIT BiRefNet, and an input with an alpha matte skips it.</p>
 
                 <details class="wiki-more">
                     <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">Capture Rig Path</span></summary>
@@ -2122,6 +2129,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>Ollama</td><td><a href="#describe-tag">Describe &amp; Tag</a> and the prompt LLM features</td></tr>
                         <tr><td>SeedVR2</td><td>Temporal video restoration in <a href="#postprocess-panel">Postprocess</a></td></tr>
                         <tr><td>TRELLIS</td><td>Single-image <a href="#threed-reconstruction">3D reconstruction</a></td></tr>
+                        <tr><td>TRELLIS.2</td><td>Single-image 3D with PBR materials</td></tr>
                         <tr><td>VGGT</td><td>Multi-view 3D reconstruction</td></tr>
                         <tr><td>SAM2</td><td>Mask and cryptomatte <a href="#preprocessors">preprocessors</a></td></tr>
                         <tr><td>SAM 3</td><td>Cryptomatte named-concepts mode in the <a href="#layers-panel">Layers Panel</a>. Gated — needs a token and approved access; has a download button</td></tr>
@@ -2533,10 +2541,11 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td><code>minimax_h3_control</code></td><td>Video</td><td>minimax_h3</td><td>on</td><td>Fun ControlNet-Union — canny / depth / hed / mlsd / pose video drives the structure. Needs the unpruned DiT, so it does not share weights with the two above</td></tr>
                         <tr><td><code>qwen_video_edit</code></td><td>Video</td><td>qwen_video_edit</td><td>on</td><td>Prompt-driven video-to-video editing at 360P. Weights carry no declared licence — research only</td></tr>
                         <tr><td><code>trellis</code></td><td>3D</td><td>threed</td><td>on</td><td>Single image to mesh — Structured 3D Latents</td></tr>
+                        <tr><td><code>trellis2</code></td><td>3D</td><td>threed</td><td>on</td><td>Single image to PBR mesh — TRELLIS.2-4B. <code>"backend": "trellis2"</code> picks its worker; <code>rembg_model</code> sets the background remover</td></tr>
                         <tr><td><code>vggt</code></td><td>3D</td><td>threed</td><td>on</td><td>Multi-view reconstruction, 1 to hundreds of images. CC-BY-NC weights</td></tr>
                     </tbody>
                 </table>
-                <p>The 3D entries carry no <code>components</code>: their weights arrive through <code>install_trellis_env.sh</code> or on first use, so the Model Manager lists them without a download button.</p>
+                <p>The 3D entries carry no <code>components</code>: their weights arrive through <code>install_trellis_env.sh</code> / <code>install_trellis2_env.sh</code> or on first use, so the Model Manager lists them without a download button.</p>
 
                 <h3>Deferred Models</h3>
                 <p>The <code>_deferred</code> key holds models that were considered and left out, each with the reason: T2V variants excluded as non-professional, SeedVR2 because it is not a DiffSynth pipeline at all (it runs through <code>fuk/core/seedvr2_backend.py</code>), and Wan S2V, Wan Control-Camera and Qwen Blockwise-ControlNet because each needs pipeline or UI work that has not been done. The values are one-line notes rather than model entries, so activating one means writing its entry against the fields above — not moving a block.</p>
@@ -3031,7 +3040,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>Depth</td><td>Depth-Anything-3 mono / metric / base (Apache 2.0)</td><td>DA3-LARGE / GIANT</td></tr>
                         <tr><td>Normals</td><td>DA3-derived normals (Apache 2.0)</td><td>—</td></tr>
                         <tr><td>Cryptomattes</td><td>SAM 2.1 (Apache 2.0), or SAM 3 for named concepts (SAM License — commercial use permitted)</td><td>—</td></tr>
-                        <tr><td>3D reconstruction</td><td>TRELLIS (MIT)</td><td>VGGT</td></tr>
+                        <tr><td>3D reconstruction</td><td>TRELLIS (MIT); TRELLIS.2 (MIT, loads the DINOv3 encoder: DINOv3 License, commercial use permitted)</td><td>VGGT</td></tr>
                         <tr><td>Upscaling</td><td>Real-ESRGAN (BSD-3), SeedVR2 (Apache 2.0)</td><td>—</td></tr>
                         <tr><td>Interpolation</td><td>FILM (Apache 2.0)</td><td>—</td></tr>
                     </tbody>

@@ -1,19 +1,23 @@
 """
-TRELLIS single-image reconstruction (Tier 1) — host side.
+TRELLIS single-image reconstruction (Tier 1): host side, for both TRELLIS
+(v1) and TRELLIS.2.
 
 Runs in FUK's main venv but executes nothing itself: it writes a job file,
-launches trellis_worker.py under the isolated environment's interpreter, and
-streams that subprocess's output into FUK's console panel.
+launches the variant's worker under that variant's isolated interpreter, and
+streams the subprocess's output into FUK's console panel.
 
-The isolation is deliberate. TRELLIS needs torch 2.6/cu126 plus spconv,
-nvdiffrast and diff_gaussian_rasterization; the main venv runs torch
-2.9/cu130 for Qwen and Wan. Installing one into the other breaks generation,
-so they stay apart and talk over a subprocess boundary.
+The isolation is deliberate. Both variants need torch 2.6/cu126 plus CUDA
+extensions (v1: spconv, nvdiffrast, diff_gaussian_rasterization; v2: CuMesh,
+FlexGEMM, o-voxel, nvdiffrast); the main venv runs torch 2.9/cu130 for Qwen
+and Wan. Installing one into the other breaks generation, so they stay apart
+and talk over a subprocess boundary.
 
-Set up the environment with:
-    bash fuk/core/threed/install_trellis_env.sh
+Set up an environment with:
+    bash fuk/core/threed/install_trellis_env.sh     (TRELLIS, ~18 GB)
+    bash fuk/core/threed/install_trellis2_env.sh    (TRELLIS.2)
 
-Source: https://github.com/microsoft/TRELLIS   (Microsoft, MIT)
+Sources: https://github.com/microsoft/TRELLIS     (Microsoft, MIT)
+         https://github.com/microsoft/TRELLIS.2   (Microsoft, MIT)
 """
 
 from __future__ import annotations
@@ -24,67 +28,184 @@ import sys
 import subprocess
 import threading
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .mesh_export import _log
 from .trellis_worker import RESULT_MARKER
 
-_VENDOR_DIR = Path(__file__).resolve().parent.parent.parent / "vendor"
-_TRELLIS_SRC = _VENDOR_DIR / "TRELLIS"
-_ENV_ROOT = _VENDOR_DIR / "TRELLIS_ENV"
-_ENV_PYTHON = _ENV_ROOT / "env" / "bin" / "python"
-# Written by install_trellis_env.sh only after every import the mesh path
-# needs has been verified inside the isolated env. An interpreter existing
-# proves nothing — a half-finished build leaves one behind.
-_READY_MARKER = _ENV_ROOT / "READY"
-_WORKER = Path(__file__).resolve().parent / "trellis_worker.py"
-
-INSTALL_HINT = "Run: bash fuk/core/threed/install_trellis_env.sh"
+_THREED_DIR = Path(__file__).resolve().parent
+_VENDOR_DIR = _THREED_DIR.parent.parent / "vendor"
 
 
-def env_python() -> Optional[Path]:
-    """Interpreter for the isolated environment, or None if not installed."""
-    override = os.environ.get("FUK_TRELLIS_PYTHON")
+@dataclass(frozen=True)
+class Variant:
+    """One TRELLIS generation: where its source, env and worker live."""
+    key: str                  # models.json "backend" value
+    label: str                # shown in logs and errors
+    src: Path                 # vendored source tree
+    package: str              # top-level package inside src
+    env_root: Path
+    worker: Path
+    install_script: str       # repo-relative, for hints
+    python_override: str      # env var that points at a different interpreter
+    default_weights: str
+    size: str                 # rough env size, for hints
+    setup_flag: str           # setup.sh opt-in variable
+    timeout: int
+    # (needle in worker output, progress fraction, label). Progress is coarse:
+    # each recognised milestone bumps the bar.
+    milestones: Tuple[Tuple[str, float, str], ...]
+
+    @property
+    def env_python(self) -> Path:
+        return self.env_root / "env" / "bin" / "python"
+
+    # Written by the install script only after every import the mesh path
+    # needs has been verified inside the isolated env. An interpreter existing
+    # proves nothing: a half-finished build leaves one behind.
+    @property
+    def ready_marker(self) -> Path:
+        return self.env_root / "READY"
+
+    @property
+    def install_hint(self) -> str:
+        return f"Run: bash {self.install_script}"
+
+
+VARIANTS: Dict[str, Variant] = {
+    "trellis": Variant(
+        key="trellis",
+        label="TRELLIS",
+        src=_VENDOR_DIR / "TRELLIS",
+        package="trellis",
+        env_root=_VENDOR_DIR / "TRELLIS_ENV",
+        worker=_THREED_DIR / "trellis_worker.py",
+        install_script="fuk/core/threed/install_trellis_env.sh",
+        python_override="FUK_TRELLIS_PYTHON",
+        default_weights="microsoft/TRELLIS-image-large",
+        size="~18 GB",
+        setup_flag="FUK_INSTALL_TRELLIS_ENV",
+        timeout=1800,
+        # Mesh postprocessing is the long tail: to_glb simplifies, fills holes
+        # with a 1000-view render pass and bakes a texture, which on a large
+        # SLAT mesh runs for minutes. Its tqdm output is relayed so the
+        # console keeps moving; without that this stage looks like a hang.
+        milestones=(
+            ("pipeline loaded", 0.30, "Weights loaded"),
+            ("running SLAT", 0.40, "Generating structured latents"),
+            ("generation complete", 0.60, "Decoding geometry"),
+            ("raw mesh:", 0.65, "Mesh decoded"),
+            ("postprocessing mesh", 0.70, "Postprocessing mesh (this is the slow part)"),
+            ("Simplifying", 0.75, "Simplifying mesh"),
+            ("Filling holes", 0.80, "Filling holes"),
+            ("Parametrizing", 0.86, "Unwrapping UVs"),
+            ("Baking texture", 0.90, "Baking texture"),
+            ("wrote mesh", 0.96, "Writing outputs"),
+        ),
+    ),
+    "trellis2": Variant(
+        key="trellis2",
+        label="TRELLIS.2",
+        src=_VENDOR_DIR / "TRELLIS2",
+        package="trellis2",
+        env_root=_VENDOR_DIR / "TRELLIS2_ENV",
+        worker=_THREED_DIR / "trellis2_worker.py",
+        install_script="fuk/core/threed/install_trellis2_env.sh",
+        python_override="FUK_TRELLIS2_PYTHON",
+        default_weights="microsoft/TRELLIS.2-4B",
+        size="~20 GB",
+        setup_flag="FUK_INSTALL_TRELLIS2_ENV",
+        # The 1536 cascade plus a 4K bake runs well past v1's worst case.
+        timeout=2700,
+        # The needles after "postprocessing mesh" are o_voxel.to_glb's own
+        # verbose prints.
+        milestones=(
+            ("pipeline loaded", 0.25, "Weights loaded"),
+            ("input:", 0.28, "Preparing input"),
+            ("sampling", 0.32, "Sampling sparse structure, shape and texture"),
+            ("generation complete", 0.60, "Decoding geometry"),
+            ("raw mesh:", 0.64, "Mesh decoded"),
+            ("postprocessing mesh", 0.66, "Postprocessing mesh"),
+            ("Cleaning mesh", 0.70, "Cleaning mesh"),
+            ("After remeshing", 0.76, "Remeshed"),
+            ("Parameterizing", 0.80, "Unwrapping UVs"),
+            ("Sampling attributes", 0.88, "Baking PBR textures"),
+            ("Finalizing mesh", 0.93, "Finalising mesh"),
+            ("wrote mesh", 0.96, "Writing outputs"),
+        ),
+    ),
+}
+
+# Back-compat for callers that predate TRELLIS.2.
+INSTALL_HINT = VARIANTS["trellis"].install_hint
+
+
+def variant(key: Optional[str] = None) -> Variant:
+    """The variant for a models.json "backend" value (default: v1)."""
+    key = key or "trellis"
+    if key not in VARIANTS:
+        raise ValueError(f"Unknown TRELLIS backend '{key}'. Known: {', '.join(VARIANTS)}")
+    return VARIANTS[key]
+
+
+def env_python(backend: Optional[str] = None) -> Optional[Path]:
+    """Interpreter for a variant's isolated environment, or None if not installed."""
+    v = variant(backend)
+    override = os.environ.get(v.python_override)
     if override and Path(override).exists():
         return Path(override)
-    return _ENV_PYTHON if _ENV_PYTHON.exists() else None
+    return v.env_python if v.env_python.exists() else None
 
 
-def availability() -> Dict[str, Any]:
-    """Report whether TRELLIS can run, and what's missing if it can't."""
+def availability(backend: Optional[str] = None) -> Dict[str, Any]:
+    """Report whether a variant can run, and what's missing if it can't."""
+    v = variant(backend)
+    src_rel = f"vendor/{v.src.name}"
+    env_rel = f"vendor/{v.env_root.name}/env"
     missing = []
-    if not (_TRELLIS_SRC / "trellis" / "pipelines").exists():
-        missing.append("TRELLIS source (vendor/TRELLIS)")
-    if env_python() is None:
-        missing.append("isolated environment (vendor/TRELLIS_ENV/env)")
-    elif not _READY_MARKER.exists() and not os.environ.get("FUK_TRELLIS_PYTHON"):
+    if not (v.src / v.package / "pipelines").exists():
+        missing.append(f"{v.label} source ({src_rel})")
+    if env_python(v.key) is None:
+        missing.append(f"isolated environment ({env_rel})")
+    elif not v.ready_marker.exists() and not os.environ.get(v.python_override):
         missing.append("CUDA extensions (environment built but incomplete)")
     return {
         "available": not missing,
         "missing": missing,
-        "hint": _install_hint() if missing else None,
+        "hint": _install_hint(v) if missing else None,
     }
 
 
-def _install_hint() -> str:
-    # Release installs don't ship the TRELLIS tree (Linux-only, optional, and
-    # its env is ~18 GB), so the script alone can't help there.
+def _install_hint(v: Variant) -> str:
+    # Release installs don't ship the TRELLIS trees (Linux-only, optional, and
+    # each env is ~20 GB), so the script alone can't help there.
     if sys.platform == "win32":
         return "Linux only. Multi-view 3D (VGGT) works on Windows."
-    if not (_TRELLIS_SRC / "trellis" / "pipelines").exists():
-        return ("Optional, Linux only (~18 GB). Needs a git checkout: "
-                "FUK_INSTALL_TRELLIS_ENV=1 ./setup.sh")
-    return INSTALL_HINT
+    if not (v.src / v.package / "pipelines").exists():
+        return (f"Optional, Linux only ({v.size}). Needs a git checkout: "
+                f"{v.setup_flag}=1 ./setup.sh")
+    return v.install_hint
 
 
-def resolve_weights(entry: dict) -> str:
+def resolve_weights(entry: dict, backend: Optional[str] = None) -> str:
     configured = entry.get("path")
     if configured:
         expanded = Path(configured).expanduser()
         if expanded.exists():
             return str(expanded)
-    return entry.get("model_id", "microsoft/TRELLIS-image-large")
+    return entry.get("model_id", variant(backend).default_weights)
+
+
+_TIMEOUT_ADVICE = {
+    "trellis": ("Mesh postprocessing is the usual cause: a dense SLAT mesh can spend "
+                "minutes filling holes. Turn off 'Fill holes' or raise 'Simplify', "
+                "then try again."),
+    "trellis2": ("The 1536 cascade and a 4096px bake are the slow settings. Drop "
+                 "the resolution to 1024, the texture to 2048 or the face target, "
+                 "then try again."),
+}
 
 
 def reconstruct(
@@ -92,20 +213,24 @@ def reconstruct(
     output_dir: Path,
     entry: dict,
     export_formats: List[str],
-    seed: int = 42,
-    steps: int = 12,
-    cfg_strength: float = 7.5,
-    simplify: float = 0.95,
-    texture_size: int = 1024,
-    fill_holes: bool = True,
+    backend: Optional[str] = None,
     progress_callback=None,
-    timeout: int = 1800,
+    timeout: Optional[int] = None,
+    **params: Any,
 ) -> Dict[str, Any]:
-    """Reconstruct a mesh from a single image via the isolated TRELLIS env."""
-    status = availability()
+    """Reconstruct a mesh from a single image via a variant's isolated env.
+
+    `params` go into the job file untouched (seed, steps, cfg_strength, …);
+    each worker reads the keys it understands, so the two variants can take
+    different settings without this function knowing about either.
+    """
+    v = variant(backend)
+    timeout = timeout or v.timeout
+    status = availability(v.key)
     if not status["available"]:
         raise RuntimeError(
-            "TRELLIS is not installed: " + ", ".join(status["missing"]) + f"\n  {INSTALL_HINT}"
+            f"{v.label} is not installed: " + ", ".join(status["missing"])
+            + f"\n  {status['hint'] or v.install_hint}"
         )
 
     output_dir = Path(output_dir)
@@ -114,53 +239,29 @@ def reconstruct(
     job = {
         "image": str(image),
         "output_dir": str(output_dir),
-        "weights": resolve_weights(entry),
-        "trellis_src": str(_TRELLIS_SRC),
+        "weights": resolve_weights(entry, v.key),
+        "trellis_src": str(v.src),
         "export_formats": export_formats,
-        "seed": seed,
-        "steps": steps,
-        "cfg_strength": cfg_strength,
-        "simplify": simplify,
-        "texture_size": texture_size,
-        "fill_holes": fill_holes,
+        **params,
     }
 
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
         json.dump(job, fh)
         job_path = Path(fh.name)
 
-    python = env_python()
-    _log(f"Launching TRELLIS worker under {python}")
+    python = env_python(v.key)
+    _log(f"Launching {v.label} worker under {python}")
     if progress_callback:
-        progress_callback(0.10, "Starting TRELLIS (isolated environment)")
+        progress_callback(0.10, f"Starting {v.label} (isolated environment)")
 
     result: Optional[Dict[str, Any]] = None
     tail: List[str] = []
     timed_out = False
 
-    # Progress is coarse — the worker's phases aren't individually
-    # instrumented, so each recognised milestone bumps the bar. Mesh
-    # postprocessing is the long tail: to_glb simplifies, fills holes with a
-    # 1000-view render pass and bakes a texture, which on a large SLAT mesh
-    # runs for minutes. Its tqdm output is relayed so the console keeps
-    # moving; without that this stage looks like a hang.
-    milestones = [
-        ("pipeline loaded", 0.30, "Weights loaded"),
-        ("running SLAT", 0.40, "Generating structured latents"),
-        ("generation complete", 0.60, "Decoding geometry"),
-        ("raw mesh:", 0.65, "Mesh decoded"),
-        ("postprocessing mesh", 0.70, "Postprocessing mesh (this is the slow part)"),
-        ("Simplifying", 0.75, "Simplifying mesh"),
-        ("Filling holes", 0.80, "Filling holes"),
-        ("Parametrizing", 0.86, "Unwrapping UVs"),
-        ("Baking texture", 0.90, "Baking texture"),
-        ("wrote mesh", 0.96, "Writing outputs"),
-    ]
-
     process = None
     try:
         process = subprocess.Popen(
-            [str(python), str(_WORKER), str(job_path)],
+            [str(python), str(v.worker), str(job_path)],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -168,8 +269,8 @@ def reconstruct(
             # The worker must not inherit the main venv's paths, or it will
             # import torch 2.9 from site-packages and fail on the extensions.
             env={
-                **{k: v for k, v in os.environ.items()
-                   if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")},
+                **{key: val for key, val in os.environ.items()
+                   if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")},
                 "PYTHONUNBUFFERED": "1",
             },
         )
@@ -181,7 +282,7 @@ def reconstruct(
         def _kill_on_timeout():
             nonlocal timed_out
             timed_out = True
-            _log(f"TRELLIS worker exceeded {timeout}s — terminating", "error")
+            _log(f"{v.label} worker exceeded {timeout}s — terminating", "error")
             try:
                 process.kill()
             except Exception:
@@ -205,7 +306,7 @@ def reconstruct(
                 tail.append(line)
                 del tail[:-40]
                 if progress_callback:
-                    for needle, value, label in milestones:
+                    for needle, value, label in v.milestones:
                         if needle in line:
                             progress_callback(value, label)
                             break
@@ -220,16 +321,14 @@ def reconstruct(
 
     if timed_out:
         raise RuntimeError(
-            f"TRELLIS timed out after {timeout}s.\n"
-            f"Mesh postprocessing is the usual cause — a dense SLAT mesh can spend "
-            f"minutes filling holes. Turn off 'Fill holes' or raise 'Simplify', "
-            f"then try again.\n" + "\n".join(tail[-10:])
+            f"{v.label} timed out after {timeout}s.\n{_TIMEOUT_ADVICE[v.key]}\n"
+            + "\n".join(tail[-10:])
         )
     if code != 0:
         detail = "\n".join(tail[-15:])
-        raise RuntimeError(f"TRELLIS worker exited with code {code}\n{detail}")
+        raise RuntimeError(f"{v.label} worker exited with code {code}\n{detail}")
     if result is None:
-        raise RuntimeError("TRELLIS worker produced no result")
+        raise RuntimeError(f"{v.label} worker produced no result")
 
     result.setdefault("input_count", 1)
     result.setdefault("point_count", 0)

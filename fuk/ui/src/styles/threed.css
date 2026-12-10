@@ -310,6 +310,12 @@
   color: var(--color-text-muted);
 }
 
+/* A format the selected model cannot write (TRELLIS.2 has no PLY). */
+.threed-format-row label.threed-format--unsupported {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .threed-format-hint {
   font-size: var(--font-size-xs);
   line-height: 1.4;

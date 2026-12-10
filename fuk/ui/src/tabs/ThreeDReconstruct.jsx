@@ -1,7 +1,7 @@
 /**
  * 3D Reconstruct — Utilities sub-tab
  *
- * Images in, proxy geometry out. Two tiers: TRELLIS for a single image,
+ * Images in, proxy geometry out. Two tiers: TRELLIS or TRELLIS.2 for a single image,
  * VGGT for a multi-view set. The first-class input is the LoRA Dataset
  * Builder's orbital views — synthetic multi-view → 3D is the workflow this
  * exists for.
@@ -48,13 +48,19 @@ const DEFAULT_SETTINGS = {
   max_points: 500000,
   remove_background: 'auto',
   bg_luma: 0.62,
-  // TRELLIS
+  // TRELLIS and TRELLIS.2
   seed: 42,
   steps: 12,
   cfg_strength: 7.5,
+  // TRELLIS
   simplify: 0.95,
   texture_size: 1024,
   fill_holes: true,
+  // TRELLIS.2. Its texture size is kept apart from v1's because the useful
+  // range differs: v1 bakes albedo only, v2 bakes three PBR maps.
+  resolution: 1024,
+  decimation_target: 500000,
+  pbr_texture_size: 2048,
 };
 
 // Filmstrip column width. Wide enough for two thumbnail columns by default.
@@ -71,7 +77,7 @@ const DEFAULT_THUMB_SIZE = 74;
 // but below six views VGGT has too little to work with for a clean surface.
 function coverageAdvice(count) {
   if (count === 0)  return null;
-  if (count < 4)    return { level: 'error',   text: `${count} image${count === 1 ? '' : 's'} — too few for multi-view. Use TRELLIS for a single image.` };
+  if (count < 4)    return { level: 'error',   text: `${count} image${count === 1 ? '' : 's'} — too few for multi-view. Use TRELLIS or TRELLIS.2 for a single image.` };
   if (count < 6)    return { level: 'warning', text: `${count} images — rough proxy only. 8–12 recommended for a clean mesh.` };
   if (count < 8)    return { level: 'warning', text: `${count} images — usable, but 8–12 gives noticeably better geometry.` };
   if (count < 16)   return { level: 'ok',      text: `${count} images — solid object reconstruction.` };
@@ -152,6 +158,11 @@ export default function ThreeDReconstruct({ config, project }) {
   const error = genError || localError;
   const activeModel = models[settings.model];
   const isSingleImage = activeModel?.type === 'single_image';
+  const isTrellis2 = activeModel?.backend === 'trellis2';
+  const modelName = activeModel?.name ?? 'This model';
+  // Formats the model can write at all; TRELLIS.2 has no splat, so no PLY.
+  // Before the list loads, assume everything so nothing flickers off.
+  const supports = activeModel?.supports ?? ['glb', 'ply', 'obj'];
 
   // --- Load model availability + dataset list -------------------------------
   useEffect(() => {
@@ -211,13 +222,15 @@ export default function ThreeDReconstruct({ config, project }) {
     setExcluded((prev) => new Set(inputImages.filter((p) => !prev.has(p))));
   }, [inputImages]);
 
+  // The checkboxes keep their state when a model can't use them, so switching
+  // back restores the choice; only the formats this model supports are sent.
   const exportFormats = useMemo(() => {
     const formats = [];
     if (settings.export_glb) formats.push('glb');
     if (settings.export_ply) formats.push('ply');
     if (settings.export_obj) formats.push('obj');
-    return formats;
-  }, [settings.export_glb, settings.export_ply, settings.export_obj]);
+    return formats.filter((format) => supports.includes(format));
+  }, [settings.export_glb, settings.export_ply, settings.export_obj, supports]);
 
   // --- Input pickers --------------------------------------------------------
   const handleBrowseFiles = useCallback(async () => {
@@ -282,7 +295,7 @@ export default function ThreeDReconstruct({ config, project }) {
     if (isSingleImage && dataset.image_count > 1) update({ model: 'vggt' });
   };
 
-  // --- Drag-drop from the history panel (TRELLIS only) ----------------------
+  // --- Drag-drop from the history panel (single-image tier only) ------------
   // TRELLIS takes exactly one image, so a dropped generation is the entire
   // input and replaces whatever was loaded. VGGT wants a coherent multi-view
   // set of one subject — dropping a single unrelated frame into it only ever
@@ -315,7 +328,7 @@ export default function ThreeDReconstruct({ config, project }) {
 
     // Video entries thumbnail as a frame but their path is a clip.
     if (generation.type === 'video' || generation.type === 'interpolate') {
-      setLocalError('That is a video — TRELLIS needs a single still image');
+      setLocalError('That is a video — single-image 3D needs a still image');
       return;
     }
 
@@ -375,8 +388,10 @@ export default function ThreeDReconstruct({ config, project }) {
         steps: Number(settings.steps),
         cfg_strength: Number(settings.cfg_strength),
         simplify: Number(settings.simplify),
-        texture_size: Number(settings.texture_size),
+        texture_size: Number(isTrellis2 ? (settings.pbr_texture_size ?? 2048) : settings.texture_size),
         fill_holes: settings.fill_holes !== false,
+        resolution: Number(settings.resolution ?? 1024),
+        decimation_target: Number(settings.decimation_target ?? 500000),
       };
       const data = await startTask('threed_reconstruct', payload);
       startGeneration(data.generation_id);
@@ -485,8 +500,8 @@ export default function ThreeDReconstruct({ config, project }) {
             <div className={`threed-drag-overlay threed-drag-overlay--${dragState}`}>
               <span>
                 {dragState === 'ok'
-                  ? 'Drop to use as the TRELLIS input'
-                  : 'History drop is TRELLIS only — VGGT needs a full view set'}
+                  ? `Drop to use as the ${modelName} input`
+                  : 'History drop is single-image only — VGGT needs a full view set'}
               </span>
             </div>
           )}
@@ -543,14 +558,18 @@ export default function ThreeDReconstruct({ config, project }) {
               />
               GLB <span className="threed-format-note">mesh</span>
             </label>
-            <label>
+            <label
+              className={supports.includes('ply') ? undefined : 'threed-format--unsupported'}
+              title={supports.includes('ply') ? undefined : `${modelName} has no splat or point output`}
+            >
               <input
                 type="checkbox" className="fuk-checkbox"
-                checked={settings.export_ply}
+                checked={settings.export_ply && supports.includes('ply')}
+                disabled={!supports.includes('ply')}
                 onChange={(e) => update({ export_ply: e.target.checked })}
               />
               PLY <span className="threed-format-note">
-                {isSingleImage ? 'gaussian splat' : 'point cloud'}
+                {!supports.includes('ply') ? 'n/a' : isSingleImage ? 'gaussian splat' : 'point cloud'}
               </span>
             </label>
             <label>
@@ -565,7 +584,7 @@ export default function ThreeDReconstruct({ config, project }) {
 
           {/* Both tiers write pointcloud.ply, but only VGGT's is a point
               cloud — TRELLIS reuses the filename for its splat. */}
-          {settings.export_ply && isSingleImage && (
+          {settings.export_ply && isSingleImage && supports.includes('ply') && (
             <div className="threed-format-hint">
               TRELLIS writes a 3D Gaussian Splatting PLY, not a point cloud.
               The preview can only show its centre points — open it in a splat
@@ -580,7 +599,7 @@ export default function ThreeDReconstruct({ config, project }) {
             className="threed-advanced-toggle"
             onClick={() => setShowAdvanced((v) => !v)}
           >
-            {showAdvanced ? '▾' : '▸'} Advanced — {isSingleImage ? 'TRELLIS' : 'VGGT'}
+            {showAdvanced ? '▾' : '▸'} Advanced — {activeModel?.name ?? (isSingleImage ? 'TRELLIS' : 'VGGT')}
           </button>
 
           {showAdvanced && !isSingleImage && (
@@ -692,38 +711,79 @@ export default function ThreeDReconstruct({ config, project }) {
                   onChange={(e) => update({ cfg_strength: Number(e.target.value) })}
                 />
               </label>
-              <label className="threed-field">
-                <span>Simplify: remove {Math.round(settings.simplify * 100)}% of faces</span>
-                <input
-                  type="range" className="fuk-slider" min="0" max="0.98" step="0.01"
-                  value={settings.simplify}
-                  onChange={(e) => update({ simplify: Number(e.target.value) })}
-                />
-              </label>
-              {/* to_glb fills holes by rendering the mesh from 1000
-                  viewpoints. On a dense SLAT mesh that stage, not sampling,
-                  is what makes a run take minutes. */}
-              <label className="threed-field threed-field--row">
-                <input
-                  type="checkbox" className="fuk-checkbox"
-                  checked={settings.fill_holes !== false}
-                  onChange={(e) => update({ fill_holes: e.target.checked })}
-                />
-                <span>Fill holes — slow on dense meshes</span>
-              </label>
+              {isTrellis2 ? (
+                <>
+                  {/* The cascades sample shape at 512 first, then refine to
+                      the target. 1536 is markedly slower and heavier. */}
+                  <label className="threed-field">
+                    <span>Resolution</span>
+                    <select
+                      className="fuk-select"
+                      value={settings.resolution ?? 1024}
+                      onChange={(e) => update({ resolution: Number(e.target.value) })}
+                    >
+                      <option value={512}>512³ (fast)</option>
+                      <option value={1024}>1024³</option>
+                      <option value={1536}>1536³ (slow)</option>
+                    </select>
+                  </label>
+                  <label className="threed-field">
+                    <span>Face target: {Number(settings.decimation_target ?? 500000).toLocaleString()}</span>
+                    <input
+                      type="range" className="fuk-slider" min="50000" max="1000000" step="10000"
+                      value={settings.decimation_target ?? 500000}
+                      onChange={(e) => update({ decimation_target: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="threed-field">
+                    <span>Texture size (base colour, metallic, roughness)</span>
+                    <select
+                      className="fuk-select"
+                      value={settings.pbr_texture_size ?? 2048}
+                      onChange={(e) => update({ pbr_texture_size: Number(e.target.value) })}
+                    >
+                      {[1024, 2048, 4096].map((size) => (
+                        <option key={size} value={size}>{size}px</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : (
+                <>
+                <label className="threed-field">
+                  <span>Simplify: remove {Math.round(settings.simplify * 100)}% of faces</span>
+                  <input
+                    type="range" className="fuk-slider" min="0" max="0.98" step="0.01"
+                    value={settings.simplify}
+                    onChange={(e) => update({ simplify: Number(e.target.value) })}
+                  />
+                </label>
+                {/* to_glb fills holes by rendering the mesh from 1000
+                    viewpoints. On a dense SLAT mesh that stage, not sampling,
+                    is what makes a run take minutes. */}
+                <label className="threed-field threed-field--row">
+                  <input
+                    type="checkbox" className="fuk-checkbox"
+                    checked={settings.fill_holes !== false}
+                    onChange={(e) => update({ fill_holes: e.target.checked })}
+                  />
+                  <span>Fill holes — slow on dense meshes</span>
+                </label>
 
-              <label className="threed-field">
-                <span>Texture size</span>
-                <select
-                  className="fuk-select"
-                  value={settings.texture_size}
-                  onChange={(e) => update({ texture_size: Number(e.target.value) })}
-                >
-                  {[512, 1024, 2048].map((size) => (
-                    <option key={size} value={size}>{size}px</option>
-                  ))}
-                </select>
-              </label>
+                <label className="threed-field">
+                  <span>Texture size</span>
+                  <select
+                    className="fuk-select"
+                    value={settings.texture_size}
+                    onChange={(e) => update({ texture_size: Number(e.target.value) })}
+                  >
+                    {[512, 1024, 2048].map((size) => (
+                      <option key={size} value={size}>{size}px</option>
+                    ))}
+                  </select>
+                </label>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -788,7 +848,7 @@ export default function ThreeDReconstruct({ config, project }) {
 
           {isSingleImage && activeImages.length > 1 && (
             <div className="threed-strip-note">
-              TRELLIS uses the first active view
+              {modelName} uses the first active view
             </div>
           )}
 

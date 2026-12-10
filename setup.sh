@@ -13,6 +13,7 @@
 #   FUK_VENV=venv            environment folder (default: venv, as before)
 #   FUK_CUDA=cu126           torch build for drivers < 580 (FUK_TORCH_INDEX also accepted)
 #   FUK_INSTALL_TRELLIS_ENV=1  also build the ~18 GB TRELLIS env (Linux, optional)
+#   FUK_INSTALL_TRELLIS2_ENV=1 also build the ~20 GB TRELLIS.2 env (Linux, optional)
 # Extra arguments go to `fuk setup` (e.g. --models-dir /data/models --no-tools).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -65,6 +66,10 @@ fi
 if [ "${FUK_INSTALL_TRELLIS_ENV:-0}" = "1" ] && [ ! -f fuk/vendor/TRELLIS_ENV/READY ]; then
     echo "→ Building the TRELLIS environment (~18 GB)"
     bash fuk/core/threed/install_trellis_env.sh || echo "⚠  TRELLIS env incomplete — single-image 3D stays unavailable."
+fi
+if [ "${FUK_INSTALL_TRELLIS2_ENV:-0}" = "1" ] && [ ! -f fuk/vendor/TRELLIS2_ENV/READY ]; then
+    echo "→ Building the TRELLIS.2 environment (~20 GB)"
+    bash fuk/core/threed/install_trellis2_env.sh || echo "⚠  TRELLIS.2 env incomplete — it stays unavailable (exit 2 means only the weights are missing)."
 fi
 
 echo ""

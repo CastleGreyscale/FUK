@@ -43,6 +43,7 @@ def run_checks(*, gpu: bool = True) -> list[d.Result]:
         check_video_encoder,
         check_realesrgan,
         check_trellis,
+        check_trellis2,
         lambda: d.check_port(port()),
         lambda: d.check_ollama(ollama_host()),
     ]
@@ -248,3 +249,13 @@ def check_trellis() -> d.Result:
     return d.Result("fuk.trellis", "3D", d.SKIP,
                     "TRELLIS environment not built (optional, ~18 GB)",
                     fix="bash fuk/core/threed/install_trellis_env.sh")
+
+
+def check_trellis2() -> d.Result:
+    if sys.platform == "win32":
+        return d.Result("fuk.trellis2", "3D", d.SKIP, "TRELLIS.2 single-image 3D: Linux only")
+    if (paths.VENDOR_DIR / "TRELLIS2_ENV" / "READY").is_file():
+        return d.Result("fuk.trellis2", "3D", d.PASS, "TRELLIS.2 environment built")
+    return d.Result("fuk.trellis2", "3D", d.SKIP,
+                    "TRELLIS.2 environment not built (optional, ~20 GB, 24 GB GPU)",
+                    fix="bash fuk/core/threed/install_trellis2_env.sh")
