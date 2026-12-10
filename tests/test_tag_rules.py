@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fuk" / "ui"))
 
-import tag_rules as tr  # noqa: E402
+import tag_rules as tr
 
 
 def test_focus_classification():
