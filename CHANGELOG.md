@@ -5,6 +5,19 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **Strict (tag-ready) describe.** With a focus set, Describe & Tag now describes only that element, the way a tag needs it. It works out what kind of tag the focus is (face, eyes, iris, hair, skin, makeup, expression, pose, wardrobe, lighting, setting, camera, colour, or a prop/subject) and leaves out what other tags or the scene supply. No subject tag gets a backdrop or lighting, so it won't pull a studio look into every scene. A face tag leaves out hair, makeup, eye colour and freckles. A lighting tag describes only the light, not the head angle, skin or hair. If anything excluded slips through, a quick text-only pass removes it, and anything left is listed under the result. On by default; untick **Strict** for the old behaviour. New focus chips: Face, Eyes, Hair, Skin, Makeup, Expression, Pose.
+- **Prompt length readout.** The prompt panel counts text-encoder tokens against the selected model's limits. It warns past the length the model was trained on (Qwen-Image: 512) and past the point where the pipeline silently drops the rest (FLUX.2, Krea 2, Wan: about 500).
+- **Two-stage control options.** For control runs over the pixel budget:
+  - **Drop control LoRA for the full-res refine** (on by default) takes the Control-Union LoRA off for the full-resolution refine, so it stops pulling skin and faces toward the older model's look.
+  - **Apply my LoRAs in the refine only** (off by default) holds style and character LoRAs out of stage 1, so they can't drown out the pose.
+  - **Refine Strength** is now kept between 0.05 and 0.95.
+
+  The Blender add-on sends all three.
+
+### Fixed
+- Blender depth passes for control are normalised as inverse depth, which matches the depth estimators the control model was trained on. A distant ground plane no longer flattens everything near the camera into near-white.
+
 ## [0.1.5] - 2026-12-09
 
 ### Added
