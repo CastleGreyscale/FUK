@@ -828,6 +828,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
           ))}
           disabled={generating}
           model={formData.model}
+          modelPipeline={getSelectedModel(formData.model)?.pipeline}
           loras={effectiveLoras}
           mode="image"
           framing={formData.framing}

@@ -621,3 +621,34 @@
 .prompt-panel-size-slider {
   width: 64px;
 }
+
+/* Length readout (PromptLengthReadout in PromptPanel.jsx): under the prompt,
+ * and beside the Negative label. */
+.prompt-panel-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  margin-top: calc(-1 * var(--spacing-2xs, 2px));
+}
+.prompt-panel-meta--neg {
+  justify-content: space-between;
+  margin-top: 0;
+}
+.prompt-length {
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  cursor: default;
+}
+.prompt-length-icon {
+  margin-right: 0.3em;
+}
+.prompt-length--near,
+.prompt-length--long {
+  color: var(--color-warning, #d8a05a);
+}
+.prompt-length--over {
+  color: var(--color-error-400, #e06c6c);
+}

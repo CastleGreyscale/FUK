@@ -5,6 +5,7 @@ import { resolvePromptPreview } from '../utils/storyboardApi';
 import MarkerTextarea from './MarkerTextarea';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { uiDefault } from '../utils/uiDefaults';
+import { assessPromptLength } from '../utils/promptLimits';
 
 // Prompt text size (px). The rest of the UI is deliberately small; prompts are
 // what you read and edit closely, so they get their own size. Default comes
@@ -19,6 +20,7 @@ export default function PromptPanel({
   onChange,
   disabled,
   model,
+  modelPipeline,   // models.json `pipeline` of `model`: picks the length limit
   loras,
   mode = 'image',
   framing,
@@ -106,10 +108,12 @@ export default function PromptPanel({
     };
   }, []);
 
-  // Debounced resolve while focused. Cancel in-flight results on unmount / dep
-  // change so a slow response can't clobber a newer edit.
+  // Debounced resolve. It runs focused or not: the popup only shows while
+  // typing, but the length readout counts the resolved text, which changes
+  // too when Expand, a history load or a storyboard shot rewrites the prompt.
+  // Cancel in-flight results on unmount / dep change so a slow response can't
+  // clobber a newer edit.
   useEffect(() => {
-    if (!promptFocused) return;
     const text = prompt || '';
     if (!text.trim()) {
       setExpandedPreview(null);
@@ -122,7 +126,7 @@ export default function PromptPanel({
         .catch(() => { if (!cancelled) setExpandedPreview(null); });
     }, 250);
     return () => { cancelled = true; clearTimeout(id); };
-  }, [prompt, promptFocused, model, activeLoraKey, framing, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prompt, model, activeLoraKey, framing, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Framing only does anything for a marker that has variants, so the control
   // stays out of the way until one does (or a saved shot already carries one).
@@ -206,6 +210,17 @@ export default function PromptPanel({
   const expandedText = expandedPreview?.resolved?.trim() || '';
   const showExpanded = promptFocused && expandedText.length > 0
     && expandedText !== (prompt || '').trim();
+
+  // Length readout. Count what the encoder will get: the resolved text
+  // (markers expanded, mood appended) once it's in, the typed text until then.
+  const promptLength = useMemo(
+    () => assessPromptLength(expandedText || prompt || '', modelPipeline),
+    [expandedText, prompt, modelPipeline],
+  );
+  const negLength = useMemo(
+    () => assessPromptLength(negativePrompt || '', modelPipeline),
+    [negativePrompt, modelPipeline],
+  );
 
   // Group tokens by category for the slot picker. The category list comes
   // from prompt_tag_categories.json so the user can edit / extend it from
@@ -359,6 +374,11 @@ export default function PromptPanel({
             tokens={tokens}
           />
         </div>
+        {promptLength.chars > 0 && (
+          <div className="prompt-panel-meta">
+            <PromptLengthReadout length={promptLength} resolved={expandedText.length > 0} />
+          </div>
+        )}
         {styleChips.length > 0 && (
           <StyleChipTray chips={styleChips} onRemove={removeStyleChip} onClear={() => setStyleChips([])} />
         )}
@@ -376,7 +396,10 @@ export default function PromptPanel({
             >×</button>
           </div>
         )}
-        <label className="prompt-panel-neg-label">Negative</label>
+        <div className="prompt-panel-meta prompt-panel-meta--neg">
+          <label className="prompt-panel-neg-label">Negative</label>
+          <PromptLengthReadout length={negLength} />
+        </div>
         <MarkerTextarea
           ref={negRef}
           className="fuk-textarea prompt-panel-textarea"
@@ -390,6 +413,31 @@ export default function PromptPanel({
         />
       </div>
     </div>
+  );
+}
+
+// "1,234 chars · ~309 / 512 tok", tinted amber past the training length or
+// near the cap and red past the cap; the tooltip says what that means. Empty
+// text shows nothing.
+function PromptLengthReadout({ length, resolved = false }) {
+  const { chars, tokens, limit, level, message } = length;
+  if (chars === 0) return null;
+  // Out of the training length the cap is what matters, so show that instead.
+  const shownLimit = limit && (level === 'over' || !limit.trained ? limit.max : limit.trained);
+  const tokText = limit ? `~${tokens} / ${shownLimit} tok` : `~${tokens} tok`;
+  const title = [
+    message,
+    resolved ? 'Counts the expanded prompt (#markers and mood included).' : null,
+    limit
+      ? `${limit.label}: ${limit.trained ? `trained on ${limit.trained} tokens, ` : ''}keeps ${limit.max}.`
+      : null,
+    'Tokens estimated at ~4 characters each.',
+  ].filter(Boolean).join('\n');
+  return (
+    <span className={`prompt-length prompt-length--${level}`} title={title}>
+      {level !== 'ok' && <span className="prompt-length-icon" aria-hidden="true">⚠</span>}
+      {chars.toLocaleString()} chars · {tokText}
+    </span>
   );
 }
 
