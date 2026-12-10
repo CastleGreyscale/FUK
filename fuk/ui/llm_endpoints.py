@@ -28,6 +28,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 import tag_history as th
+import tag_rules as tr
 
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
@@ -116,6 +117,36 @@ DESCRIBE_FOCUS_VIDEO_SYSTEM = (
     + DESCRIBE_NO_FRAME_RULE
 )
 
+# Strict focus — for descriptions that become prompt tags. The {rules} block comes
+# from tag_rules.strict_rules(): what to cover for this kind of element and which
+# other categories (lighting, backdrop, hair, makeup …) to leave out, so the tag
+# doesn't drag its own light or surroundings into every scene it is used in.
+DESCRIBE_FOCUS_STRICT_SYSTEM = (
+    "You are a visual description assistant for a VFX production pipeline, "
+    "writing with the precision of a costume, makeup or props department "
+    "breakdown.\n\n"
+    "Describe only this element:\n"
+    "  \"{focus}\"\n\n"
+    "{rules}\n\n"
+    "If the element is not visible, say so in one sentence instead of inventing it. "
+    "Avoid vague qualitative adjectives (\"beautiful\", \"stunning\"). Write in "
+    "present tense. {length} No preamble.\n\n"
+    + DESCRIBE_NO_FRAME_RULE
+)
+
+DESCRIBE_FOCUS_STRICT_VIDEO_SYSTEM = (
+    "You are a visual description assistant for a VFX production pipeline. You are "
+    "given several stills sampled evenly across a short video clip, ordered from "
+    "earliest to latest, and treat them as one continuous shot.\n\n"
+    "Describe only this element:\n"
+    "  \"{focus}\"\n\n"
+    "{rules}\n\n"
+    "If the element is not visible, say so in one sentence instead of inventing it. "
+    "Avoid vague qualitative adjectives. Write in present tense. {length} No "
+    "preamble.\n\n"
+    + DESCRIBE_NO_FRAME_RULE
+)
+
 EXPAND_SYSTEM_BASE = (
     "You are a prompt engineer for an AI media generation pipeline used in "
     "professional VFX and animation production. Your job is to refine the "
@@ -197,6 +228,7 @@ class DescribeRequest(BaseModel):
     max_size: Optional[int] = None   # None → per-mode default below
     focus: Optional[str] = None
     detailed: bool = False
+    strict: bool = True              # with a focus: tag-ready, other categories kept out
 
 
 # ---------------------------------------------------------------------------
@@ -478,6 +510,7 @@ def ollama_chat(
     options: Optional[dict] = None,
     keep_alive=0,
     timeout: float = REQUEST_TIMEOUT,
+    think: Optional[bool] = None,
 ) -> str:
     """One non-streaming /api/chat call; returns the reply with any <think> block
     stripped (possibly empty — the caller decides whether that is an error).
@@ -486,6 +519,9 @@ def ollama_chat(
     is the primary VRAM tenant. A batch caller such as the LoRA captioner passes
     a duration instead, so the model is not reloaded for every image, and calls
     ollama_unload() once at the end.
+
+    think=False turns off a thinking model's reasoning pass (omitted: the model's
+    default) — for mechanical text edits, where reasoning only costs time.
     """
     model = model or LLM_MODEL
     payload = {
@@ -495,6 +531,8 @@ def ollama_chat(
         "keep_alive": keep_alive,
         "options": options or {},
     }
+    if think is not None:
+        payload["think"] = think
     try:
         r = requests.post(f"{OLLAMA_HOST}/api/chat", json=payload, timeout=timeout)
     except requests.Timeout:
@@ -1395,11 +1433,22 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             timeout *= 2   # longer answer + bigger image
         focus = (request.focus or "").strip()
         lengths = DESCRIBE_LENGTH[detailed]
+        strict = bool(focus) and request.strict
+        kinds = tr.focus_kinds(focus) if strict else []
+        groups = tr.excluded_groups(kinds) if strict else []
 
         try:
             if is_video:
                 images = _sample_video_frames(image_path, VIDEO_FRAME_COUNT, max_size)
-                if focus:
+                if strict:
+                    system_prompt = DESCRIBE_FOCUS_STRICT_VIDEO_SYSTEM.format(
+                        focus=focus, rules=tr.strict_rules(kinds),
+                        length=lengths["video_focus"])
+                    user_text = (
+                        f"{len(images)} stills from a short clip, ordered earliest to latest. "
+                        f"Describe only: {focus}"
+                    )
+                elif focus:
                     system_prompt = DESCRIBE_FOCUS_VIDEO_SYSTEM.format(
                         focus=focus, length=lengths["video_focus"])
                     user_text = (
@@ -1414,7 +1463,12 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
                     )
             else:
                 images = [_encode_image_for_describe(image_path, max_size)]
-                if focus:
+                if strict:
+                    system_prompt = DESCRIBE_FOCUS_STRICT_SYSTEM.format(
+                        focus=focus, rules=tr.strict_rules(kinds),
+                        length=lengths["image_focus"])
+                    user_text = f"Describe only: {focus}"
+                elif focus:
                     system_prompt = DESCRIBE_FOCUS_SYSTEM.format(
                         focus=focus, length=lengths["image_focus"])
                     user_text = f"Describe this image, concentrating on: {focus}"
@@ -1456,6 +1510,33 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
         if not content:
             raise HTTPException(status_code=502, detail="LLM returned empty response")
 
+        # Strict: a small VLM doesn't always obey the exclusions, so lint the result
+        # and, if anything from an excluded category slipped in, run one text-only
+        # pass that strips it. Whatever survives is returned as warnings.
+        cleaned_out: List[str] = []
+        findings: List[dict] = []
+        if strict:
+            findings = tr.lint(content, groups)
+            if findings:
+                try:
+                    revised = ollama_chat(
+                        [
+                            {"role": "system",
+                             "content": tr.cleanup_instructions([f["group"] for f in findings])},
+                            {"role": "user", "content": content},
+                        ],
+                        options={"temperature": 0.0}, keep_alive=0, timeout=REQUEST_TIMEOUT,
+                        think=False,
+                    ).strip().strip('"')
+                except OllamaError as e:
+                    log.warning("LLM", f"describe cleanup pass failed: {e.detail}")
+                    revised = ""
+                if revised:
+                    before = {f["label"] for f in findings}
+                    content = revised
+                    findings = tr.lint(content, groups)
+                    cleaned_out = sorted(before - {f["label"] for f in findings})
+
         kind = "video" if is_video else "image"
         focus_note = f" [focus: {focus}]" if focus else ""
         log.info("LLM", f"describe ({kind}): {image_path.name}{focus_note} -> {len(content)} chars")
@@ -1467,6 +1548,11 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             "kind": kind,
             "focus": focus or None,
             "frames_used": len(images) if is_video else None,
+            "strict": strict,
+            "focus_kinds": kinds,
+            "excluded": [tr.GROUPS[g]["label"] for g in groups],
+            "cleaned": cleaned_out,     # categories the cleanup pass removed
+            "warnings": findings,       # what is still there after cleanup
         }
 
     # -----------------------------------------------------------------------

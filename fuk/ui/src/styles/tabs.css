@@ -2191,6 +2191,17 @@
   box-sizing: border-box;
 }
 
+.image-describe-strict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2xs);
+}
+
+.image-describe-strict-warning {
+  font-size: var(--font-size-xs);
+  color: #e5a573;
+}
+
 /* --- Tag manager panel (component styles live in tag-manager.css) --- */
 
 .image-describe-tag-panel {
