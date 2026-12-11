@@ -1098,6 +1098,7 @@ def _resolve_request_prompt(request, mode: str) -> tuple[str, str, dict]:
         "mood_applied": res["mood_applied"],
         "framing": res["framing"],
         "variants_used": res["variants_used"],
+        "slot_warnings": [w["code"] for w in res.get("slot_warnings") or []],
     }
 
 
@@ -1121,6 +1122,8 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
             log.info("ImageGen", f"Resolved markers: {prompt_provenance['expanded_markers']}; mood: {bool(prompt_provenance['mood_applied'])}")
         if prompt_provenance["variants_used"]:
             log.info("ImageGen", f"Framing variants: {prompt_provenance['variants_used']}")
+        if prompt_provenance["slot_warnings"]:
+            log.warning("ImageGen", f"Prompt slots: {', '.join(prompt_provenance['slot_warnings'])}")
 
         log.params("Parameters", {
             "prompt": prompt[:60] + "..." if len(prompt) > 60 else prompt,
@@ -1441,6 +1444,7 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
             mood_applied=prompt_provenance["mood_applied"],
             prompt_framing=prompt_provenance["framing"] or None,
             prompt_variants_used=prompt_provenance["variants_used"],
+            prompt_slot_warnings=prompt_provenance["slot_warnings"],
         )
         
         # Mark complete
@@ -1552,6 +1556,8 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             log.info("VideoGen", f"Resolved markers: {prompt_provenance['expanded_markers']}; mood: {bool(prompt_provenance['mood_applied'])}")
         if prompt_provenance["variants_used"]:
             log.info("VideoGen", f"Framing variants: {prompt_provenance['variants_used']}")
+        if prompt_provenance["slot_warnings"]:
+            log.warning("VideoGen", f"Prompt slots: {', '.join(prompt_provenance['slot_warnings'])}")
 
 
         # Force Python GC before starting so previous generation's objects are
@@ -1784,6 +1790,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             mood_applied=prompt_provenance["mood_applied"],
             prompt_framing=prompt_provenance["framing"] or None,
             prompt_variants_used=prompt_provenance["variants_used"],
+            prompt_slot_warnings=prompt_provenance["slot_warnings"],
         )
         
         # Mark complete

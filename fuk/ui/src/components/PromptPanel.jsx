@@ -43,9 +43,10 @@ export default function PromptPanel({
   const [expandNotes, setExpandNotes] = useState(null);
   const [slotsOpen, setSlotsOpen] = useState(false);
   const [slotCategory, setSlotCategory] = useState(null); // null = grid view, string = drilled-in
-  // Style chips: slot-picker insertions accumulate here and bake into a
-  // trailing "Style: …" sentence on Compile. Inline `#` autocomplete writes
-  // markers directly to the textarea via MarkerTextarea.
+  // Slot chips: slot-picker insertions accumulate here and Compile places
+  // each by its tag's category — framing, setting, subject, lighting, with
+  // style tags in a trailing "Style: …" sentence (prompt_slots.py). Inline `#`
+  // autocomplete writes markers directly to the textarea via MarkerTextarea.
   const [styleChips, setStyleChips] = useState([]);
 
   // Live "Expanded" reference panel. While the prompt textarea is focused we
@@ -237,9 +238,9 @@ export default function PromptPanel({
     return ordered.map(c => ({ category: c, items: groups.get(c) || [] }));
   }, [tokens, categories]);
 
-  // Slot-picker insertions become style chips, not inline edits — so the
-  // textarea stays the user's subject/action description and Compile can
-  // append a structured "Style: …" sentence built from these chips.
+  // Slot-picker insertions become chips, not inline edits — so the textarea
+  // stays the user's subject/action description and Compile can build the
+  // prompt around it in slot order.
   const addStyleChip = useCallback((token) => {
     const chipText = token.marker || token.name || token.expansion;
     if (!chipText) return;
@@ -343,8 +344,8 @@ export default function PromptPanel({
             onClick={handleCompile}
             disabled={disabled || compiling || !canCompile}
             title={canCompile
-              ? 'Drain style chips into a trailing "Style:" sentence (#markers resolve at generation)'
-              : 'Add style chips to compile'}
+              ? 'Place slot chips in order: framing, setting, your text with the subject, lighting, then a trailing "Style:" sentence (#markers resolve at generation)'
+              : 'Pick chips from Slots to compile'}
           >
             {compiling ? '…' : 'Compile'}
           </button>
@@ -376,6 +377,7 @@ export default function PromptPanel({
         </div>
         {promptLength.chars > 0 && (
           <div className="prompt-panel-meta">
+            <SlotWarnings warnings={expandedPreview?.slot_warnings} />
             <PromptLengthReadout length={promptLength} resolved={expandedText.length > 0} />
           </div>
         )}
@@ -439,6 +441,23 @@ function PromptLengthReadout({ length, resolved = false }) {
       {chars.toLocaleString()} chars · {tokText}
     </span>
   );
+}
+
+// Gaps /api/prompt/resolve finds in the prompt's slots (prompt_slots.py), as
+// a short amber note beside the length readout; the full advice is in the
+// tooltip. Unknown codes fall back to their message.
+const SLOT_WARNING_LABELS = {
+  subject_unlit: 'Subject unlit',
+};
+
+function SlotWarnings({ warnings }) {
+  if (!warnings || warnings.length === 0) return null;
+  return warnings.map(w => (
+    <span key={w.code} className="prompt-length prompt-length--near prompt-slot-warning" title={w.message}>
+      <span className="prompt-length-icon" aria-hidden="true">⚠</span>
+      {SLOT_WARNING_LABELS[w.code] || w.message}
+    </span>
+  ));
 }
 
 // Mirrors FRAMINGS in llm_endpoints.py.
@@ -627,8 +646,8 @@ function StyleChipTray({ chips, onRemove, onClear }) {
   return (
     <div className="prompt-style-tray">
       <div className="prompt-style-tray-header">
-        <span className="prompt-style-tray-label">Style</span>
-        <button type="button" className="prompt-style-tray-clear" onClick={onClear} title="Remove all style chips">
+        <span className="prompt-style-tray-label">Slots</span>
+        <button type="button" className="prompt-style-tray-clear" onClick={onClear} title="Remove all slot chips">
           clear
         </button>
       </div>

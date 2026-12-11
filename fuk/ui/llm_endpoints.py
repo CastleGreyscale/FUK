@@ -27,6 +27,7 @@ from fastapi import HTTPException, Query
 from PIL import Image
 from pydantic import BaseModel
 
+import prompt_slots as ps
 import tag_history as th
 import tag_rules as tr
 
@@ -157,6 +158,13 @@ EXPAND_SYSTEM_BASE = (
     "rewrite from scratch.\n"
     "- Write as a visual description, not an instruction. Subject, action, "
     "framing, lighting, mood, style. Concrete language. No filler.\n"
+    "- Put the subject in the scene: say where they are and what they are "
+    "near, rather than describing a portrait and then a background.\n"
+    "- Light the subject with the scene's own light sources: say where each "
+    "light falls on their face, hair and body, in the same colour and "
+    "direction as it falls on the set, which side falls into shadow, and "
+    "where their shadow lands. A subject left evenly lit against a lit set "
+    "looks pasted on.\n"
     "- Preserve the existing 'Style: ...' sentence if present — the listed "
     "phrases are authoritative style intent. Integrate them naturally rather "
     "than reworording them.\n"
@@ -953,9 +961,8 @@ def _storyboard_active_loras() -> List[str]:
         return []
 
 
-def _vocabulary(config_dir: Path, model_family: Optional[str]) -> tuple[dict, dict]:
-    """Build the `marker -> expansion` map used by compile and resolve, and
-    the `marker -> {framing: expansion}` variants for the markers that have any.
+def _marker_tokens(config_dir: Path, model_family: Optional[str]) -> dict:
+    """`marker -> token` for every marker the vocabulary knows.
 
     Precedence (first one to claim a marker wins):
       1. Storyboard tags — project-local, live with the manifest.
@@ -966,29 +973,31 @@ def _vocabulary(config_dir: Path, model_family: Optional[str]) -> tuple[dict, di
     project, so their named entities override generic shorthand.
     """
     sb_tag_tokens, _ = _storyboard_context()
-    marker_to_expansion: dict[str, str] = {}
-    marker_to_variants: dict[str, dict] = {}
-    for tok in sb_tag_tokens:
+    out: dict[str, dict] = {}
+    for tok in [*sb_tag_tokens, *_tag_tokens(), *_lora_tokens(config_dir, model_family)]:
         m = tok.get("marker")
-        if m and m not in marker_to_expansion:
-            marker_to_expansion[m] = tok["expansion"]
-    for tok in _tag_tokens():
-        m = tok.get("marker")
-        if m and m not in marker_to_expansion:
-            marker_to_expansion[m] = tok["expansion"]
-    for tok in _lora_tokens(config_dir, model_family):
-        m = tok.get("marker")
-        if m and m not in marker_to_expansion:
-            marker_to_expansion[m] = tok["expansion"]
-            # Only for a marker the LoRA actually owns: a tag that shadows it
-            # must not be swapped for the LoRA's wording by a framing.
-            if tok.get("variants"):
-                marker_to_variants[m] = tok["variants"]
-    return marker_to_expansion, marker_to_variants
+        if m and m not in out:
+            out[m] = tok
+    return out
+
+
+def _vocabulary(config_dir: Path, model_family: Optional[str]) -> tuple[dict, dict, dict]:
+    """The `marker -> expansion` map used by compile and resolve, the
+    `marker -> {framing: expansion}` variants for the markers that have any,
+    and `marker -> category` (None where a token has none). Precedence is
+    `_marker_tokens`'.
+    """
+    tokens = _marker_tokens(config_dir, model_family)
+    marker_to_expansion = {m: t["expansion"] for m, t in tokens.items()}
+    # Only LoRA tokens carry variants, so a tag that shadows a LoRA's marker
+    # is never swapped for the LoRA's wording by a framing.
+    marker_to_variants = {m: t["variants"] for m, t in tokens.items() if t.get("variants")}
+    marker_to_category = {m: t.get("category") for m, t in tokens.items()}
+    return marker_to_expansion, marker_to_variants, marker_to_category
 
 
 def _vocabulary_map(config_dir: Path, model_family: Optional[str]) -> dict:
-    """The `marker -> expansion` half of `_vocabulary`."""
+    """The `marker -> expansion` part of `_vocabulary`."""
     return _vocabulary(config_dir, model_family)[0]
 
 
@@ -1000,7 +1009,14 @@ def _compile_prompt(
     style_chips: Optional[List[str]] = None,
     style_label: str = "Style",
 ) -> dict:
-    """Drain style chips into a trailing "Style: …" sentence.
+    """Place slot-picker chips around the author's text, in slot order.
+
+    Each chip goes where its tag's category belongs (see prompt_slots):
+    framing, then the place, then the author's text with the subject chips,
+    then lighting, so the light reads as falling on the subject rather than
+    on a separate background. Those chips go in as raw `#markers`, like inline
+    ones. Style chips, and any chip with no category or that is a raw phrase,
+    drain into the trailing "Style: …" sentence as before, expanded.
 
     Inline `#markers` in `text` are NOT expanded here — they stay raw and are
     resolved at generation time (see `_resolve_prompt`). This keeps subjects
@@ -1008,51 +1024,43 @@ def _compile_prompt(
     output without rewriting the prompt textareas.
     """
     family = _model_family(model)
-    marker_to_expansion = _vocabulary_map(config_dir, family)
+    marker_to_expansion, _, marker_to_category = _vocabulary(config_dir, family)
 
     expanded_markers: List[str] = []   # only chips that were resolved
     unknown_markers: List[str] = []
 
-    compiled_main = (text or "").strip()
-
-    # Style chips: a chip is either a marker (`#noir`) or a raw phrase.
-    # Marker chips resolve through the same vocabulary as inline markers.
-    style_parts: List[str] = []
-    seen_style: set = set()
+    # A chip is either a marker (`#noir`) or a raw phrase. Marker chips
+    # resolve through the same vocabulary as inline markers.
+    chips: List[dict] = []
+    seen: set = set()
     for raw in (style_chips or []):
         chip = (raw or "").strip()
         if not chip:
             continue
+        slot = "style"
         if chip.startswith("#"):
             exp = marker_to_expansion.get(chip)
             if exp is None:
                 unknown_markers.append(chip)
                 continue
             expanded_markers.append(chip)
-            piece = exp.strip()
+            slot = ps.slot_of(marker_to_category.get(chip))
+            piece = chip if slot != "style" else exp.strip()
         else:
             piece = chip
         # De-dupe case-insensitively so two LoRAs with the same inject text
         # don't double up in the style sentence.
         key = piece.lower()
-        if not piece or key in seen_style:
+        if not piece or key in seen:
             continue
-        seen_style.add(key)
-        style_parts.append(piece)
+        seen.add(key)
+        chips.append({"slot": slot, "piece": piece})
 
     label = (style_label or "Style").strip() or "Style"
-    style_sentence = ""
-    if style_parts:
-        style_sentence = f"{label}: " + ", ".join(style_parts) + "."
+    style_parts = [c["piece"] for c in chips if c["slot"] == "style"]
+    style_sentence = f"{label}: " + ", ".join(style_parts) + "." if style_parts else ""
 
-    if compiled_main and style_sentence:
-        if not _SENTENCE_END_RE.search(compiled_main):
-            compiled_main = compiled_main + "."
-        compiled = f"{compiled_main}\n\n{style_sentence}"
-    elif style_sentence:
-        compiled = style_sentence
-    else:
-        compiled = compiled_main
+    compiled = ps.assemble(text, chips, _SENTENCE_END_RE, style_label=label)
 
     # Trigger words for the active LoRAs that didn't make it into the text.
     # We surface this so the UI can flag "you have LoRA X enabled but didn't
@@ -1164,10 +1172,13 @@ def _resolve_prompt(
     overrides it for that marker and whatever it pulls in.
     """
     family = _model_family(model)
-    marker_to_expansion, marker_to_variants = _vocabulary(config_dir, family)
+    marker_to_expansion, marker_to_variants, marker_to_category = _vocabulary(config_dir, family)
     framing = _normalize_framing(framing)
 
     expanded_markers: List[str] = []
+    # Categories of the markers the author wrote, not of the ones their tags
+    # pull in: a prop named inside a setting tag is part of the set.
+    top_categories: List[Optional[str]] = []
     unknown_markers: List[str] = []
     variants_used: List[str] = []   # "#marker:variant" for each variant picked
     expanding: set = set()   # markers on the current expansion stack (cycle guard)
@@ -1209,6 +1220,8 @@ def _resolve_prompt(
                 out.append(_chunk(raw))
             else:
                 expanded_markers.append(marker)
+                if not path:
+                    top_categories.append(marker_to_category.get(marker))
                 wanted = asked or framing
                 variant, used = _pick_variant(marker_to_variants.get(marker), wanted)
                 # The variant shows in the path, so the preview says which
@@ -1265,9 +1278,11 @@ def _resolve_prompt(
             segments.append({"text": ".", "kind": "mood", "marker": None, "depth": 0, "path": []})
             mood_applied = mood
 
+    resolved = _join_segments(segments)
     return {
-        "resolved": _join_segments(segments),
+        "resolved": resolved,
         "segments": _merge_segments(segments),
+        "slot_warnings": ps.slot_warnings(top_categories, resolved),
         "expanded_markers": expanded_markers,
         "unknown_markers": sorted(set(unknown_markers)),
         "mood_applied": mood_applied,
@@ -1355,6 +1370,7 @@ def _build_expand_messages(
         apply_mood=False,
     )
     draft = resolved["resolved"]
+    gaps = [w["message"] for w in resolved.get("slot_warnings") or []]
 
     triggers = sorted(_resolve_active_lora_triggers(config_dir, active_loras or []))
 
@@ -1362,6 +1378,8 @@ def _build_expand_messages(
     if intent and intent.strip():
         user_parts.append(f"Intent: {intent.strip()}")
     user_parts.append("Draft:\n" + (draft or "(empty)"))
+    if gaps:
+        user_parts.append("Gaps to fix: " + " ".join(gaps))
     if triggers:
         user_parts.append("Active LoRA triggers: " + ", ".join(triggers))
     user_parts.append(f"Mode: {mode_norm}")

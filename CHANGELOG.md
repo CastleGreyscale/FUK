@@ -14,6 +14,9 @@ publishes the section for that version as the GitHub release notes.
   - **Refine Strength** is now kept between 0.05 and 0.95.
 
   The Blender add-on sends all three.
+- **Slots build the prompt in order.** Compile now places each chip from the Slots picker by its tag's category: framing, then setting/location, then your text with the character, wardrobe and prop tags, then lighting. Style tags still go into the trailing "Style:" sentence. Lighting sits straight after the subject, so it reads as light falling on them instead of on a separate background. Chips go in as live `#markers`, like typed ones.
+- **"Subject unlit" warning.** The prompt panel flags a prompt that has a person (a character or wardrobe tag) and a scene around them, but no lighting tag and no sentence putting light on their face, hair or body. That prompt renders the person evenly lit on top of a lit set. A bare character study with no scene stays quiet. The check costs under a millisecond and runs with the existing resolve. Generations record it in their metadata as `prompt_slot_warnings`.
+- **Expand lights the subject.** The LLM refine is now told to put the subject in the scene and to light them with the scene's own sources, saying where each light falls on the face, hair and body and where their shadow lands. When the draft has the gap above, Expand is told about it.
 
 ### Fixed
 - Blender depth passes for control are normalised as inverse depth, which matches the depth estimators the control model was trained on. A distant ground plane no longer flattens everything near the camera into near-white.
