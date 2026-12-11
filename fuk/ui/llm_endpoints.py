@@ -47,6 +47,12 @@ REQUEST_TIMEOUT = 60
 # The first call to a CPU text model reads ~19 GB from disk and then processes
 # the prompt on the CPU, which can pass a minute.
 CPU_REQUEST_TIMEOUT = 240
+# Output caps (Ollama num_predict). Uncapped, a model that loses its way keeps
+# writing until the timeout, and at ~16 tok/s on the CPU that is minutes. An
+# Expand reply (a ~300-word prompt, a negative and notes, as JSON) is ~700
+# tokens; a cleaned tag is never longer than the tag it was given.
+EXPAND_MAX_TOKENS = 900
+CLEANUP_MAX_TOKENS = 800
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
 
@@ -166,6 +172,17 @@ EXPAND_SYSTEM_BASE = (
     "rewrite from scratch.\n"
     "- Write as a visual description, not an instruction. Subject, action, "
     "framing, lighting, mood, style. Concrete language. No filler.\n"
+    "- Preserve the existing 'Style: ...' sentence if present — the listed "
+    "phrases are authoritative style intent. Integrate them naturally rather "
+    "than reworording them.\n"
+    "- Use vocabulary phrases verbatim where they apply. Prefer them over "
+    "inventing new style claims.\n"
+    "- Negative prompt: technical failure modes relevant to the shot. No vague "
+    "catch-alls.\n"
+    "{mode_rule}\n\n"
+    "Integration rules. These override 'refine, do not rewrite' and 'use "
+    "vocabulary phrases verbatim': rewrite or cut the draft wherever it breaks "
+    "them.\n"
     "- Put the subject in the scene: say where they are and what they are "
     "near, rather than describing a portrait and then a background.\n"
     "- Light the subject with the scene's own light sources: say where each "
@@ -183,14 +200,7 @@ EXPAND_SYSTEM_BASE = (
     "- Order: setting, then the subject in it, then the light on the subject, "
     "then style. The lighting goes straight after the subject, never at the "
     "end of a long paragraph.\n"
-    "- Preserve the existing 'Style: ...' sentence if present — the listed "
-    "phrases are authoritative style intent. Integrate them naturally rather "
-    "than reworording them.\n"
-    "- Use vocabulary phrases verbatim where they apply. Prefer them over "
-    "inventing new style claims.\n"
-    "- Negative prompt: technical failure modes relevant to the shot. No vague "
-    "catch-alls.\n"
-    "{mode_rule}\n"
+    "\n"
     "- Output JSON only. No preamble, no markdown fences.\n\n"
     "Output schema:\n"
     "{{\"positive\": \"...\", \"negative\": \"...\", \"notes\": \"...\"}}\n\n"
@@ -1649,7 +1659,9 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
                              "content": tr.cleanup_instructions([f["group"] for f in findings])},
                             {"role": "user", "content": content},
                         ],
-                        model=text.model, options={"temperature": 0.0, **text.options},
+                        model=text.model,
+                        options={"temperature": 0.0, "num_predict": CLEANUP_MAX_TOKENS,
+                                 **text.options},
                         keep_alive=text.keep_alive, timeout=text.timeout, think=False,
                     ).strip().strip('"')
                 except OllamaError as e:
@@ -2075,7 +2087,8 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
         text = text_llm(cfg_dir)
         try:
             content = ollama_chat(
-                messages, model=text.model, options={"temperature": 0.7, **text.options},
+                messages, model=text.model,
+                options={"temperature": 0.7, "num_predict": EXPAND_MAX_TOKENS, **text.options},
                 keep_alive=text.keep_alive, timeout=text.timeout, think=False,
             )
         except OllamaError as e:

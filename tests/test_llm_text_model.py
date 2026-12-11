@@ -101,7 +101,8 @@ def test_expand_calls_the_text_model(tmp_path, monkeypatch):
     assert r.json()["model"] == "qwen3:30b-a3b"
     kw = calls[0]
     assert kw["model"] == "qwen3:30b-a3b"
-    assert kw["options"] == {"temperature": 0.7, "num_gpu": 0}
+    assert kw["options"] == {"temperature": 0.7, "num_predict": le.EXPAND_MAX_TOKENS,
+                             "num_gpu": 0}
     assert kw["keep_alive"] == "30m" and kw["think"] is False
 
 
