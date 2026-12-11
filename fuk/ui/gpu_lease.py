@@ -15,6 +15,7 @@ fuk_web_server would re-execute the server; see the webserver re-import trap).
 
 import re
 import threading
+from collections.abc import Callable
 from typing import Optional
 
 _lock = threading.Lock()
@@ -33,7 +34,8 @@ GPU_ROUTES = [re.compile(p) for p in (
     r"^/api/dataset/[^/]+/rerun/",
     r"^/api/threed/reconstruct$",
     r"^/api/photocraft/depth-to-layer$",
-    # Ollama runs on the same GPU.
+    # Ollama runs on the same GPU. Expand is let through when its text model
+    # runs on the CPU (see exempt below and llm_endpoints.text_llm).
     r"^/api/llm/describe$",
     r"^/api/prompt/expand$",
 )]
@@ -60,8 +62,21 @@ def holder() -> Optional[str]:
     return _holder
 
 
+# Predicates `fn(path) -> bool` naming GPU_ROUTES that currently need no GPU,
+# such as Expand while its text model runs on the CPU (llm_endpoints).
+_exemptions: list[Callable[[str], bool]] = []
+
+
+def exempt(fn: Callable[[str], bool]) -> None:
+    """Let a GPU route through while the lease is held, whenever fn(path) is
+    true. Checked per request, so fn may read live settings."""
+    _exemptions.append(fn)
+
+
 def blocks(method: str, path: str) -> bool:
     """Whether this request must be refused while the lease is held."""
     if _holder is None or method != "POST":
         return False
-    return any(p.search(path) for p in GPU_ROUTES)
+    if not any(p.search(path) for p in GPU_ROUTES):
+        return False
+    return not any(fn(path) for fn in _exemptions)

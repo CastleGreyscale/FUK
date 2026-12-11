@@ -10,6 +10,10 @@ The Ollama server is expected to be running externally at OLLAMA_HOST
 VRAM strategy: every request passes keep_alive=0 so the model is evicted
 from VRAM immediately after the response — the generation pipeline is the
 primary VRAM tenant, the LLM is a transient guest.
+
+Text-only work (Expand, the describe cleanup pass) can run on a separate text
+model on the CPU instead: defaults.json "llm" (see text_llm). On the CPU it
+stays loaded in RAM between calls and never touches VRAM.
 """
 
 import base64
@@ -20,13 +24,14 @@ import re
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, NamedTuple, Optional
 
 import requests
 from fastapi import HTTPException, Query
 from PIL import Image
 from pydantic import BaseModel
 
+import gpu_lease
 import prompt_slots as ps
 import tag_history as th
 import tag_rules as tr
@@ -39,6 +44,9 @@ VIDEO_FRAME_MAX_SIZE = 512   # per-frame size for video describe — smaller bec
 VIDEO_FRAME_COUNT = 6        # frames sampled evenly across the clip
 VIDEO_REQUEST_TIMEOUT = 120  # multi-frame requests take longer
 REQUEST_TIMEOUT = 60
+# The first call to a CPU text model reads ~19 GB from disk and then processes
+# the prompt on the CPU, which can pass a minute.
+CPU_REQUEST_TIMEOUT = 240
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
 
@@ -165,6 +173,16 @@ EXPAND_SYSTEM_BASE = (
     "direction as it falls on the set, which side falls into shadow, and "
     "where their shadow lands. A subject left evenly lit against a lit set "
     "looks pasted on.\n"
+    "- Clothing, fur, fabric, props and skin take the scene's light too: say "
+    "what colour each light turns them (white fur goes amber on the lamp "
+    "side and pink-red on the red side; saturated red falls to near-black in "
+    "shadow), or they render in their catalogue colours.\n"
+    "- Keep wardrobe inside the subject sentence, in about 40 words at most: "
+    "only what the shot shows, as worn. No item inventories, condition notes "
+    "or objects outside the shot.\n"
+    "- Order: setting, then the subject in it, then the light on the subject, "
+    "then style. The lighting goes straight after the subject, never at the "
+    "end of a long paragraph.\n"
     "- Preserve the existing 'Style: ...' sentence if present — the listed "
     "phrases are authoritative style intent. Integrate them naturally rather "
     "than reworording them.\n"
@@ -568,7 +586,54 @@ def ollama_unload(model: Optional[str] = None) -> None:
         pass
 
 
-def _ollama_health() -> dict:
+class TextLLM(NamedTuple):
+    """Where text-only LLM work runs. See text_llm()."""
+    model: str
+    device: str          # "cpu" | "gpu"
+    options: dict        # extra Ollama options (num_gpu: 0 on the CPU)
+    keep_alive: object   # 0 on the GPU (evict), a duration on the CPU
+    timeout: float
+
+
+def _llm_settings(config_dir: Optional[Path]) -> dict:
+    """The "llm" section of defaults.json, or {} when absent or unreadable.
+    Read per call, so editing it takes effect without a restart."""
+    if not config_dir:
+        return {}
+    try:
+        with open(Path(config_dir) / "defaults.json") as f:
+            section = json.load(f).get("llm")
+        return section if isinstance(section, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def text_llm(config_dir: Optional[Path]) -> TextLLM:
+    """The model, device and Ollama options for text-only work: Expand and the
+    strict-describe cleanup pass. Describe itself and the LoRA captioner need
+    vision and stay on LLM_MODEL.
+
+    defaults.json "llm": {"text_model", "text_device": "cpu"|"gpu",
+    "text_keep_alive"}; FUK_LLM_TEXT_MODEL / FUK_LLM_TEXT_DEVICE override.
+    With none of it set this is LLM_MODEL on the GPU, evicted after each call,
+    as before. On the CPU, Ollama is told num_gpu=0 and the model stays loaded
+    in RAM (text_keep_alive, default 30m) so later calls skip the load and
+    reuse the cached system prompt.
+    """
+    cfg = _llm_settings(config_dir)
+    model = (os.environ.get("FUK_LLM_TEXT_MODEL") or cfg.get("text_model") or LLM_MODEL).strip()
+    device = (os.environ.get("FUK_LLM_TEXT_DEVICE") or cfg.get("text_device") or "gpu").strip().lower()
+    if device != "cpu":
+        return TextLLM(model, "gpu", {}, 0, REQUEST_TIMEOUT)
+    return TextLLM(model, "cpu", {"num_gpu": 0}, cfg.get("text_keep_alive") or "30m",
+                   CPU_REQUEST_TIMEOUT)
+
+
+def text_llm_on_cpu(config_dir: Optional[Path]) -> bool:
+    return text_llm(config_dir).device == "cpu"
+
+
+def _ollama_health(config_dir: Optional[Path] = None) -> dict:
     """Probe Ollama and report whether the configured model is available."""
     try:
         r = requests.get(f"{OLLAMA_HOST}/api/tags", timeout=3)
@@ -578,10 +643,14 @@ def _ollama_health() -> dict:
 
     tags = r.json().get("models", []) or []
     names = {m.get("name", "") for m in tags}
+    text = text_llm(config_dir)
     return {
         "available": True,
         "model": LLM_MODEL,
         "model_present": LLM_MODEL in names,
+        "text_model": text.model,
+        "text_device": text.device,
+        "text_model_present": text.model in names,
         "models": sorted(names),
     }
 
@@ -683,6 +752,31 @@ def _model_family(model: Optional[str]) -> Optional[str]:
     if not model:
         return None
     return str(model).split("_", 1)[0].lower()
+
+
+_PIPELINES_CACHE: dict = {}   # path -> (mtime, {model id: pipeline})
+
+
+def _model_pipeline(config_dir: Optional[Path], model: Optional[str]) -> Optional[str]:
+    """models.json `pipeline` for a model id (qwen_image_2512 -> qwen,
+    qwen_image_21 -> qwen21), or None. Not _model_family: that reads the id's
+    first word, which makes both of those "qwen" though their prompt limits
+    differ by 16x. Cached until models.json changes."""
+    if not config_dir or not model:
+        return None
+    path = Path(config_dir) / "models.json"
+    try:
+        mtime = path.stat().st_mtime
+        cached = _PIPELINES_CACHE.get(path)
+        if not cached or cached[0] != mtime:
+            with open(path) as f:
+                data = json.load(f)
+            table = {k: v.get("pipeline") for k, v in data.items()
+                     if isinstance(v, dict) and v.get("pipeline")}
+            cached = _PIPELINES_CACHE[path] = (mtime, table)
+        return cached[1].get(str(model))
+    except (OSError, ValueError):
+        return None
 
 
 def _model_ids(model) -> List[str]:
@@ -1282,7 +1376,8 @@ def _resolve_prompt(
     return {
         "resolved": resolved,
         "segments": _merge_segments(segments),
-        "slot_warnings": ps.slot_warnings(top_categories, resolved),
+        "slot_warnings": ps.slot_warnings(
+            top_categories, resolved, ps.token_budget(_model_pipeline(config_dir, model))),
         "expanded_markers": expanded_markers,
         "unknown_markers": sorted(set(unknown_markers)),
         "mood_applied": mood_applied,
@@ -1371,6 +1466,10 @@ def _build_expand_messages(
     )
     draft = resolved["resolved"]
     gaps = [w["message"] for w in resolved.get("slot_warnings") or []]
+    # Words per token is about 0.75 on English prose; 0.6 leaves room for the
+    # mood appended at generation and keeps the lighting well inside.
+    budget = ps.token_budget(_model_pipeline(config_dir, model))
+    max_words = int(budget[0] * 0.6) if budget else None
 
     triggers = sorted(_resolve_active_lora_triggers(config_dir, active_loras or []))
 
@@ -1380,6 +1479,9 @@ def _build_expand_messages(
     user_parts.append("Draft:\n" + (draft or "(empty)"))
     if gaps:
         user_parts.append("Gaps to fix: " + " ".join(gaps))
+    if max_words:
+        user_parts.append(f"Length: keep the positive prompt under {max_words} words "
+                          f"({budget[1]} handles about {budget[0]} tokens well).")
     if triggers:
         user_parts.append("Active LoRA triggers: " + ", ".join(triggers))
     user_parts.append(f"Mode: {mode_norm}")
@@ -1425,9 +1527,12 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
     """Register /api/llm/* and /api/prompt/* endpoints."""
     cfg_dir = config_dir or _CONFIG_DIR
 
+    # Expand on the CPU needs no GPU, so LoRA training's lease lets it through.
+    gpu_lease.exempt(lambda path: path == "/api/prompt/expand" and text_llm_on_cpu(cfg_dir))
+
     @app.get("/api/llm/health")
     async def llm_health():
-        return _ollama_health()
+        return _ollama_health(cfg_dir)
 
     @app.post("/api/llm/describe")
     async def llm_describe(request: DescribeRequest):
@@ -1536,6 +1641,7 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
         if strict:
             findings = tr.lint(content, groups)
             if findings:
+                text = text_llm(cfg_dir)
                 try:
                     revised = ollama_chat(
                         [
@@ -1543,8 +1649,8 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
                              "content": tr.cleanup_instructions([f["group"] for f in findings])},
                             {"role": "user", "content": content},
                         ],
-                        options={"temperature": 0.0}, keep_alive=0, timeout=REQUEST_TIMEOUT,
-                        think=False,
+                        model=text.model, options={"temperature": 0.0, **text.options},
+                        keep_alive=text.keep_alive, timeout=text.timeout, think=False,
                     ).strip().strip('"')
                 except OllamaError as e:
                     log.warning("LLM", f"describe cleanup pass failed: {e.detail}")
@@ -1966,47 +2072,24 @@ def setup_llm_routes(app, *, resolve_input_path: Callable[[str], Path], log, con
             intent=req.intent,
         )
 
-        payload = {
-            "model": LLM_MODEL,
-            "messages": messages,
-            "stream": False,
-            "keep_alive": 0,
-            "options": {"temperature": 0.7},
-            "think": False,
-        }
-
+        text = text_llm(cfg_dir)
         try:
-            r = requests.post(
-                f"{OLLAMA_HOST}/api/chat",
-                json=payload,
-                timeout=REQUEST_TIMEOUT,
+            content = ollama_chat(
+                messages, model=text.model, options={"temperature": 0.7, **text.options},
+                keep_alive=text.keep_alive, timeout=text.timeout, think=False,
             )
-        except requests.Timeout:
-            raise HTTPException(status_code=504, detail="LLM request timed out")
-        except requests.ConnectionError:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Ollama unavailable at {OLLAMA_HOST}. Is `ollama serve` running?",
-            )
+        except OllamaError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.detail)
 
-        if r.status_code == 404:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Model {LLM_MODEL} not pulled. Run: ollama pull {LLM_MODEL}",
-            )
-        if not r.ok:
-            raise HTTPException(status_code=r.status_code, detail=f"Ollama error: {r.text[:300]}")
-
-        data = r.json()
-        content = (data.get("message") or {}).get("content", "")
         parsed = _parse_expand_response(content)
         if not parsed["positive"]:
             raise HTTPException(status_code=502, detail="LLM returned empty positive prompt")
 
-        log.info("LLM", f"expand ({req.mode}): -> {len(parsed['positive'])} chars positive")
+        log.info("LLM", f"expand ({req.mode}, {text.model} on {text.device}): "
+                        f"-> {len(parsed['positive'])} chars positive")
 
         return {
             **parsed,
-            "model": LLM_MODEL,
+            "model": text.model,
             "mode": req.mode or "image",
         }

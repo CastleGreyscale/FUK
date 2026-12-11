@@ -13,6 +13,10 @@ portrait light. Two things keep the subject in the scene:
   so using one does this; so does any sentence that puts light or shadow on
   a face, hair or body. `slot_warnings` flags a prompt with a subject and
   neither.
+- Light early enough to count. A long subject block (a pasted wardrobe
+  paragraph) pushes the lighting toward the end of what the text encoder
+  was trained on, where it barely registers, and the subject goes flat
+  again. `slot_warnings` flags that too, given the model's token budget.
 
 Everything here is plain string work over text already resolved, cheap
 enough to run on every keystroke's resolve.
@@ -114,16 +118,66 @@ def lights_subject(text: str) -> bool:
     return False
 
 
-def slot_warnings(categories: Iterable[str | None], resolved: str) -> list[dict]:
-    """Gaps in a prompt's slots. `categories` are those of the markers it used,
-    `resolved` its text with every marker expanded.
+def first_subject_light(text: str) -> int | None:
+    """Character offset of the first sentence that lights the subject (see
+    lights_subject), or None. A lighting tag's text counts: it names the face."""
+    for m in _SENTENCE_RE.finditer(text or ""):
+        sentence = m.group(0)
+        if _LIGHT_RE.search(sentence) and _BODY_RE.search(sentence):
+            return m.start() + (len(sentence) - len(sentence.lstrip()))
+    return None
 
-    Today one check: a person is in the prompt (a character or wardrobe tag)
+
+# --- Token budgets --------------------------------------------------------------
+
+# Mirrors PROMPT_LIMITS in src/utils/promptLimits.js (keyed by models.json
+# `pipeline`; see there for where each number comes from). Change both together.
+PROMPT_LIMITS: dict[str, dict] = {
+    "qwen": {"trained": 512, "max": 4096, "label": "Qwen-Image"},
+    "qwen21": {"max": 8192, "label": "Qwen-Image 2.1"},
+    "flux2": {"max": 470, "label": "FLUX.2"},
+    "krea2": {"max": 507, "label": "Krea 2"},
+    "wan": {"max": 512, "label": "Wan 2.2"},
+}
+
+# Same estimate as the length readout: about 4 characters per token.
+CHARS_PER_TOKEN = 4
+
+# Where in the budget lighting stops counting for much. Measured on the
+# dark-room renders of 2026-12-10 (Qwen-Image, 512 trained): lighting from
+# about token 300 integrated, from about token 425 it went flat. Two thirds
+# of 512 is 341, between the two.
+LIGHT_BURIED_AT = 2 / 3
+
+
+def token_budget(pipeline: str | None) -> tuple[int, str] | None:
+    """(tokens, model label) a prompt should fit for this pipeline: the length
+    it was trained on, else the length the pipeline keeps. None if unknown."""
+    limit = PROMPT_LIMITS.get((pipeline or "").strip().lower())
+    if not limit:
+        return None
+    return limit.get("trained") or limit["max"], limit["label"]
+
+
+def estimate_tokens(text: str) -> int:
+    return -(-len(text or "") // CHARS_PER_TOKEN)
+
+
+def slot_warnings(categories: Iterable[str | None], resolved: str,
+                  budget: tuple[int, str] | None = None) -> list[dict]:
+    """Gaps in a prompt's slots. `categories` are those of the markers it used,
+    `resolved` its text with every marker expanded, `budget` the model's
+    token_budget (light_buried is skipped without one).
+
+    subject_unlit: a person is in the prompt (a character or wardrobe tag)
     and a scene around them (a setting or location tag, or any light at all),
     but no lighting tag, and no sentence lights a face, hair or body. That is
     the prompt that renders a person evenly lit on top of a lit set. A bare
     character study, with no scene and no light named, is left alone: there
     is no set to sit apart from.
+
+    light_buried: a person is lit, but the first sentence that does it starts
+    past LIGHT_BURIED_AT of the budget, where the model weighs it least.
     """
     cats = {(c or "").strip().lower() for c in categories if c}
     has_light = any(slot_of(c) == "light" for c in cats)
@@ -137,6 +191,19 @@ def slot_warnings(categories: Iterable[str | None], resolved: str) -> list[dict]
                         "where the scene's light falls on their face, hair and "
                         "body, or they'll render evenly lit on top of the set."),
         })
+    elif cats & PERSON_CATEGORIES and budget:
+        start = first_subject_light(resolved)
+        tokens, label = budget
+        if start is not None:
+            at = estimate_tokens(resolved[:start])
+            if at > tokens * LIGHT_BURIED_AT:
+                warnings.append({
+                    "code": "light_buried",
+                    "message": (f"The lighting starts around token {at} of the {tokens} "
+                                f"{label} handles well, where it counts least, so the "
+                                "subject may render flat. Move it up next to the subject "
+                                "or shorten the subject block."),
+                })
     return warnings
 
 

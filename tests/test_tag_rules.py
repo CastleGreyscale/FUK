@@ -80,3 +80,27 @@ def test_strict_rules_text_names_the_exclusions():
     assert "lighting of any kind" in text
     assert "makeup" in text and "backdrop" in text
     assert "clothing or accessories" in text
+
+
+# The wardrobe paragraph behind the flat renders of 2026-12-10 (img_gen_023).
+SANTA = (
+    "Strapless mini dress in red velvet with white fur trim along neckline, hem, and side "
+    "seams; fitted bodice with flared skirt, no visible fasteners, black leather belt with "
+    "gold buckle at waist. Red velvet gloves with white faux fur cuffs, red velvet sack with "
+    "white faux fur trim holding a red gift box with gold ribbon. All items feature matte or "
+    "glossy surface finishes and are in pristine condition."
+)
+
+
+def test_wardrobe_excludes_catalogue_wording():
+    groups = tr.excluded_groups(["wardrobe"])
+    assert "catalogue" in groups
+    found = {f["group"]: f["matches"] for f in tr.lint(SANTA, groups)}
+    assert {m.lower() for m in found["catalogue"]} >= {
+        "no visible fasteners", "holding", "all items feature", "pristine"}
+    # Worn wording stays clean.
+    assert tr.lint("Strapless red velvet mini dress with white fur trim and a black belt.",
+                   groups) == []
+    assert "product-listing wording" in tr.strict_rules(["wardrobe"])
+    assert "about 40 words" in tr.strict_rules(["wardrobe"])
+    assert "condition" not in tr.KINDS["wardrobe"]["cover"]

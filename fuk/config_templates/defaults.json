@@ -369,6 +369,12 @@
     "tile_stride": 192,
     "control_scale": 1.0
   },
+  "_llm_comment": "Text-only LLM work (prompt Expand and the strict-describe cleanup pass) needs no vision, so it can run on its own model on the CPU and leave the GPU to generation. text_model: an Ollama tag; null uses the vision model (FUK_LLM_MODEL, default qwen3-vl:8b). text_device: \"gpu\" loads it next to generation and evicts it after each call (the old behaviour); \"cpu\" passes num_gpu=0 and keeps it in RAM for text_keep_alive, so later calls skip the load. On the CPU, speed follows active parameters, so a mixture-of-experts model fits: qwen3:30b-a3b-instruct-2507-q4_K_M is ~19 GB of RAM and runs like a 3B. Expand on the CPU is also allowed while LoRA training holds the GPU. FUK_LLM_TEXT_MODEL and FUK_LLM_TEXT_DEVICE override these. Read on every call, so changes need no restart.",
+  "llm": {
+    "text_model": null,
+    "text_device": "gpu",
+    "text_keep_alive": "30m"
+  },
   "_ui_comment": "UI defaults for every browser: prompt_font_px (11-22) is the prompt text size. Moving the prompt panel's size slider keeps a size in that browser; double-clicking it goes back to this.",
   "ui": {
     "prompt_font_px": 14

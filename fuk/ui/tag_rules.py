@@ -130,6 +130,20 @@ GROUPS: Dict[str, Dict[str, Optional[str]]] = {
         "rule": "people, characters or figures",
         "lint": r"\b(?:man|men|woman|women|person|people|character|girl|boy)s?\b",
     },
+    # Product-listing voice. A wardrobe tag goes into a lit scene; "pristine
+    # condition" and "all items feature glossy finishes" pull a catalogue shot
+    # with catalogue light, and a carried sack or gift box is a prop.
+    "catalogue": {
+        "label": "catalogue wording",
+        "rule": "product-listing wording: condition notes (\"pristine\", \"brand "
+                "new\", \"in excellent condition\"), summaries such as \"all items "
+                "feature…\", \"no visible fasteners\", or anything carried or held "
+                "(a bag, a sack, a gift) — that is a prop, not wardrobe",
+        "lint": r"\bpristine\b|\bin (?:good|excellent|perfect|mint|new|like-new) condition\b"
+                r"|\bbrand[- ]new\b|\ball (?:items|pieces|garments|elements) (?:feature|are|have)\b"
+                r"|\bno visible (?:fasteners|wear|damage|stains|seams)\b"
+                r"|\bholding\b|\bcarr(?:y|ies|ying)\b",
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -246,10 +260,12 @@ KINDS: Dict[str, Dict] = {
         "match": r"wardrobe|cloth|outfit|garment|dress|jacket|coat|shirt|pants|trousers"
                  r"|shoes|boots|footwear|costume|uniform|\bhat\b|accessor",
         "exclude": _SUBJECT_BASE + ("pose", "hair", "makeup", "expression",
-                                    "skin_texture", "body"),
+                                    "skin_texture", "body", "catalogue"),
         "cover": "each garment and accessory: cut, fit, construction, fastenings, "
-                 "material, colour, pattern, surface finish and condition",
-        "extra": "Describe the clothes, not the body wearing them or what the hands do.",
+                 "material, colour, pattern, surface finish and any visible wear",
+        "extra": "Describe the clothes as worn, not the body wearing them or what the "
+                 "hands do, in about 40 words: only garments a camera would see. "
+                 "This is not a product listing.",
     },
     "element": {
         "match": None,   # default: subject, prop, character, object

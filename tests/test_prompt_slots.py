@@ -168,3 +168,70 @@ def test_expand_messages_carry_the_rules_and_gaps(vocab):
                                      model=None, active_loras=None, style_chips=None, intent=None)
     assert "Light the subject with the scene's own light sources" in msgs[0]["content"]
     assert "Gaps to fix: Nothing lights the subject." in msgs[1]["content"]
+
+
+# --- Light buried ------------------------------------------------------------
+
+FILLER = "a red velvet dress with white fur trim and a black belt, "
+
+
+def lit_at(tokens):
+    """A prompt whose lighting sentence starts at about `tokens` tokens."""
+    head = "Oval face with a narrow jaw. "
+    body = (FILLER * 200)[: tokens * ps.CHARS_PER_TOKEN - len(head) - 2] + ". "
+    return head + body + "The lamp lights the left side of her face warm yellow."
+
+
+def test_light_buried_matches_the_measured_renders():
+    qwen = ps.token_budget("qwen")
+    assert qwen == (512, "Qwen-Image")
+    # img_gen_019-022 lit from ~token 300 and integrated; 023/024 from ~425 and went flat.
+    assert ps.slot_warnings(["character"], lit_at(300), qwen) == []
+    warns = ps.slot_warnings(["character"], lit_at(425), qwen)
+    assert [w["code"] for w in warns] == ["light_buried"]
+    assert "token 425 of the 512 Qwen-Image" in warns[0]["message"]
+
+
+def test_light_buried_needs_a_budget_and_a_person():
+    assert ps.slot_warnings(["character"], lit_at(425), None) == []
+    assert ps.slot_warnings(["setting"], lit_at(425), ps.token_budget("qwen")) == []
+    # A model trained on long prompts has room for it.
+    assert ps.slot_warnings(["character"], lit_at(425), ps.token_budget("qwen21")) == []
+    assert ps.token_budget("ltx2") is None
+
+
+def test_first_subject_light():
+    text = "A dim room. A lamp glows on the wall. The lamp lights her face."
+    assert text[ps.first_subject_light(text):].startswith("The lamp lights her face")
+    assert ps.first_subject_light("A lamp glows on the wall.") is None
+
+
+def test_model_pipeline_reads_models_json(tmp_path):
+    (tmp_path / "models.json").write_text(
+        '{"_comment": "x", "qwen_image_2512": {"pipeline": "qwen"},'
+        ' "qwen_image_21": {"pipeline": "qwen21"}}')
+    assert le._model_pipeline(tmp_path, "qwen_image_2512") == "qwen"
+    # Not the id's first word: both of these start with "qwen".
+    assert le._model_pipeline(tmp_path, "qwen_image_21") == "qwen21"
+    assert le._model_pipeline(tmp_path, "nope") is None
+    assert le._model_pipeline(tmp_path / "missing", "qwen_image_2512") is None
+
+
+def test_resolve_passes_the_model_budget(vocab, tmp_path, monkeypatch):
+    (tmp_path / "models.json").write_text('{"qwen_image_2512": {"pipeline": "qwen"}}')
+    text = "#face in #room. " + FILLER * 30 + ". A warm lamp lights the left side of her face."
+    res = le._resolve_prompt(text=text, config_dir=tmp_path, model="qwen_image_2512",
+                             active_loras=None, apply_mood=False)
+    assert [w["code"] for w in res["slot_warnings"]] == ["light_buried"]
+    res = le._resolve_prompt(text=text, config_dir=tmp_path, model=None,
+                             active_loras=None, apply_mood=False)
+    assert res["slot_warnings"] == []
+
+
+def test_expand_messages_carry_costume_rule_and_word_budget(vocab, tmp_path):
+    (tmp_path / "models.json").write_text('{"qwen_image_2512": {"pipeline": "qwen"}}')
+    msgs = le._build_expand_messages(text="#face in #room", config_dir=tmp_path, mode="image",
+                                     model="qwen_image_2512", active_loras=None,
+                                     style_chips=None, intent=None)
+    assert "Clothing, fur, fabric, props and skin take the scene's light" in msgs[0]["content"]
+    assert "keep the positive prompt under 307 words" in msgs[1]["content"]

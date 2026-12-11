@@ -448,6 +448,7 @@ function PromptLengthReadout({ length, resolved = false }) {
 // tooltip. Unknown codes fall back to their message.
 const SLOT_WARNING_LABELS = {
   subject_unlit: 'Subject unlit',
+  light_buried: 'Light buried',
 };
 
 function SlotWarnings({ warnings }) {
