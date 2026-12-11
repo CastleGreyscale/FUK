@@ -208,8 +208,7 @@
             <!-- Installation -->
             <div class="wiki-section" id="installation">
                 <h2>Installation</h2>
-                <div class="wiki-video" data-vimeo="" data-title="Installation">
-                    <span class="wiki-video-ph">▶ Video breakdown — coming soon</span>
+                <div class="wiki-video" data-vimeo="https://framerate.tv/watch/WGEyD61E" data-title="Installation">
                 </div>
 
                 <h3>Prerequisites</h3>
@@ -2166,8 +2165,8 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                 <h3>The Three Modes</h3>
                 <ul>
                     <li><strong>Inline shorthand (<code>#</code> autocomplete)</strong> — type <code>#</code> in the prompt textarea and a dropdown of matching tokens appears above the field. Selecting one inserts a marker (e.g. <code>#noir</code>) at the caret. Markers stay in the text as you write — they're expanded later on Compile or Expand.</li>
-                    <li><strong>Slot picker</strong> — toggle <strong>Slots</strong> in the header to open a category grid of available tokens. Drilling into a category lists every token in it; clicking one drops it into the <strong>Style</strong> chip tray below the prompt rather than into the textarea inline. This keeps subject/action language in the main field and accumulates style intent separately so Compile can produce a disciplined two-paragraph prompt.</li>
-                    <li><strong>LLM refine (Expand)</strong> — sends your current draft plus style chips plus the same vocabulary to <code>qwen3-vl:8b</code> and asks it to refine the text into a cinematographer-grade prompt. The model is instructed to use vocabulary phrases verbatim and preserve your existing intent rather than rewrite from scratch.</li>
+                    <li><strong>Slot picker</strong> — toggle <strong>Slots</strong> in the header to open a category grid of available tokens. Drilling into a category lists every token in it; clicking one drops it into the <strong>Slots</strong> chip tray below the prompt rather than into the textarea inline. Compile then places each chip by its tag's category — framing, setting, subject, lighting, style — so the prompt comes out in an order the model reads as one scene (see <a href="#prompt-compile">Compile</a> below).</li>
+                    <li><strong>LLM refine (Expand)</strong> — sends your current draft plus chips plus the same vocabulary to a text model and asks it to refine the text into a cinematographer-grade prompt that puts the subject in the scene and lights them with the scene's own light. It can run on the CPU so it never takes VRAM from a generation (see <a href="#prompt-expand-cpu">Running Expand on the CPU</a>).</li>
                 </ul>
 
                 <h3>The Vocabulary</h3>
@@ -2178,17 +2177,29 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     <li><strong>phrase</strong> — top bigrams and trigrams imported from caption analyses dropped in <code>fuk/ui/data/lora_captions/</code> by the standalone LoRA builder. These only appear when the matching LoRA is active in the model panel. They have no marker — they insert as raw text since they're already short natural-language phrases.</li>
                 </ul>
 
-                <h3>Compile (Deterministic)</h3>
-                <p>Compile expands every <code>#marker</code> in the textarea against the vocabulary, then appends a trailing <code>Style: …</code> sentence built from the chip tray. The result is written back to the textarea and the chip tray clears. No LLM is involved.</p>
+                <h3 id="prompt-compile">Compile (Deterministic)</h3>
+                <p>Compile builds the prompt from your text and the chip tray, placing each chip by its tag's category. The result is written back to the textarea and the chip tray clears. No LLM is involved.</p>
+                <table class="wiki-table">
+                    <thead><tr><th>Order</th><th>Slot</th><th>Tag categories</th></tr></thead>
+                    <tbody>
+                        <tr><td>1</td><td>Frame</td><td>composition, camera</td></tr>
+                        <tr><td>2</td><td>Scene</td><td>setting, location, atmosphere</td></tr>
+                        <tr><td>3</td><td>Subject</td><td>your own text, then character, wardrobe, subject and prop chips</td></tr>
+                        <tr><td>4</td><td>Light</td><td>lighting</td></tr>
+                        <tr><td>5</td><td>Style</td><td>style, color, and anything uncategorized — the trailing <code>Style: …</code> sentence</td></tr>
+                    </tbody>
+                </table>
+                <p>The order is the point. A prompt written as a portrait followed by a description of the room renders as a portrait pasted over a background plate: the model lights the wall with the lamp you named and gives the person its default even portrait light. Putting the place first, then who is in it, then the light straight after the subject makes the light read as falling on them.</p>
                 <ul>
-                    <li>If the textarea already ends in <code>.</code> <code>!</code> or <code>?</code> the punctuation isn't doubled.</li>
-                    <li>A blank line separates the main paragraph from the <code>Style:</code> sentence so the textarea reads as two paragraphs.</li>
+                    <li>Frame, scene, subject and light each become a paragraph, separated by blank lines. Their chips go in as live <code>#markers</code>, exactly as if you had typed them, so editing the tag later changes every prompt that uses it. Style chips are expanded into the <code>Style:</code> sentence as before.</li>
+                    <li>If a paragraph already ends in <code>.</code> <code>!</code> or <code>?</code> the punctuation isn't doubled.</li>
+                    <li>With only style chips in the tray, Compile does what it always did: your text, a blank line, then the <code>Style:</code> sentence.</li>
                     <li>Unknown markers (no matching tag or LoRA) stay in place and surface as a warning under the textarea.</li>
                     <li>If an active LoRA's trigger word never appears in the prompt, the response includes <code>missing_lora_triggers</code> — the UI doesn't auto-inject anything, but it's there so a future check could surface it.</li>
                 </ul>
 
                 <h3>Expand (LLM)</h3>
-                <p>Expand runs the same Compile step internally to produce a concrete draft, then sends that draft along with the vocabulary list to <code>qwen3-vl:8b</code>. The system prompt instructs the model to:</p>
+                <p>Expand runs the same Compile step internally to produce a concrete draft, then sends that draft along with the vocabulary list to the text model — <code>qwen3-vl:8b</code> on the GPU unless you've set a CPU model (see below). The system prompt instructs the model to:</p>
                 <ul>
                     <li>Refine the draft rather than rewrite it</li>
                     <li>Use vocabulary phrases verbatim where they apply</li>
@@ -2196,10 +2207,46 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     <li>Add motion language for Video tabs; suppress it for Image tabs</li>
                     <li>Return JSON: <code>{ positive, negative, notes? }</code></li>
                 </ul>
-                <p>On success the textarea is replaced with the model's positive prompt, the negative prompt is updated only if the model provided one, the chip tray clears, and any <code>notes</code> appear as a dismissible note under the warning row. Requires Ollama running and <code>qwen3-vl:8b</code> pulled — see Describe &amp; Tag for setup. Every request uses <code>keep_alive: 0</code> so the LLM is evicted from VRAM immediately and the generation pipeline gets it back.</p>
+                <p>On top of those, a set of <strong>integration rules</strong> overrides "refine, don't rewrite" wherever the draft breaks them — the model is told to rewrite or cut as needed:</p>
+                <ul>
+                    <li><strong>Put the subject in the scene</strong> — say where they are and what they're near, rather than a portrait followed by a background.</li>
+                    <li><strong>Light them with the scene's own sources</strong> — where each light falls on face, hair and body, in the same colour and direction as on the set, which side goes into shadow, and where their shadow lands.</li>
+                    <li><strong>Light the costume too</strong> — clothing, fur, fabric, props and skin take the light's colour. White fur goes amber on the lamp side and pink-red under red light; saturated red falls to near-black in shadow. Left unsaid, they render in catalogue colours.</li>
+                    <li><strong>Keep wardrobe short</strong> — inside the subject sentence, about 40 words, only what the framing shows. No inventories, no condition notes, nothing carried that isn't the point of the shot.</li>
+                    <li><strong>Order</strong> — setting, subject, light, style.</li>
+                </ul>
+                <p>Expand is also told about any <a href="#prompt-warnings">warning</a> the draft has (as "gaps to fix"), and given a word budget from the selected model's token limit — about 300 words for Qwen-Image, which was trained on prompts up to 512 tokens. Output is capped, so a runaway generation stops on its own.</p>
+                <p>On success the textarea is replaced with the model's positive prompt, the negative prompt is updated only if the model provided one, the chip tray clears, and any <code>notes</code> appear as a dismissible note under the warning row. The button shows <code>…</code> while it works. Requires Ollama running and the text model pulled — see Describe &amp; Tag for setup.</p>
 
-                <h3>Style Chips</h3>
-                <p>The chip tray appears below the prompt textarea whenever slot picks accumulate. Each chip shows the token's display name; hover for its expansion. Click the <code>×</code> on a chip to remove it, or <code>clear</code> on the tray header to drop them all. Chips persist visually until Compile or Expand bakes them into the textarea — at which point the tray clears.</p>
+                <h3 id="prompt-warnings">Warnings</h3>
+                <p>A row under the prompt flags problems as you type. It is computed from the resolved prompt (every <code>#marker</code> expanded) in under a millisecond, using the same call as the Expanded preview. Hover a warning for the full message.</p>
+                <ul>
+                    <li><strong>Length</strong> — counts text-encoder tokens (about four characters each) against the selected model's limits. It warns past the length the model was trained on (Qwen-Image: 512) and past the point where the pipeline silently drops the rest (FLUX.2, Krea 2, Wan: about 500).</li>
+                    <li><strong>Subject unlit</strong> — the prompt has a person (a <em>character</em> or <em>wardrobe</em> tag) and a scene around them (a <em>setting</em> or <em>location</em> tag, or any light named), but no <em>lighting</em> tag and no sentence putting light or shadow on their face, hair or body. That prompt renders the person evenly lit on top of a lit set. Add a lighting tag, or one sentence such as <em>"the lamp lights the left side of her face warm yellow"</em>. A bare character study with no scene stays quiet.</li>
+                    <li><strong>Light buried</strong> — the subject is lit, but the first sentence that does it starts past two thirds of what the model handles well (about token 341 of Qwen-Image's 512), where it counts least. The usual cause is a long wardrobe paragraph pushing the lighting back. In testing, the same dark-room scene integrated with its lighting at about token 300 and went flat at about token 425. Move the lighting up next to the subject, or shorten the subject block. Models trained on long prompts (Qwen-Image 2.1) have room for it and don't warn.</li>
+                </ul>
+                <p>"Shade" words don't count as light: <em>light brown hair</em>, <em>a healthy glow</em> and blonde <em>highlights</em> are colour, and a bottle's <em>neck</em> or a glass's <em>rim</em> isn't a person. The slot warnings are also logged with each generation and saved in its metadata as <code>prompt_slot_warnings</code>, so you can find which past renders had them.</p>
+
+                <h3 id="prompt-expand-cpu">Running Expand on the CPU</h3>
+                <p>Expand is text-only, so it doesn't need a vision model or the GPU. Given enough RAM, a mixture-of-experts text model runs it on the CPU at usable speed — speed on a CPU follows the <em>active</em> parameters, so a 30B model with about 3B active writes far better than an 8B model yet runs about as fast as a 3B one. On the CPU, Expand never takes VRAM from a running generation, and it keeps working while LoRA training holds the GPU.</p>
+                <p>Pull the model, then set the <code>llm</code> section of <code>defaults.json</code> and restart FUK:</p>
+<pre><code>ollama pull qwen3:30b-a3b-instruct-2507-q4_K_M
+
+"llm": {
+  "text_model": "qwen3:30b-a3b-instruct-2507-q4_K_M",
+  "text_device": "cpu",
+  "text_keep_alive": "30m"
+}</code></pre>
+                <ul>
+                    <li><strong>text_model</strong> — any Ollama text model. <code>null</code> uses the vision model (<code>qwen3-vl:8b</code>).</li>
+                    <li><strong>text_device</strong> — <code>"cpu"</code> runs it in RAM only (Ollama's <code>num_gpu: 0</code>); <code>"gpu"</code> keeps the old behaviour, loading into VRAM per call and unloading straight after (<code>keep_alive: 0</code>).</li>
+                    <li><strong>text_keep_alive</strong> — on the CPU, how long the model stays loaded after a call. Keeping it loaded also lets Ollama reuse the cached system prompt, which skips most of the reading on the next call.</li>
+                    <li><code>FUK_LLM_TEXT_MODEL</code> and <code>FUK_LLM_TEXT_DEVICE</code> override the file.</li>
+                </ul>
+                <p>On a 16-core Threadripper PRO the model above uses about 19 GB of RAM and writes about 16 tokens a second: the first Expand of a session takes about 55 s, later ones 30–40 s, and VRAM doesn't move. The same model also runs the Strict-describe cleanup pass in Describe &amp; Tag. Describe itself and the LoRA captioner still use the vision model. <code>GET /api/llm/health</code> reports the text model, its device and whether it is pulled.</p>
+
+                <h3>Slot Chips</h3>
+                <p>The <strong>Slots</strong> chip tray appears below the prompt textarea whenever slot picks accumulate. Each chip shows the token's display name; hover for its expansion. Click the <code>×</code> on a chip to remove it, or <code>clear</code> on the tray header to drop them all. Chips persist visually until Compile or Expand bakes them into the textarea — at which point the tray clears.</p>
                 <p>Chips don't persist across shot switches in v1; they live only in panel state. For project-wide style injection (apply a sentence to every shot in a sequence), use the Mood field on the <a href="#storyboard-tab">Storyboard tab</a> — it appends to every shot's prompt at generation time.</p>
 
                 <h3>Disabling States</h3>
@@ -2220,7 +2267,8 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                 <ul>
                     <li><code>GET /api/prompt/tokens?model=…&amp;active_loras=…</code> — unified token feed: tags + family-filtered LoRA triggers + caption phrases (only for active LoRAs). Returns <code>{ tokens, categories, model_family, active_lora_triggers }</code>.</li>
                     <li><code>POST /api/prompt/compile</code> — deterministic expansion. Body <code>{ text, model?, active_loras?, style_chips?, style_label? }</code>, returns <code>{ compiled, expanded_markers, unknown_markers, missing_lora_triggers, style_sentence }</code>.</li>
-                    <li><code>POST /api/prompt/expand</code> — LLM refinement. Body <code>{ text, model?, active_loras?, style_chips?, mode, intent? }</code>, returns <code>{ positive, negative, notes?, model, mode }</code>.</li>
+                    <li><code>POST /api/prompt/resolve</code> — expands markers and appends the storyboard mood, as generation will. Body <code>{ text, model?, active_loras?, apply_mood?, framing?, mode? }</code>, returns <code>{ resolved, segments, slot_warnings, expanded_markers, unknown_markers, … }</code>. Each slot warning is <code>{ code, message }</code> with <code>code</code> <code>subject_unlit</code> or <code>light_buried</code>.</li>
+                    <li><code>POST /api/prompt/expand</code> — LLM refinement. Body <code>{ text, model?, active_loras?, style_chips?, mode, intent? }</code>, returns <code>{ positive, negative, notes?, model, mode }</code>, where <code>model</code> is the text model that ran it.</li>
                 </ul>
                     </div>
                 </details>
