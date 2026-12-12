@@ -11,6 +11,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { usePod } from '../hooks/usePod';
 import { browseDirectory } from '../utils/fileBrowser';
 import { buildImageUrl, sizedImageUrl } from '../utils/constants';
 
@@ -566,6 +567,11 @@ export default function LoraTrainingTab() {
   const [job, setJob] = useState(null);
   const [log, setLog] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
+  // Train on the RunPod pod. Caption and annotate always run here (Ollama, and
+  // they're quick); only the Train step follows this.
+  const pod = usePod();
+  const [runOnPod, setRunOnPod] = useLocalStorage('fuk_lora_training_run_on_pod', false);
+  const remote = runOnPod && !!pod.connected;
   const logNext = useRef(0);
   const jobId = useRef(null);
   const lastStatus = useRef(null);
@@ -600,8 +606,8 @@ export default function LoraTrainingTab() {
 
   const runPreflight = useCallback(() => {
     if (!projectPath) return;
-    api(`/preflight${q(projectPath)}`).then(setPreflight).catch(e => setPreflight({ errors: [e.message], warnings: [] }));
-  }, [projectPath]);
+    api(`/preflight${q(projectPath)}${remote ? '&remote=true' : ''}`).then(setPreflight).catch(e => setPreflight({ errors: [e.message], warnings: [] }));
+  }, [projectPath, remote]);
   useEffect(() => { if (project && !dirty) runPreflight(); }, [project, dirty, runPreflight]);
 
   const save = async () => {
@@ -734,11 +740,25 @@ export default function LoraTrainingTab() {
                   <span className="lt-step-n">{control ? 3 : 2}</span>
                   <div className="lt-step-body">
                     <b>Train</b>
-                    <span className="lt-hint">Evicts FUK's loaded models; generation is blocked until training ends.</span>
+                    <span className="lt-hint">
+                      {remote
+                        ? "Runs on the RunPod pod, which fetches any weights it lacks. Checkpoints come back here as they're saved; this machine stays free."
+                        : "Evicts FUK's loaded models; generation is blocked until training ends."}
+                    </span>
                   </div>
+                  <label
+                    className={`fuk-pod-toggle ${pod.connected ? '' : 'is-disabled'}`}
+                    title={pod.connected
+                      ? 'Train on the RunPod pod: the project goes up, checkpoints come back to your LoRA folder'
+                      : 'No pod connected — connect one in Utilities → Pod'}
+                  >
+                    <input type="checkbox" checked={remote} disabled={running || !pod.connected}
+                      onChange={e => setRunOnPod(e.target.checked)} />
+                    Run on pod
+                  </label>
                   <button className="fuk-btn fuk-btn-primary fuk-btn-sm"
-                    disabled={running || dirty || (preflight?.errors?.length > 0)} onClick={() => start('/train')}>
-                    Train
+                    disabled={running || dirty || (preflight?.errors?.length > 0)} onClick={() => start('/train', { remote })}>
+                    {remote ? 'Train on Pod' : 'Train'}
                   </button>
                 </div>
               </div>
@@ -758,6 +778,7 @@ export default function LoraTrainingTab() {
                   <span>
                     <b>{job.kind}</b> · {job.project_name} ·{' '}
                     <span className={`lt-status lt-status--${job.status}`}>{job.status}</span>
+                    {job.remote && <span className="lt-hint"> on pod</span>}
                     {job.reattached && <span className="lt-hint"> (reattached after restart)</span>}
                   </span>
                   <span className="lt-hint">{job.started_at?.replace('T', ' ')}</span>

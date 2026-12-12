@@ -1506,6 +1506,10 @@
   border-radius: var(--radius-sm);
 }
 
+.dataset-setup-right > .fuk-pod-toggle {
+  align-self: flex-end;
+}
+
 .dataset-start-btn {
   width: 100%;
   padding: var(--spacing-sm);
@@ -1537,6 +1541,12 @@
 
 .dataset-status-label {
   font-size: var(--font-size-base);
+}
+
+.dataset-pod-badge {
+  margin-left: var(--spacing-xs-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
 }
 
 .dataset-status-right {

@@ -22,6 +22,7 @@ from lora_dataset_manager import (
     get_dataset_models,
     dataset_jobs,
     create_dataset_job,
+    adopt_dataset_job,
     run_dataset_job,
     rerun_single_variation,
     export_approved,
@@ -47,6 +48,15 @@ class CreateDatasetRequest(BaseModel):
     selected_packs: List[str]
     excluded_variation_ids: List[str] = []
     params: dict = {}
+    # Generate on the connected RunPod pod (pod_bridge.run_dataset_remote).
+    # The job is still created here; images come back as they finish.
+    remote: bool = False
+
+
+class AdoptRequest(BaseModel):
+    job_id: str
+    job_dir: str                         # on this machine, with dataset_manifest.json + sources/
+    variation_id: Optional[str] = None   # rerun just this one
 
 
 class ApproveRequest(BaseModel):
@@ -123,8 +133,44 @@ async def create_job(request: CreateDatasetRequest, background_tasks: Background
         excluded_variation_ids=request.excluded_variation_ids or [],
     )
 
-    background_tasks.add_task(run_dataset_job, job_id, _generation_backend)
+    if request.remote:
+        import pod_bridge
+        dataset_jobs[job_id]["remote"] = True
+        background_tasks.add_task(pod_bridge.run_dataset_remote, job_id)
+    else:
+        background_tasks.add_task(run_dataset_job, job_id, _generation_backend)
     return {"job_id": job_id, "status": "queued"}
+
+
+@router.post("/adopt")
+async def adopt_job(request: AdoptRequest, background_tasks: BackgroundTasks):
+    """Pod side: run a job another FUK created, from the folder it pushed here.
+
+    Variations and seeds come from its manifest, so the set is the one the
+    workstation planned. With variation_id, rerun only that image.
+    """
+    existing = dataset_jobs.get(request.job_id)
+    if request.variation_id:
+        job = existing or adopt_dataset_job(request.job_id, Path(request.job_dir), status="complete")
+        variation = next((v for v in job["variations"] if v["id"] == request.variation_id), None)
+        if not variation:
+            raise HTTPException(status_code=404, detail=f"Variation {request.variation_id!r} not found")
+        if variation["status"] == "running":
+            raise HTTPException(status_code=409, detail="Variation is already running")
+        # Before replying, so the workstation's first poll can't read the old result.
+        variation["status"] = "running"
+        background_tasks.add_task(rerun_single_variation, request.job_id, request.variation_id,
+                                  _generation_backend)
+        return {"job_id": request.job_id, "status": "rerunning"}
+
+    if existing and existing["status"] in ("queued", "running"):
+        raise HTTPException(status_code=409, detail="That dataset job is already running here")
+    try:
+        adopt_dataset_job(request.job_id, Path(request.job_dir))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    background_tasks.add_task(run_dataset_job, request.job_id, _generation_backend)
+    return {"job_id": request.job_id, "status": "queued"}
 
 
 @router.get("/{job_id}/stream")
@@ -173,6 +219,11 @@ async def stream_job(job_id: str):
             if job["status"] in ("running", "queued"):
                 cur = job["variations"][job["current_idx"]] if job["current_idx"] < len(job["variations"]) else None
                 snapshot["current_label"] = cur["label"] if cur else ""
+            if job.get("remote"):
+                snapshot["remote"] = True
+                snapshot["pod_phase"] = job.get("pod_phase")
+            if job.get("error"):
+                snapshot["error"] = job["error"]
 
             if snapshot != last_snapshot:
                 yield _sse(snapshot)
@@ -237,6 +288,9 @@ async def get_job(job_id: str):
         "current_idx":  cur_idx,
         "current_label": cur["label"] if cur else "",
         "approved_count": sum(1 for v in job["variations"] if v.get("approved") is True),
+        "remote":       bool(job.get("remote")),
+        "pod_phase":    job.get("pod_phase"),
+        "error":        job.get("error"),
     }
 
 
@@ -258,8 +312,9 @@ async def approve_variation(job_id: str, request: ApproveRequest):
 
 
 @router.post("/{job_id}/rerun/{variation_id}")
-async def rerun_variation(job_id: str, variation_id: str, background_tasks: BackgroundTasks):
-    """Re-generate a single variation, replacing its previous output."""
+async def rerun_variation(job_id: str, variation_id: str, background_tasks: BackgroundTasks,
+                          remote: bool = False):
+    """Re-generate a single variation, replacing its previous output (on the pod with remote)."""
     job = dataset_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
@@ -268,7 +323,14 @@ async def rerun_variation(job_id: str, variation_id: str, background_tasks: Back
         raise HTTPException(status_code=404, detail=f"Variation {variation_id!r} not found")
     if variation["status"] == "running":
         raise HTTPException(status_code=409, detail="Variation is already running")
-    background_tasks.add_task(rerun_single_variation, job_id, variation_id, _generation_backend)
+    if remote:
+        import pod_bridge
+        # The local runner would set these itself; here the UI must see the
+        # rerun start before the pod is even reached.
+        variation.update(status="running", error=None, approved=None)
+        background_tasks.add_task(pod_bridge.run_dataset_remote, job_id, variation_id)
+    else:
+        background_tasks.add_task(rerun_single_variation, job_id, variation_id, _generation_backend)
     return {"ok": True, "variation_id": variation_id}
 
 

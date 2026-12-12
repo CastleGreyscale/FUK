@@ -47,6 +47,9 @@ LEASE_HOLDER = "lora_training"
 # tqdm redraws its bar with \r; those lines are progress, not log.
 _TQDM_RE = re.compile(r"^\s*\d+%\|")
 _PROGRESS_RE = re.compile(r"^PROGRESS (\d+)/(\d+)$")
+# validate() errors about weights this machine lacks. Not an obstacle for a pod
+# run: the pod fetches its own (pod_bridge._ensure_components).
+_LOCAL_WEIGHT_ERRORS = ("Model weights not found:", "lora_checkpoint not found:")
 
 
 def _now() -> str:
@@ -148,6 +151,7 @@ class Job:
         self.pid: Optional[int] = None
         self.spawned_at = 0.0               # epoch secs; scopes the Windows tree walk
         self.reaped_code: Optional[int] = None
+        self.remote = False                 # running on the RunPod pod (pod_bridge)
         self.lock = threading.Lock()
 
     def add_log(self, line: str):
@@ -166,7 +170,7 @@ class Job:
                 "project_name": self.project.name, "status": self.status,
                 "detail": self.detail, "progress": dict(self.progress), "bar": self.bar,
                 "started_at": self.started_at, "finished_at": self.finished_at,
-                "summary": self.summary, "reattached": self.reattached,
+                "summary": self.summary, "reattached": self.reattached, "remote": self.remote,
                 "log": self.log[start:], "log_next": self.log_base + len(self.log),
                 "loss": list(self.loss),
             }
@@ -176,7 +180,7 @@ class TrainingManager:
     def __init__(self, *, projects_root: Path, models_root: Path, loras_root: Path,
                  captions_data_dir: Path, evict_gpu: Callable[[], None],
                  gpu_busy: Callable[[], Optional[str]], rescan_loras: Callable[[], None],
-                 llm, log=print):
+                 llm, log=print, remote_train: Optional[Callable] = None):
         self.projects_root = Path(projects_root)
         self.models_root = Path(models_root)
         self.loras_root = Path(loras_root)
@@ -185,6 +189,7 @@ class TrainingManager:
         self.gpu_busy = gpu_busy
         self.rescan_loras = rescan_loras
         self.llm = llm                      # llm_endpoints module (ollama_chat, ...)
+        self.remote_train = remote_train    # pod_bridge.train_remote, or None
         self._log = log
         self.trainer = DiffSynthTrainer()
         self.job: Optional[Job] = None      # running, or the most recent
@@ -479,10 +484,16 @@ class TrainingManager:
 
     # -- train -----------------------------------------------------------
 
-    def preflight(self, project: Path) -> dict:
-        """validate() + warnings() + the summary, without starting anything."""
+    def preflight(self, project: Path, remote: bool = False) -> dict:
+        """validate() + warnings() + the summary, without starting anything.
+
+        remote: for a run on the pod, weights missing here are no obstacle; the
+        pod fetches what it lacks and runs its own preflight before training.
+        """
         cfg = self.config(project)
         errors = self.trainer.validate(cfg)
+        if remote:
+            errors = [e for e in errors if not e.startswith(_LOCAL_WEIGHT_ERRORS)]
         warnings = self.trainer.warnings(cfg)
         images = self.trainer.dataset_images(cfg)
         uncaptioned = [i for i in images if not i.with_suffix(".txt").exists()]
@@ -524,6 +535,42 @@ class TrainingManager:
         job.detail = "Loading models..."
         threading.Thread(target=self._subprocess_worker, args=(job, log_path, watcher), daemon=True).start()
         return job.to_dict()
+
+    # -- train on the pod -------------------------------------------------
+
+    def start_train_remote(self, project: Path) -> dict:
+        """Train on the connected RunPod pod. The job slot is held here, the GPU lease isn't."""
+        if self.remote_train is None:
+            raise ConfigError("Running on a pod isn't available in this FUK")
+        project = Path(project)
+        preflight = self.preflight(project, remote=True)
+        if preflight["errors"]:
+            raise ConfigError("\n".join(preflight["errors"]))
+        job = self._begin("train", project, needs_gpu=False)
+        job.remote = True
+        job.detail = "Sending to the pod..."
+        for w in preflight["warnings"]:
+            job.add_log(f"⚠️  {w}")
+        self._write_run(job, {"remote": True, "log": str(project / RUN_DIR / "train.log")})
+        threading.Thread(target=self._remote_worker, args=(job, False), daemon=True).start()
+        return job.to_dict()
+
+    def _remote_worker(self, job: Job, resume: bool):
+        try:
+            cfg = self.config(job.project)
+            status, detail = self.remote_train(
+                job, local_output=self.trainer.output_location(cfg),
+                weights=self.trainer.weight_parts(cfg), resume=resume)
+        except Exception as e:              # noqa: BLE001 — PodError and anything unexpected
+            status, detail = "error", str(e)
+        if job.stop_requested and status not in ("done", "error"):
+            status, detail = "stopped", "Stopped by user"
+        try:
+            self.rescan_loras()             # checkpoints that came back
+        except Exception as e:
+            job.add_log(f"LoRA rescan failed: {e}")
+        self._finish(job, status, detail)
+        self._update_run(job, status=status, finished_at=job.finished_at)
 
     def _watch(self, job: Job, spec: ProgressSpec, rotate: bool) -> ProgressWatcher:
         def on_event(event):
@@ -612,6 +659,20 @@ class TrainingManager:
                 continue
             if run.get("status") != "running":
                 continue
+            if run.get("remote"):
+                # On the pod: nothing local to check. Following it again finds
+                # it still running there, or how it ended.
+                if self.remote_train is None:
+                    continue
+                job = Job(run["kind"], project)
+                job.remote = job.reattached = True
+                job.started_at = run.get("started_at", job.started_at)
+                job.detail = "Reattached to the pod run after a FUK restart"
+                job.add_log("Reattached to the training run on the pod after a FUK restart")
+                self.job = job
+                threading.Thread(target=self._remote_worker, args=(job, True), daemon=True).start()
+                self._log(f"[TRAINING] Reattached to pod training for {project.name}")
+                return
             pid = run.get("pid")
             needle = "train.py" if run.get("kind") == "train" else "lora_training.annotate"
             if pid and not WINDOWS:  # no WNOHANG/zombies on Windows

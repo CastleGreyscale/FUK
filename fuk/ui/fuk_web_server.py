@@ -4077,7 +4077,7 @@ def _gpu_busy_reason() -> Optional[str]:
     if running:
         return f"{len(running)} generation(s) running — wait for them to finish"
     from lora_dataset_manager import dataset_jobs
-    if any(j.get("status") == "running" for j in dataset_jobs.values()):
+    if any(j.get("status") == "running" and not j.get("remote") for j in dataset_jobs.values()):
         return "a LoRA Dataset Builder job is running"
     return None
 

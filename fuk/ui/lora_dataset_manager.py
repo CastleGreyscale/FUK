@@ -271,6 +271,36 @@ def create_dataset_job(
     return job_id
 
 
+def adopt_dataset_job(job_id: str, job_dir: Path, status: str = "queued") -> Dict:
+    """Register a job created by another FUK from its folder (pod side of pod_bridge).
+
+    The folder holds dataset_manifest.json and sources/, as create_dataset_job
+    wrote them. Returns the job, now in dataset_jobs under job_id.
+    """
+    job_dir = Path(job_dir)
+    manifest_path = job_dir / "dataset_manifest.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"No dataset_manifest.json in {job_dir}")
+    manifest = json.loads(manifest_path.read_text())
+    (job_dir / "generated").mkdir(exist_ok=True)
+    job = {
+        "job_id":       job_id,
+        "job_dir":      str(job_dir),
+        "subject_name": manifest["subject_name"],
+        "subject_type": manifest["subject_type"],
+        "source_paths": [str(job_dir / s) for s in manifest.get("sources", [])],
+        "variations":   manifest["variations"],
+        "params":       manifest.get("params", {}),
+        "created":      manifest.get("created") or datetime.now().isoformat(),
+        "status":       status,
+        "progress":     1.0 if status == "complete" else 0.0,
+        "current_idx":  0,
+        "error":        None,
+    }
+    dataset_jobs[job_id] = job
+    return job
+
+
 # ============================================================================
 # Runner
 # ============================================================================
