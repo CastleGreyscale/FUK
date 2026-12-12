@@ -100,6 +100,7 @@
                         <a href="#aovs" class="sidebar-link">AOVs &amp; Passes</a>
                         <a href="#exr-export" class="sidebar-link">EXR Export</a>
                         <a href="#lora-dataset-builder" class="sidebar-link">LoRA Dataset Builder</a>
+                        <a href="#lora-training" class="sidebar-link">LoRA Training</a>
                         <a href="#threed-reconstruction" class="sidebar-link">3D Reconstruction</a>
                         <a href="#cloud-gpu" class="sidebar-link">Cloud GPU (RunPod)</a>
                     </div>
@@ -1166,6 +1167,9 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     <li><strong>Curation</strong> — review generated images and vote thumbs up / thumbs down on each; finalize saves only the approved images</li>
                 </ol>
 
+                <h3>Running on a Pod</h3>
+                <p>With a <a href="#cloud-gpu">RunPod pod</a> connected, tick <strong>Run on pod</strong> above the Generate Dataset button to generate the set there. The set is planned locally first: variations and seeds are fixed before anything is sent. The source images go up, and each image comes back as soon as it finishes, so the grid fills in as it does locally. Reruns in the Curation phase follow the same checkbox, which also sits in the curation header. Approving and exporting always happen on your machine. If the pod doesn't have the edit model yet, it downloads it first.</p>
+
                 <h3>Setup Parameters</h3>
                 <table class="wiki-table">
                     <thead>
@@ -1199,6 +1203,57 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
 
                 <h3>Captioning</h3>
                 <p>Captions are generated automatically for each image based on the subject name and variation context. The caption format is compatible with most LoRA training pipelines (kohya_ss, SimpleTuner, etc.). Captions can be edited manually after generation — open the caption editor from the dataset panel before finalizing.</p>
+            </div>
+
+            <!-- LoRA Training -->
+            <div class="wiki-section" id="lora-training">
+                <h2>LoRA Training</h2>
+                <p>Trains a Qwen-Image LoRA from a folder of images, inside FUK. It runs FUK's own copy of DiffSynth in a separate process and holds the GPU while it trains: generation is refused until it finishes. The tool lives in the Utilities tab. After exporting approved images from the <a href="#lora-dataset-builder">LoRA Dataset Builder</a>, its <strong>Train a LoRA &rarr;</strong> button opens this tab with a new project already filled in.</p>
+
+                <h3>Workflow</h3>
+                <ol>
+                    <li><strong>Project</strong> — give it a name (letters, digits, <code>_</code> and <code>-</code>), the folder the images come from, and a preset (Style, Character, Object or Environment). The images are copied in. A <code>.txt</code> next to an image is kept as its caption</li>
+                    <li><strong>Caption</strong> — Ollama writes a caption for every image from the caption prompt, starting with the trigger word. Existing captions are kept unless you tick <em>Re-caption</em>. Captions can be edited in the dataset grid</li>
+                    <li><strong>Control images</strong> — only with control training (below)</li>
+                    <li><strong>Train</strong> — a preflight check lists any problems before you start: missing weights, uncaptioned images, settings that don't go together</li>
+                    <li><strong>Register</strong> — pick a checkpoint and add it to your LoRA list</li>
+                </ol>
+                <p>Settings are saved in the project's <code>project.toml</code>. Save them before running a step.</p>
+
+                <h3>Settings</h3>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Setting</th><th>Description</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>Base model</td><td>Qwen-Image or Qwen-Image 2512</td></tr>
+                        <tr><td>Trigger word</td><td>Starts every caption, and becomes the LoRA's <code>#token</code> when registered</td></tr>
+                        <tr><td>Learning rate</td><td>Default 5e-5</td></tr>
+                        <tr><td>Rank</td><td>8, 16, 32 or 64 (default 32). Alpha always equals the rank, so the LoRA's strength scale is 1.0</td></tr>
+                        <tr><td>Epochs / Repeats</td><td>How many passes over the dataset (default 16), and how often each image appears per pass. A checkpoint is saved after every epoch</td></tr>
+                        <tr><td>Resolution</td><td>A pixel budget; each image keeps its aspect ratio. 512² for quick tests, 1024² uses about 94% of a 24GB card at rank 32, 1328² is likely too big for 24GB</td></tr>
+                        <tr><td>Stream weights from CPU</td><td>Keeps the model in system RAM and streams it to the GPU. Needed on 24GB cards</td></tr>
+                        <tr><td>Optimizer on CPU</td><td>Frees about 2–4 GB of VRAM at high rank</td></tr>
+                        <tr><td>Caption prompt / model / image size</td><td>What Ollama is asked for each image, which vision model answers, and the size the image is sent at (768–1536px)</td></tr>
+                    </tbody>
+                </table>
+
+                <h3>Control Training</h3>
+                <p>Tick <strong>Control training</strong> to continue the In-Context-Control-Union LoRA instead of starting fresh. The control and your subject end up in one adapter, so nothing is stacked at generation time. Use the result with the Control Union model. Control training forces rank 64 and DiffSynth's 12-module set, and adds the Control images step. The control images come from either:</p>
+                <ul>
+                    <li><strong>A detector</strong> run over the dataset: OpenPose (non-commercial), Depth (MiDaS), Canny, Soft edge (HED), Line art, Line art (anime) or Normal (BAE). A fallback detector covers images where the first one finds nothing, e.g. OpenPose on a shot with no person. The licence of each detector is shown beside it</li>
+                    <li><strong>An existing folder</strong>, e.g. Blender passes, matched to the dataset by file name</li>
+                </ul>
+
+                <h3>While It Trains</h3>
+                <p>The tab shows progress, a loss chart and the trainer's log. <strong>Stop</strong> asks the trainer to finish cleanly before it is forced. Training runs on its own, so a FUK restart doesn't stop it: FUK picks the run back up when it starts again.</p>
+
+                <h3>Checkpoints and Registering</h3>
+                <p>Checkpoints are written to your LoRA folder as <code>loras/[project]/epoch-N.safetensors</code> and show up in the LoRA picker when the run ends. <strong>Register</strong> adds one to <code>defaults_loras.json</code> with the trigger word as its <code>#token</code>, the text the token expands to, and a default strength. It is offered for the models that share its base: Qwen-Image, Control Union and EliGen for a Qwen-Image LoRA, the 2512 models for a 2512 one, and only Control Union for a control-trained LoRA.</p>
+                <p><strong>Analyse captions</strong> finds the phrases your captions share and saves them where prompt autocomplete looks, so they are suggested whenever the LoRA's trigger is in the prompt.</p>
+
+                <h3>Running on a Pod</h3>
+                <p>With a <a href="#cloud-gpu">RunPod pod</a> connected, tick <strong>Run on pod</strong> beside the Train step; the button then reads <em>Train on Pod</em>. The project goes up to the pod, which downloads any weights it lacks, so the base model doesn't have to be on your machine. The log, loss chart and progress show here as usual. Checkpoints come back to your LoRA folder every two minutes and at the end, and your GPU stays free. If FUK restarts mid-run, it picks the pod run back up. Caption and Annotate always run locally.</p>
             </div>
 
             <!-- 3D Reconstruction -->
@@ -1356,9 +1411,11 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     <tbody>
                         <tr><td><a href="#video-panel">Video</a></td><td>Every video model. The button reads <em>Generate on Pod</em> while the box is ticked</td></tr>
                         <tr><td><a href="#postprocess-panel">Postprocess</a></td><td><a href="#sdr-to-hdr">SDR &rarr; HDR</a> and video upscales, SeedVR2 above all</td></tr>
+                        <tr><td><a href="#lora-dataset-builder">LoRA Dataset Builder</a></td><td>The whole generated set, and reruns from curation. Images come back one by one as they finish</td></tr>
+                        <tr><td><a href="#lora-training">LoRA Training</a></td><td>The Train step; the button reads <em>Train on Pod</em>. The pod downloads any weights it lacks, and checkpoints come back to your LoRA folder every two minutes and at the end, so your GPU stays free. If FUK restarts mid-run, it picks the pod run back up. Caption and Annotate still run locally</td></tr>
                     </tbody>
                 </table>
-                <p>Image generation, preprocessors, layers and export stay local. The checkbox is remembered per tab, and only applies while a pod is connected.</p>
+                <p>The Image tab, preprocessors, layers and export stay local. The checkbox is remembered per tab, and only applies while a pod is connected.</p>
 
                 <h3>What You Need on the RunPod Side</h3>
                 <p>This part is yours to set up once; FUK does not create accounts or credentials. RunPod's own documentation covers each step:</p>
@@ -1487,7 +1544,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>Postprocess</td><td>Upscaling and frame interpolation</td></tr>
                         <tr><td>Layers</td><td>Generate AOV passes — depth, normals, Cryptomatte — from an existing image or video</td></tr>
                         <tr><td>Export</td><td>Assemble AOV passes into multi-layer EXR files</td></tr>
-                        <tr><td>Utilities</td><td><a href="#model-manager">Model Manager</a>, <a href="#cloud-gpu">Pod</a>, <a href="#spec-tool">Spec Tool</a>, <a href="#lora-dataset-builder">LoRA Dataset Builder</a>, <a href="#describe-tag">Describe &amp; Tag</a> and <a href="#threed-reconstruction">3D Reconstruct</a></td></tr>
+                        <tr><td>Utilities</td><td><a href="#model-manager">Model Manager</a>, <a href="#cloud-gpu">Pod</a>, <a href="#spec-tool">Spec Tool</a>, <a href="#lora-dataset-builder">LoRA Dataset Builder</a>, <a href="#lora-training">LoRA Training</a>, <a href="#describe-tag">Describe &amp; Tag</a> and <a href="#threed-reconstruction">3D Reconstruct</a></td></tr>
                     </tbody>
                 </table>
 
