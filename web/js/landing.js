@@ -415,7 +415,7 @@
             }
             out.innerHTML = peak > 1
                 ? `<span>float peak <b>${peak.toFixed(2)}</b></span><span class="ok">${Math.log2(peak).toFixed(1)} stops over white kept</span>` +
-                  `<span class="warn">8-bit: ${(100 * over).toFixed(1)}% of the frame clipped</span>`
+                  `<span class="warn">${(100 * over).toFixed(1)}% of the frame above 1.0, past what 8-bit holds</span>`
                 : `<span>peak <b>${peak.toFixed(3)}</b></span><span>Nothing stored above 1.0 in this frame</span>`;
         }
 

@@ -20,6 +20,12 @@ from the MP4 that went into SDR->HDR). The exposure demo then compares the
 real 8-bit file against the float one. Without it the page clamps and
 quantises the float beauty itself, which is what an 8-bit file would keep.
 
+--match-sdr (with --sdr) scales the float so its midtones match the 8-bit
+original's. SDR->HDR output sits at its own exposure (often about a stop
+above the source); scene-linear exposure is arbitrary, so matching it means
+the wipe differs only where the 8-bit file ran out of range, not everywhere.
+The gain is recorded in the json as "sdrMatchGain".
+
 Output layout (the whole file gzipped):
     b"FUKD" | u32 version | u32 json_len | json | pad to 4 | buffers...
 json["buffers"] lists name, type, offset (from the start of the buffer
@@ -160,6 +166,8 @@ def main():
     ap.add_argument("--aspect", type=float, default=16 / 9, help="crop aspect (default 16:9, the page's stage)")
     ap.add_argument("--color-space", help="override the file's fuk/colorSpace (Linear, ACEScg, sRGB)")
     ap.add_argument("--sdr", type=Path, help="8-bit original of the same frame (PNG/JPG) for the exposure demo")
+    ap.add_argument("--match-sdr", action="store_true",
+                    help="scale the float so its midtones match the --sdr original")
     ap.add_argument("--label", help="file name shown in the demo bar (default: the EXR's name)")
     args = ap.parse_args()
 
@@ -187,13 +195,13 @@ def main():
         meta["buffers"].append({"name": name, "type": typ, "offset": offset, "shape": list(shape)})
         blobs.append(data)
 
+    if args.match_sdr and not args.sdr:
+        sys.exit("--match-sdr needs --sdr")
+
     rgb = to_rec709_linear(src["rgb"], color_space)
     rgb = resize(crop_16x9(rgb, w, h, args.aspect), size)
-    peak = float(np.max(rgb))
-    meta["peak"] = peak
-    meta["clippedFraction"] = float(np.mean(np.any(rgb > 1.0, axis=-1)))
-    add("beauty", "f16p", f16_planed(rgb), (H, W, 3))
 
+    sdr = None
     if args.sdr:
         img = cv2.imread(str(args.sdr), cv2.IMREAD_COLOR)
         if img is None:
@@ -204,9 +212,30 @@ def main():
         if abs(sw / sh - w / h) > 0.01:
             sys.exit(f"{args.sdr} is {sw}x{sh}, a different shape from the EXR's {w}x{h}")
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        img = resize(crop_16x9(img, sw, sh, args.aspect), size)
+        sdr = np.ascontiguousarray(resize(crop_16x9(img, sw, sh, args.aspect), size))
         meta["sdrSource"] = args.sdr.name
-        add("sdr", "u8", np.ascontiguousarray(img).tobytes(), (H, W, 3))
+
+    if args.match_sdr:
+        # Median float/8-bit luminance ratio over the 8-bit's midtones: above
+        # the noise floor, below the highlight shoulder where they should differ.
+        s = sdr.astype(np.float32) / 255
+        s_lin = np.where(s <= 0.04045, s / 12.92, ((s + 0.055) / 1.055) ** 2.4)
+        luma = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+        ls, lf = s_lin @ luma, rgb @ luma
+        mids = (ls > 0.05) & (ls < 0.5) & (lf > 0)
+        if mids.sum() < 1000:
+            sys.exit("Too few midtone pixels to match the float to the 8-bit original.")
+        gain = float(np.median(ls[mids] / lf[mids]))
+        rgb = rgb * np.float32(gain)
+        meta["sdrMatchGain"] = gain
+        print(f"matched to the 8-bit original: float x{gain:.3f} ({np.log2(gain):+.2f} stops)")
+
+    peak = float(np.max(rgb))
+    meta["peak"] = peak
+    meta["clippedFraction"] = float(np.mean(np.any(rgb > 1.0, axis=-1)))
+    add("beauty", "f16p", f16_planed(rgb), (H, W, 3))
+    if sdr is not None:
+        add("sdr", "u8", sdr.tobytes(), (H, W, 3))
 
     if "alpha" in src:
         a = resize(crop_16x9(src["alpha"], w, h, args.aspect), size)
