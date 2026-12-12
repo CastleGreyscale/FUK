@@ -15,11 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "fuk" / "ui"))
 sys.path.insert(0, str(ROOT / "fuk"))
 
-import lora_dataset_manager as ldm  # noqa: E402
-import pod_bridge  # noqa: E402
-from core.lora_training import projects as proj_mod  # noqa: E402
-from core.lora_training.config import load_config  # noqa: E402
-from core.lora_training.diffsynth_train import CONTROL_UNION_CHECKPOINT, DiffSynthTrainer  # noqa: E402
+import lora_dataset_manager as ldm
+import pod_bridge
+from core.lora_training import projects as proj_mod
+from core.lora_training.config import load_config
+from core.lora_training.diffsynth_train import CONTROL_UNION_CHECKPOINT, DiffSynthTrainer
 
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -72,6 +72,7 @@ def test_weight_parts_include_the_control_union_checkpoint(tmp_path):
     assert (repo, pattern) in DiffSynthTrainer().weight_parts(cfg)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the pod bridge runs on rsync: POSIX only")
 def test_push_project_repoints_the_checkpoint_at_the_pods_models(tmp_path, fast, monkeypatch):
     project = _project(tmp_path, control=True)
     models = tmp_path / "models"
@@ -246,9 +247,9 @@ def test_follow_dataset_pulls_before_marking_complete(tmp_path, fast, monkeypatc
 
 
 def test_dataset_endpoints_route_remote_work_to_the_bridge(tmp_path, monkeypatch):
+    import lora_dataset_endpoints as lde
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    import lora_dataset_endpoints as lde
 
     started = []
 
