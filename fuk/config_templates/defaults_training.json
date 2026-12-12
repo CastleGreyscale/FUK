@@ -1,0 +1,54 @@
+{
+  "_lora_training_comment": "Utilities → LoRA Training. projects_root: where new training projects are created (null = outputs/lora_training); any folder holding a project.toml can also be opened directly. Trained LoRAs land in scanned_loras_path/<project>/epoch-N.safetensors (defaults_loras.json), so the LoRA picker lists them as <project>/epoch-N. new_project is what a fresh form starts with; presets are the buttons above it — clicking one overwrites the fields it names, anything it omits keeps its current value. [BRIEF CONTEXT HELPER] in a caption prompt is a placeholder: replace it with a few words about the set before captioning. There is no network_alpha: DiffSynth always trains with alpha = rank (scale 1.0).",
+  "lora_training": {
+    "projects_root": null,
+    "new_project": {
+      "learning_rate": "5e-5",
+      "network_dim": 32,
+      "max_epochs": 16,
+      "num_repeats": 1,
+      "resolution": 1024,
+      "model_id": "Qwen/Qwen-Image",
+      "caption_max_size": 1024,
+      "caption_prompt": "Describe this image in detail for AI training. Include the subject, setting, lighting, mood, color palette, composition, and any notable visual elements."
+    },
+    "presets": {
+      "style": {
+        "label": "Style",
+        "learning_rate": "3e-5",
+        "network_dim": 32,
+        "max_epochs": 12,
+        "num_repeats": 1,
+        "resolution": 1024,
+        "caption_prompt": "Describe this image in 3-4 sentences focusing on the visual style and cinematographic qualities.\n\nThis is a cinematic image from [BRIEF CONTEXT HELPER].\n\nEmphasize:\n- Lighting, color palette, and film grain characteristics\n- Composition and framing style\n- Mood and atmosphere\n- Brief subject description\n\nWrite naturally and descriptively"
+      },
+      "character": {
+        "label": "Character",
+        "learning_rate": "5e-5",
+        "network_dim": 32,
+        "max_epochs": 20,
+        "num_repeats": 1,
+        "resolution": 1024,
+        "caption_prompt": "Describe this image in 3-4 sentences focusing on the visual characteristics of the subject.\n\nThis is a cinematic image of [BRIEF CONTEXT HELPER].\n\nEmphasize:\n- Wardrobe, props, jewelry\n- Detailed description of face, hands, hair, eyes, nose\n\nEnd with one or two sentences on the setting and lighting, including a plain studio background if that is what it is.\n\nWrite naturally and descriptively"
+      },
+      "object": {
+        "label": "Object",
+        "learning_rate": "1e-4",
+        "network_dim": 16,
+        "max_epochs": 12,
+        "num_repeats": 4,
+        "resolution": 1024,
+        "caption_prompt": "Describe this image in 3-4 sentences focusing on the visual characteristics of the object.\n\nEmphasize:\n- Shape, material, and surface texture\n- Color and any distinctive markings or features\n- Lettering or logos\n\nEnd with one or two sentences on the setting and lighting, including a plain studio background if that is what it is.\n\nWrite naturally and descriptively"
+      },
+      "environment": {
+        "label": "Environment",
+        "learning_rate": "5e-5",
+        "network_dim": 32,
+        "max_epochs": 16,
+        "num_repeats": 1,
+        "resolution": 1024,
+        "caption_prompt": "Describe this image in 3-4 sentences focusing on the visual characteristics of the environment.\n\nEmphasize:\n- Architectural elements or landscape features\n- Lighting conditions, time of day, and weather\n- Color palette and film grain\n- Mood and atmosphere\n\nWrite naturally and descriptively"
+      }
+    }
+  }
+}
