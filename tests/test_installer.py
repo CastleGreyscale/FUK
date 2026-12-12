@@ -95,6 +95,33 @@ def test_templates_are_valid_json():
         json.loads(t.read_text(encoding="utf-8"))
 
 
+def test_every_config_fragment_the_server_reads_ships_a_template():
+    """A fragment with no template is silently absent on every new install
+    (defaults_training.json was, so LoRA Training had no presets)."""
+    from fuk import paths as fuk_paths
+
+    tree = ast.parse((REPO / "fuk" / "ui" / "fuk_web_server.py").read_text(encoding="utf-8"))
+    fragments = {n.value for loop in ast.walk(tree) if isinstance(loop, ast.For)
+                 and isinstance(loop.iter, ast.Tuple) and getattr(loop.target, "id", "") == "_fragment"
+                 for n in loop.iter.elts if isinstance(n, ast.Constant)}
+    assert "defaults_training.json" in fragments
+    missing = sorted(f for f in fragments if not (fuk_paths.TEMPLATES_DIR / f).is_file())
+    assert not missing, f"no template in fuk/config_templates/ for {missing}"
+
+
+def test_fresh_install_gets_the_training_presets(iso, monkeypatch):
+    from fuk import paths as fuk_paths
+    from fuk.cli import setup
+
+    cfg = iso / "fukcfg"
+    monkeypatch.setattr(fuk_paths, "CONFIG_DIR", cfg)
+    setup.write_configs(iso / "models", lambda *a: None)
+    training = json.loads((cfg / "defaults_training.json").read_text(encoding="utf-8"))["lora_training"]
+    assert set(training["presets"]) == {"style", "character", "object", "environment"}
+    assert training["projects_root"] is None
+    assert training["new_project"]["model_id"] == "Qwen/Qwen-Image"
+
+
 def test_write_configs_substitutes_models_dir(iso, monkeypatch):
     from fuk import paths as fuk_paths
     from fuk.cli import setup
