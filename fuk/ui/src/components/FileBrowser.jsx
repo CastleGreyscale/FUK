@@ -222,28 +222,6 @@ function FileBrowser({ request, projectFolder, onDone }) {
     onDone({ success: true, files: (multiple ? files : files.slice(0, 1)).map(toMediaFile) });
   }, [multiple, onDone, rememberRecent]);
 
-  const confirm = useCallback(() => {
-    if (!listing) return;
-    if (saving) {
-      if (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir') navigate(chosenEntries[0].path);
-      else saveAs();
-      return;
-    }
-    if (pickingFiles) {
-      if (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir') {
-        navigate(chosenEntries[0].path);
-      } else {
-        pickFiles(chosenEntries, listing.path);
-      }
-      return;
-    }
-    const dir = chosenEntries.length === 1 && chosenEntries[0].kind === 'dir'
-      ? chosenEntries[0].path
-      : listing.path;
-    rememberRecent(dir);
-    onDone({ success: true, directory: dir });
-  }, [listing, saving, saveAs, pickingFiles, chosenEntries, navigate, pickFiles, rememberRecent, onDone]);
-
   // Save into the current folder. The name keeps the default's extension (the
   // file is copied as is, so it can't change type). An existing file is only
   // replaced after the user says so.
@@ -279,6 +257,28 @@ function FileBrowser({ request, projectFolder, onDone }) {
       setCheckingSave(false);
     }
   }, [listing, checkingSave, fileName, request.defaultName, rememberRecent, onDone]);
+
+  const confirm = useCallback(() => {
+    if (!listing) return;
+    if (saving) {
+      if (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir') navigate(chosenEntries[0].path);
+      else saveAs();
+      return;
+    }
+    if (pickingFiles) {
+      if (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir') {
+        navigate(chosenEntries[0].path);
+      } else {
+        pickFiles(chosenEntries, listing.path);
+      }
+      return;
+    }
+    const dir = chosenEntries.length === 1 && chosenEntries[0].kind === 'dir'
+      ? chosenEntries[0].path
+      : listing.path;
+    rememberRecent(dir);
+    onDone({ success: true, directory: dir });
+  }, [listing, saving, saveAs, pickingFiles, chosenEntries, navigate, pickFiles, rememberRecent, onDone]);
 
   const cancel = useCallback(() => onDone(CANCELLED), [onDone]);
 
