@@ -5,7 +5,16 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-12
+
 ### Added
+- **TRELLIS.2 in the 3D tab.** TRELLIS.2-4B turns one image into a mesh with a full PBR material (base colour with alpha, plus a metallic/roughness texture) at up to 1536³. It writes GLB or OBJ; TRELLIS stays for splat PLYs. Settings: resolution (512/1024/1536), face target, and texture size up to 4096. The viewer shows real metallic and roughness. It installs into its own environment, so it can't break TRELLIS: opt in with `FUK_INSTALL_TRELLIS2_ENV=1 ./setup.sh`. Its image encoder (DINOv3) is gated on Hugging Face, and the installer explains how to get access. Background removal uses the MIT-licensed BiRefNet. On a 4090: about 5 minutes for a first 1024 run, 3.3 GB VRAM in low-VRAM mode.
+- **Blender video with LTX-2.5 and MiniMax-H3 Control.** The add-on's video panel now offers four models: Wan VACE, Wan Animate, MiniMax-H3 Control and LTX-2.5. The last two make audio too. LTX reads the control clip through an IC-LoRA: **Union Control** (pose, depth and canny from the Control pass) or **Layout-To-Render** (a Workbench playblast, for sets, props and camera). Steps and CFG are kept per model in the shot, and the frame count is trimmed to each model's grid.
+- **Run on pod for the LoRA Dataset Builder and LoRA training.** Both get the "Run on pod" checkbox that Video and Postprocess have.
+  - **Dataset Builder:** the set is planned here and generated on the pod, and each image comes back as soon as it's done. Reruns from curation can go to the pod too. Approving and exporting stay local.
+  - **Training:** the Train step runs on the pod. The pod downloads any weights it's missing, and checkpoints come back every two minutes and at the end. Your GPU stays free. If FUK restarts mid-run, it picks the pod run back up. Captioning and control images still run locally.
+  - The auto-stop, the "pod is busy" check and the pod's own safety net count training and dataset builds. They won't stop a pod mid-run or before its images and checkpoints are back.
+  - Dataset builds on a pod need the 0.1.6 pod image.
 - **Strict (tag-ready) describe.** With a focus set, Describe & Tag now describes only that element, the way a tag needs it. It works out what kind of tag the focus is (face, eyes, iris, hair, skin, makeup, expression, pose, wardrobe, lighting, setting, camera, colour, or a prop/subject) and leaves out what other tags or the scene supply. No subject tag gets a backdrop or lighting, so it won't pull a studio look into every scene. A face tag leaves out hair, makeup, eye colour and freckles. A lighting tag describes only the light, not the head angle, skin or hair. If anything excluded slips through, a quick text-only pass removes it, and anything left is listed under the result. On by default; untick **Strict** for the old behaviour. New focus chips: Face, Eyes, Hair, Skin, Makeup, Expression, Pose.
 - **Prompt length readout.** The prompt panel counts text-encoder tokens against the selected model's limits. It warns past the length the model was trained on (Qwen-Image: 512) and past the point where the pipeline silently drops the rest (FLUX.2, Krea 2, Wan: about 500).
 - **Two-stage control options.** For control runs over the pixel budget:
@@ -22,9 +31,11 @@ publishes the section for that version as the GitHub release notes.
 - **Prompt helpers can run on the CPU.** A new `llm` section in `defaults.json` gives Expand and the strict-describe cleanup pass their own text model. With `"text_device": "cpu"` it runs in RAM (`num_gpu=0`), stays loaded between calls, never touches VRAM, and is allowed while LoRA training holds the GPU. A mixture-of-experts model fits best, e.g. `qwen3:30b-a3b-instruct-2507-q4_K_M` (~19 GB of RAM). Off by default: describe and the LoRA captioner still use the vision model. `/api/llm/health` reports the text model.
 
 ### Changed
+- **Searchable Prefetch list.** The Pod panel's Prefetch field is now a picker. Picked models show as chips with their type and download size, and × removes one. The search box lists everything on click and matches every word you type against names, aliases and descriptions, e.g. "qwen edit" or "upscale". Your saved list carries over.
 - **Wardrobe describe drops the catalogue voice.** Strict describe for clothing now asks for the clothes as worn, in about 40 words, with visible wear instead of "condition". It removes product-listing wording ("pristine", "all items feature…", "no visible fasteners", things carried or held), which pulled catalogue light into the scene.
 
 ### Fixed
+- **RunPod image.** The image is down from 29.9 GB to 18.9 GB: uv's download cache is no longer baked in. On a fresh volume, outputs and UI data now land in `/workspace/fuk` instead of under the pod's home folder. Restarting services over SSH now stops and restarts the frontend too.
 - Blender depth passes for control are normalised as inverse depth, which matches the depth estimators the control model was trained on. A distant ground plane no longer flattens everything near the camera into near-white.
 
 ## [0.1.5] - 2026-12-09
