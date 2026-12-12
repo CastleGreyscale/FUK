@@ -27,7 +27,7 @@ const StoryboardPinIcon = ({ className, style }) => (
 
 
 
-// Save-a-copy button. Opens a native "Save As" dialog (server-side) and copies
+// Save-a-copy button. Opens the in-app file browser in save mode and copies
 // the generation's png/mp4 to the chosen location. `compact` = icon only for
 // action bars; `large` = labeled button for the gallery detail panel.
 function SaveButton({ generation, variant = 'compact' }) {

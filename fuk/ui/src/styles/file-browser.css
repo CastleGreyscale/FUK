@@ -419,3 +419,22 @@
 .fb-filter {
   width: auto;
 }
+
+/* Save mode: name field fills the space the selection summary uses */
+.fb-save-form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.fb-save-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.fb-save-input {
+  flex: 1;
+  min-width: 0;
+}

@@ -2,7 +2,10 @@
  * History API utilities for registering imports
  */
 
+import { browseSave } from './fileBrowser';
+
 const API_URL = '/api';
+const EXPORT_DIR_KEY = 'fuk_export_dir';   // last folder a generation was saved to
 
 /**
  * Register an imported file in history
@@ -20,9 +23,9 @@ const API_URL = '/api';
 /**
  * Save a generation's output file (png/mp4/…) to a user-chosen location.
  *
- * Opens a native "Save As" dialog on the server (this is a local app) and copies
- * the file there — for pulling finished generations out of the project cache to
- * share / post for approval.
+ * Opens the in-app file browser in save mode and has the server copy the file
+ * there — for pulling finished generations out of the project cache to share /
+ * post for approval. The browser opens in the folder last saved to.
  *
  * @param {object} generation - History item (uses .path/.preview + .id/.name)
  * @returns {Promise<{success: boolean, path?: string, cancelled?: boolean, error?: string}>}
@@ -36,17 +39,26 @@ export async function saveGenerationToLocation(generation) {
   const base = String(generation.id || generation.name || 'generation').replace(/[\\/]+/g, '_');
   const name = ext && ext.length <= 5 ? `${base}.${ext}` : base;
 
+  const choice = await browseSave({
+    title: 'Save Generation As',
+    defaultName: name,
+    initialDir: localStorage.getItem(EXPORT_DIR_KEY) || null,
+  });
+  if (!choice.success) return { success: false, cancelled: true };
+
   try {
     const response = await fetch(`${API_URL}/project/generations/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source, name }),
+      body: JSON.stringify({ source, dest: choice.path, overwrite: Boolean(choice.overwrite) }),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       return { success: false, error: error.detail || 'Save failed' };
     }
-    return await response.json();
+    const result = await response.json();
+    if (result.directory) localStorage.setItem(EXPORT_DIR_KEY, result.directory);
+    return result;
   } catch (err) {
     console.error('[HistoryAPI] Save error:', err);
     return { success: false, error: err.message };

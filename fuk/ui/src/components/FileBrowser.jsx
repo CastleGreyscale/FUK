@@ -2,7 +2,8 @@
  * FileBrowser — in-app file and folder picker.
  *
  * Replaces the native tkinter dialogs. Opened through utils/fileBrowser.js
- * (browseFiles / browseDirectory); FileBrowserHost is mounted once in App.
+ * (browseFiles / browseDirectory / browseSave); FileBrowserHost is mounted
+ * once in App.
  *
  * - Path bar: type or paste a folder, file, or sequence (####, %04d, Nuke's
  *   trailing "1001-1100"). Enter on a pasted file picks it straight away.
@@ -11,6 +12,8 @@
  * - Folders load a page at a time as you scroll.
  *
  * - New folder (toolbar) creates one in the current folder and opens it.
+ * - Save mode: a name field in the footer. Clicking a file copies its name;
+ *   saving over an existing file asks first.
  *
  * Keys: Enter opens/picks, Backspace goes up, Esc cancels, Ctrl+A selects
  * all; Ctrl/Shift+click multi-selects when the caller allows it.
@@ -39,6 +42,15 @@ const FILTER_OPTIONS = [
 const KIND_ICONS = { dir: Folder, image: Camera, video: Film, sequence: SequenceIcon, file: Layers };
 
 const baseName = (path) => path.replace(/\/+$/, '').split('/').pop() || path;
+
+// ".png" from "gen_012.png"; '' when there is none
+const extOf = (name) => (/(\.[^./\\]+)$/.exec(name || '') || [])[1] || '';
+
+// Folder + name, with the folder's own separator (Windows paths use "\")
+function joinPath(dir, name) {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+  return dir.endsWith(sep) ? dir + name : dir + sep + name;
+}
 
 function formatSize(bytes) {
   if (bytes == null) return '';
@@ -82,6 +94,7 @@ function EntryThumb({ entry }) {
 function FileBrowser({ request, projectFolder, onDone }) {
   const { mode, title, multiple, detectSequences } = request;
   const pickingFiles = mode === 'files';
+  const saving = mode === 'save';
 
   const [favorites, setFavorites] = useLocalStorage('fuk_browser_favorites', []);
   const [recent, setRecent] = useLocalStorage('fuk_browser_recent', []);
@@ -94,6 +107,8 @@ function FileBrowser({ request, projectFolder, onDone }) {
   const [selected, setSelected] = useState(() => new Set());
   const [newFolderName, setNewFolderName] = useState(null);  // null = creator closed
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [fileName, setFileName] = useState(request.defaultName || '');
+  const [checkingSave, setCheckingSave] = useState(false);
 
   const anchorRef = useRef(null);       // shift-click range start
   const loadSeq = useRef(0);            // drops responses from superseded loads
@@ -101,10 +116,12 @@ function FileBrowser({ request, projectFolder, onDone }) {
   const sentinelRef = useRef(null);
   const pathInputRef = useRef(null);
   const newFolderInputRef = useRef(null);
+  const fileNameInputRef = useRef(null);
   const currentPathRef = useRef(request.initialDir || recent[0] || projectFolder || null);
 
   const entries = listing?.entries ?? [];
-  const isSelectable = (entry) => pickingFiles || entry.kind === 'dir';
+  // Saving onto a frame sequence makes no sense, so only folders and files
+  const isSelectable = (entry) => entry.kind === 'dir' || pickingFiles || (saving && entry.kind !== 'sequence');
 
   // Selected entries, including a pasted pick that sits beyond the loaded pages
   const chosenEntries = useMemo(() => {
@@ -185,10 +202,14 @@ function FileBrowser({ request, projectFolder, onDone }) {
     return () => io.disconnect();
   }, [listing, loadMore]);
 
+  // Save mode starts in the name field with the part before the extension
+  // selected, so typing replaces the name and keeps the extension.
   useEffect(() => {
-    pathInputRef.current?.focus();
-    pathInputRef.current?.select();
-  }, []);
+    const input = saving ? fileNameInputRef.current : pathInputRef.current;
+    input?.focus();
+    if (saving && input) input.setSelectionRange(0, input.value.length - extOf(input.value).length);
+    else input?.select();
+  }, [saving]);
 
   const rememberRecent = useCallback((dir) => {
     setRecent(prev => [dir, ...prev.filter(d => d !== dir)].slice(0, MAX_RECENT));
@@ -203,6 +224,11 @@ function FileBrowser({ request, projectFolder, onDone }) {
 
   const confirm = useCallback(() => {
     if (!listing) return;
+    if (saving) {
+      if (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir') navigate(chosenEntries[0].path);
+      else saveAs();
+      return;
+    }
     if (pickingFiles) {
       if (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir') {
         navigate(chosenEntries[0].path);
@@ -216,7 +242,43 @@ function FileBrowser({ request, projectFolder, onDone }) {
       : listing.path;
     rememberRecent(dir);
     onDone({ success: true, directory: dir });
-  }, [listing, pickingFiles, chosenEntries, navigate, pickFiles, rememberRecent, onDone]);
+  }, [listing, saving, saveAs, pickingFiles, chosenEntries, navigate, pickFiles, rememberRecent, onDone]);
+
+  // Save into the current folder. The name keeps the default's extension (the
+  // file is copied as is, so it can't change type). An existing file is only
+  // replaced after the user says so.
+  const saveAs = useCallback(async (rawName) => {
+    if (!listing || checkingSave) return;
+    let name = (rawName ?? fileName).trim();
+    if (!name) return;
+    if (/[\\/]/.test(name)) {
+      setError('Type just a file name. Use the path bar above to change folder.');
+      return;
+    }
+    const ext = extOf(request.defaultName);
+    if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name += ext;
+    const dest = joinPath(listing.path, name);
+
+    setCheckingSave(true);
+    try {
+      const params = new URLSearchParams({ path: dest, filter: 'any', sequences: 'false', limit: '1' });
+      const res = await fetch(`${API_URL}/browser/list?${params}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      if (data.path === dest && !data.missing) {
+        setError(`${name} is a folder. Choose another name.`);
+        return;
+      }
+      const exists = Boolean(data.selected_entry);
+      if (exists && !window.confirm(`${name} already exists. Replace it?`)) return;
+      rememberRecent(listing.path);
+      onDone({ success: true, path: dest, overwrite: exists });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setCheckingSave(false);
+    }
+  }, [listing, checkingSave, fileName, request.defaultName, rememberRecent, onDone]);
 
   const cancel = useCallback(() => onDone(CANCELLED), [onDone]);
 
@@ -234,6 +296,7 @@ function FileBrowser({ request, projectFolder, onDone }) {
     // A pasted file or sequence: pick it, no second click needed
     const hit = data?.selected_entry;
     if (pickingFiles && hit && hit.kind !== 'dir') pickFiles([hit], data.path);
+    if (saving && hit && hit.kind !== 'dir' && hit.kind !== 'sequence') setFileName(hit.name);
   };
 
   const openNewFolder = () => {
@@ -286,6 +349,7 @@ function FileBrowser({ request, projectFolder, onDone }) {
       });
     } else {
       setSelected(new Set([entry.path]));
+      if (saving && entry.kind !== 'dir') setFileName(entry.name);
     }
     anchorRef.current = index;
   };
@@ -293,6 +357,10 @@ function FileBrowser({ request, projectFolder, onDone }) {
   const handleEntryDoubleClick = (entry) => {
     if (entry.kind === 'dir') navigate(entry.path);
     else if (pickingFiles) pickFiles([entry], listing.path);
+    else if (saving && isSelectable(entry)) {
+      setFileName(entry.name);
+      saveAs(entry.name);
+    }
   };
 
   // Keys run in the capture phase and stop there, so global shortcuts don't
@@ -352,10 +420,14 @@ function FileBrowser({ request, projectFolder, onDone }) {
   );
 
   const fileCount = chosenEntries.filter(e => e.kind !== 'dir').length;
-  const primaryLabel = pickingFiles
-    ? (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir' ? 'Open Folder' : 'Open')
-    : (chosenEntries.length === 1 && chosenEntries[0].kind === 'dir' ? 'Select Folder' : 'Select This Folder');
-  const primaryDisabled = !listing || (pickingFiles && fileCount === 0 && !(chosenEntries.length === 1 && chosenEntries[0].kind === 'dir'));
+  const dirChosen = chosenEntries.length === 1 && chosenEntries[0].kind === 'dir';
+  let primaryLabel;
+  if (saving) primaryLabel = dirChosen ? 'Open Folder' : 'Save';
+  else if (pickingFiles) primaryLabel = dirChosen ? 'Open Folder' : 'Open';
+  else primaryLabel = dirChosen ? 'Select Folder' : 'Select This Folder';
+  const primaryDisabled = !listing
+    || (pickingFiles && fileCount === 0 && !dirChosen)
+    || (saving && !dirChosen && (!fileName.trim() || checkingSave));
   const selectionSummary = pickingFiles
     ? (fileCount > 1 ? `${fileCount} selected` : chosenEntries[0]?.name || (multiple ? 'Ctrl/Shift+click to select several' : ''))
     : (chosenEntries[0]?.kind === 'dir' ? chosenEntries[0].path : listing?.path || '');
@@ -487,7 +559,21 @@ function FileBrowser({ request, projectFolder, onDone }) {
         </div>
 
         <div className="fb-footer">
-          <span className="fb-selection" title={selectionSummary}>{selectionSummary}</span>
+          {saving ? (
+            <form className="fb-save-form" onSubmit={(e) => { e.preventDefault(); saveAs(); }}>
+              <label className="fb-save-label" htmlFor="fb-save-name">Name</label>
+              <input
+                id="fb-save-name"
+                ref={fileNameInputRef}
+                className="fuk-input fb-save-input"
+                value={fileName}
+                onChange={e => { setFileName(e.target.value); setSelected(new Set()); }}
+                spellCheck={false}
+              />
+            </form>
+          ) : (
+            <span className="fb-selection" title={selectionSummary}>{selectionSummary}</span>
+          )}
           <select className="fuk-select fb-filter" value={filter} onChange={e => setFilter(e.target.value)}>
             {FILTER_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
@@ -502,7 +588,7 @@ function FileBrowser({ request, projectFolder, onDone }) {
   );
 }
 
-/** Mounted once in App; shows the browser whenever browseFiles/browseDirectory is called. */
+/** Mounted once in App; shows the browser whenever browseFiles/browseDirectory/browseSave is called. */
 export default function FileBrowserHost({ projectFolder }) {
   const [request, setRequest] = useState(null);
   const requestRef = useRef(null);

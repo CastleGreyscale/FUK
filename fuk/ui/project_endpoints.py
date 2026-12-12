@@ -51,7 +51,6 @@ _project_folder = None
 _project_state = None  # Current loaded project state
 _cache_root = None
 _default_cache_root = None  # Original cache root before any project is opened
-_last_export_dir = None  # Remembers the last "Save generation as…" destination folder
 
 _DRIVE_RE = re.compile(r"^[A-Za-z]:[/\\]")
 
@@ -1636,16 +1635,18 @@ def _resolve_media_url_to_path(url: str) -> Optional[Path]:
 @router.post("/generations/export")
 async def export_generation(data: dict = Body(...)):
     """
-    Copy a generation's output file (png/mp4/…) to a user-chosen location via a
-    native Save-As dialog. Lets finished generations be pulled out of the project
-    cache for sharing/approval without hunting through cache folders.
+    Copy a generation's output file (png/mp4/…) to a location the user chose in
+    the in-app file browser (save mode). Lets finished generations be pulled
+    out of the project cache for sharing/approval without hunting through
+    cache folders.
 
     Body:
-        source: the generation's preview/path URL
-                (e.g. "api/project/cache/<rel>/generated.png")
-        name:   suggested default filename for the dialog (optional)
+        source:    the generation's preview/path URL
+                   (e.g. "api/project/cache/<rel>/generated.png")
+        dest:      absolute destination file path
+        overwrite: replace an existing file (the browser asks the user first)
     """
-    global _last_export_dir
+    from file_browser_endpoints import browse_roots, _within_roots
 
     if not _cache_root:
         raise HTTPException(status_code=400, detail="No project loaded")
@@ -1653,40 +1654,39 @@ async def export_generation(data: dict = Body(...)):
     source = (data.get("source") or "").strip()
     if not source:
         raise HTTPException(status_code=400, detail="No source file specified")
+    dest = (data.get("dest") or "").strip()
+    if not dest:
+        raise HTTPException(status_code=400, detail="No destination specified")
 
     src_path = _resolve_media_url_to_path(source)
     if src_path is None:
         raise HTTPException(status_code=404, detail="Source file not found")
 
-    # Sensible default filename; strip any path separators the caller included.
-    default_name = (data.get("name") or src_path.name).strip()
-    default_name = default_name.replace("/", "_").replace("\\", "_")
-
-    # Native Save-As dialog (subprocess to avoid tkinter/asyncio conflicts).
-    # In a worker thread: the subprocess blocks for as long as the dialog is open.
-    result = await run_in_threadpool(_run_dialog_subprocess, [
-        "save",
-        "--title", "Save generation as…",
-        "--initial-file", default_name,
-        "--initial-dir", str(_last_export_dir or Path.home()),
-    ])
-
-    dest = result.get("path")
-    if not result.get("success") or not dest:
-        # User cancelled, or the dialog failed — not an error worth 500-ing over.
-        return {"success": False, "cancelled": True, "error": result.get("error")}
-
     dest_path = Path(dest)
-    try:
+    if not dest_path.is_absolute():
+        raise HTTPException(status_code=400, detail="Destination must be an absolute path")
+    # The same folders the file browser can list
+    if not _within_roots(dest_path.parent, browse_roots()):
+        raise HTTPException(status_code=403, detail=f"Outside the folders FUK can browse: {dest_path.parent}")
+    if dest_path.is_dir():
+        raise HTTPException(status_code=400, detail=f"{dest_path.name} is a folder")
+    if dest_path.exists() and not data.get("overwrite"):
+        raise HTTPException(status_code=409, detail=f"{dest_path.name} already exists")
+    if dest_path.exists() and dest_path.resolve() == src_path.resolve():
+        raise HTTPException(status_code=400, detail="That is the generation's own file")
+
+    def _copy():
         import shutil
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_path, dest_path)
+
+    try:
+        await run_in_threadpool(_copy)   # mp4s can be large
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save: {e}")
 
-    _last_export_dir = dest_path.parent
     print(f"[HISTORY] Exported {src_path} -> {dest_path}", flush=True)
-    return {"success": True, "path": str(dest_path)}
+    return {"success": True, "path": str(dest_path), "directory": str(dest_path.parent)}
 
 
 @router.delete("/generations/{gen_id:path}")

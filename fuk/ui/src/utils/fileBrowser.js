@@ -1,14 +1,15 @@
 /**
  * In-app file browser API
  *
- * browseFiles() / browseDirectory() open the FileBrowser modal (mounted once
- * in App via FileBrowserHost) and resolve with the same shapes the old native
- * dialog endpoints (/api/browser/open, /api/browser/directory) returned, so a
- * caller swaps its fetch for a call:
+ * browseFiles() / browseDirectory() / browseSave() open the FileBrowser modal
+ * (mounted once in App via FileBrowserHost). The first two resolve with the
+ * same shapes the old native dialog endpoints (/api/browser/open,
+ * /api/browser/directory) returned, so a caller swaps its fetch for a call:
  *
  *   browseFiles     → { success: true, files: [{ path, display_name, media_type,
  *                       first_frame, last_frame, frame_count, frame_pattern }] }
  *   browseDirectory → { success: true, directory }
+ *   browseSave      → { success: true, path, overwrite }
  *
  * Cancelling resolves { success: false, cancelled: true, files: [], directory: null }.
  */
@@ -49,4 +50,19 @@ export function browseFiles({
 /** Pick a folder. */
 export function browseDirectory({ title = 'Select Folder', initialDir = null } = {}) {
   return openBrowser({ mode: 'directory', title, initialDir, filter: 'all', detectSequences: true });
+}
+
+/**
+ * Choose where to save a file ("Save As"). The user picks a folder and types a
+ * name; choosing an existing file asks before replacing it, and `overwrite`
+ * says the user agreed to. A name typed without an extension gets the one
+ * defaultName has.
+ */
+export function browseSave({
+  title = 'Save As',
+  defaultName = '',
+  filter = 'all',
+  initialDir = null,
+} = {}) {
+  return openBrowser({ mode: 'save', title, defaultName, filter, initialDir, detectSequences: true });
 }
