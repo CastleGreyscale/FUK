@@ -15,7 +15,7 @@ import json
 from .canny import CannyPreprocessor, create_canny_preprocessor
 from .openpose import OpenPosePreprocessor
 from .depth import DepthPreprocessor, DepthModel
-from .normals import NormalsPreprocessor, NormalsMethod
+from .normals import NormalsPreprocessor, NormalsMethod, resolve_normals_method
 from .crypto import CryptoPreprocessor, SAMModel
 from core import device as accel
 
@@ -316,6 +316,7 @@ class PreprocessorManager:
         near_ratio: Optional[float] = None,
         denoise: Optional[float] = None,
         edge_gamma: Optional[float] = None,
+        process_res: Optional[int] = None,
         **kwargs
     ) -> Dict[str, Any]:
         """
@@ -324,13 +325,14 @@ class PreprocessorManager:
         Args:
             image_path: Input image
             output_path: Output path
-            method: 'from_depth' (the only method)
-            depth_model: Which depth model to use (for from_depth method)
+            method: Lotus (default) or from_depth
+            depth_model: Which depth model to use (from_depth only)
             space: Normal space ('tangent', 'world', 'object')
             flip_y: Flip Y component
             flip_x: Flip X component
-            intensity: Relief strength (affects depth-derived; 1.0 = physical)
-            fov_deg: Assumed camera FOV in degrees, used by both methods
+            intensity: Relief strength (1.0 = as estimated)
+            process_res: Longest edge Lotus runs at (Lotus only)
+            fov_deg: Assumed camera FOV in degrees (depth-derived only)
             near_ratio: Near distance / scene depth span (depth-derived only)
             edge_gamma: Relative depth jump treated as an occlusion boundary,
                         whose normals are median-filtered from neighbours
@@ -343,12 +345,7 @@ class PreprocessorManager:
         normals_defaults = self._defaults.get("normals", {})
         
         if method is None:
-            method_name = normals_defaults.get("method", "depth_gradient")
-            method_map = {
-                "depth_gradient": NormalsMethod.FROM_DEPTH,
-                "from_depth": NormalsMethod.FROM_DEPTH,
-            }
-            method = method_map.get(method_name, NormalsMethod.FROM_DEPTH)
+            method = resolve_normals_method(normals_defaults.get("method"))
         
         if depth_model is None:
             dm_name = normals_defaults.get("depth_model", "da3_mono_large")
@@ -366,8 +363,12 @@ class PreprocessorManager:
         near_ratio = near_ratio if near_ratio is not None else normals_defaults.get("near_ratio", 0.10)
         denoise = denoise if denoise is not None else normals_defaults.get("denoise", 0.05)
         edge_gamma = edge_gamma if edge_gamma is not None else normals_defaults.get("edge_gamma", 0.05)
+        if process_res is None:
+            process_res = normals_defaults.get("process_res")
+        if process_res is not None:
+            kwargs["process_res"] = int(process_res)
 
-        cache_key = f"{method.value}_{depth_model.value}"
+        cache_key = self._normals_cache_key(method, depth_model)
         
         if cache_key not in self._normals_cache:
             self._normals_cache[cache_key] = NormalsPreprocessor(
@@ -393,16 +394,23 @@ class PreprocessorManager:
             **kwargs
         )
 
+    @staticmethod
+    def _normals_cache_key(method: NormalsMethod, depth_model: DepthModel) -> str:
+        # Lotus doesn't use a depth model, so one instance serves every request.
+        if method == NormalsMethod.LOTUS:
+            return method.value
+        return f"{method.value}_{depth_model.value}"
+
     def get_raw_normals(
         self,
         image_path: Path,
-        method: NormalsMethod = NormalsMethod.FROM_DEPTH,
+        method: NormalsMethod = NormalsMethod.LOTUS,
         depth_model: DepthModel = DepthModel.DA3_MONO_LARGE,
         intensity: float = 1.0,
         **kwargs
     ):
         """Get raw normal vectors as float32 array [-1, 1]"""
-        cache_key = f"{method.value}_{depth_model.value}"
+        cache_key = self._normals_cache_key(method, depth_model)
         
         if cache_key not in self._normals_cache:
             self._normals_cache[cache_key] = NormalsPreprocessor(

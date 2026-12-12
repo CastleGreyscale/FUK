@@ -38,7 +38,9 @@ const DEFAULT_SETTINGS = {
   depthRangeMax: 1.0,
   
   // Normals settings
-  normalsMethod: 'from_depth',
+  normalsMethod: 'lotus',          // 'lotus' | 'from_depth'
+  normalsMethodChosen: false,      // set once the user picks a method (see migration below)
+  normalsResolution: 1024,         // Lotus: longest edge it runs at
   normalsDepthModel: 'da3_mono_large',
   normalsSpace: 'tangent',
   normalsFlipY: false,
@@ -46,7 +48,7 @@ const DEFAULT_SETTINGS = {
   normalsFovDeg: 60.0,
   firstFrameOnly: false,
 
-  // Temporal stabilisation (video depth, and normals derived from it)
+  // Temporal stabilisation (video depth and normals)
   depthTemporalAlign: true,
   depthTemporalSmooth: 5,
   
@@ -59,6 +61,22 @@ const DEFAULT_SETTINGS = {
   cryptoRedetectInterval: 20,
   cryptoGranularity: 'fine',   // 'fine' (parts: face / hair / jacket) | 'coarse' (whole objects)
 };
+
+// Lotus-D predicts normals from the image; from_depth derives them from a DA3
+// depth pass. Lotus is the default: depth-derived normals turn any shape error
+// in the depth into a fold or noise.
+const NORMALS_METHOD_OPTIONS = [
+  { value: 'lotus', label: 'Lotus-D (predicted from the image)' },
+  { value: 'from_depth', label: 'From depth (DA3)' },
+];
+
+// Longest edge Lotus runs at. Higher resolves more detail but starts to invent
+// it: at 1536, eyes looking down came out open on the test frame.
+const NORMALS_RESOLUTION_OPTIONS = [
+  { value: 768, label: '768 (softest)' },
+  { value: 1024, label: '1024 (default)' },
+  { value: 1536, label: '1536 (most detail, can invent facial features)' },
+];
 
 // DA3 checkpoints. DA3-LARGE / DA3-GIANT weights are CC BY-NC 4.0 — fine to
 // try, not for paid work — so they're labelled. The rest are Apache 2.0.
@@ -101,9 +119,16 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
       mergedSettings.normalsDepthModel = 'da3_mono_large';
     }
 
-    // Depth-derived is the only normals method; migrate any retired value
-    if (mergedSettings.normalsMethod !== 'from_depth') {
-      mergedSettings.normalsMethod = 'from_depth';
+    // Normals method. Until Lotus arrived, from_depth was the only option, so
+    // a saved 'from_depth' without normalsMethodChosen was never a choice: it
+    // moves to the new default. Retired methods (DSINE...) do too.
+    const validNormalsMethods = NORMALS_METHOD_OPTIONS.map(o => o.value);
+    if (!validNormalsMethods.includes(mergedSettings.normalsMethod) ||
+        (mergedSettings.normalsMethod === 'from_depth' && !mergedSettings.normalsMethodChosen)) {
+      mergedSettings.normalsMethod = 'lotus';
+    }
+    if (!NORMALS_RESOLUTION_OPTIONS.some(o => o.value === mergedSettings.normalsResolution)) {
+      mergedSettings.normalsResolution = DEFAULT_SETTINGS.normalsResolution;
     }
     
     return mergedSettings;
@@ -258,6 +283,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
           normals_flip_y: settings.normalsFlipY,
           normals_intensity: settings.normalsIntensity,
           normals_fov_deg: settings.normalsFovDeg,
+          normals_resolution: settings.normalsResolution,
           depth_temporal_align: settings.depthTemporalAlign,
           depth_temporal_smooth: settings.depthTemporalSmooth,
           crypto_mode: settings.cryptoMode,
@@ -285,6 +311,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
           normals_flip_y: settings.normalsFlipY,
           normals_intensity: settings.normalsIntensity,
           normals_fov_deg: settings.normalsFovDeg,
+          normals_resolution: settings.normalsResolution,
           crypto_mode: settings.cryptoMode,
           crypto_concepts: settings.cryptoConcepts,
           crypto_model: settings.cryptoModel,
@@ -646,8 +673,9 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
               </div>
 
               <p className="fuk-help-text">
-                Applies to depth and to normals derived from it. Smoothing only
-                averages where the picture is still, so moving edges don't ghost.
+                Alignment applies to depth; smoothing applies to depth and
+                normals. Smoothing only averages where the picture is still, so
+                moving edges don't ghost.
               </p>
             </div>
           )}
@@ -773,23 +801,55 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
           {settings.layers.normals && (
             <div className="fuk-card">
               <h3 className="fuk-card-title fuk-mb-3">Normals Settings</h3>
-              
+
               <div className="fuk-form-group-compact">
-                <label className="fuk-label">Depth Model</label>
+                <label className="fuk-label">Method</label>
                 <select
                   className="fuk-select"
-                  value={settings.normalsDepthModel}
-                  onChange={(e) => updateSettings({ normalsDepthModel: e.target.value })}
+                  value={settings.normalsMethod}
+                  onChange={(e) => updateSettings({ normalsMethod: e.target.value, normalsMethodChosen: true })}
                   disabled={processing}
                 >
-                  {DEPTH_MODEL_OPTIONS.map(o => (
+                  {NORMALS_METHOD_OPTIONS.map(o => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
-                {isVideo && settings.layers.depth && settings.normalsDepthModel === settings.depthModel && (
-                  <p className="fuk-help-text">Reuses the depth layer's pass — no second inference</p>
-                )}
               </div>
+
+              {settings.normalsMethod === 'lotus' && (
+                <div className="fuk-form-group-compact">
+                  <label className="fuk-label">Resolution</label>
+                  <select
+                    className="fuk-select"
+                    value={settings.normalsResolution}
+                    onChange={(e) => updateSettings({ normalsResolution: parseInt(e.target.value) })}
+                    disabled={processing}
+                  >
+                    {NORMALS_RESOLUTION_OPTIONS.map(o => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {settings.normalsMethod === 'from_depth' && (
+                <div className="fuk-form-group-compact">
+                  <label className="fuk-label">Depth Model</label>
+                  <select
+                    className="fuk-select"
+                    value={settings.normalsDepthModel}
+                    onChange={(e) => updateSettings({ normalsDepthModel: e.target.value })}
+                    disabled={processing}
+                  >
+                    {DEPTH_MODEL_OPTIONS.map(o => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  {isVideo && settings.layers.depth && settings.normalsDepthModel === settings.depthModel && (
+                    <p className="fuk-help-text">Reuses the depth layer's pass — no second inference</p>
+                  )}
+                </div>
+              )}
 
               <div className="fuk-form-group-compact">
                 <label className="fuk-label">Intensity: {settings.normalsIntensity.toFixed(1)}</label>
@@ -809,23 +869,25 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
                 </div>
               </div>
 
-              <div className="fuk-form-group-compact">
-                <label className="fuk-label">Camera FOV: {settings.normalsFovDeg.toFixed(0)}°</label>
-                <input
-                  type="range"
-                  className="fuk-slider"
-                  min="30"
-                  max="120"
-                  step="5"
-                  value={settings.normalsFovDeg}
-                  onChange={(e) => updateSettings({ normalsFovDeg: parseFloat(e.target.value) })}
-                  disabled={processing}
-                />
-                <div className="fuk-range-labels">
-                  <span>Tele (30°)</span>
-                  <span>Wide (120°)</span>
+              {settings.normalsMethod === 'from_depth' && (
+                <div className="fuk-form-group-compact">
+                  <label className="fuk-label">Camera FOV: {settings.normalsFovDeg.toFixed(0)}°</label>
+                  <input
+                    type="range"
+                    className="fuk-slider"
+                    min="30"
+                    max="120"
+                    step="5"
+                    value={settings.normalsFovDeg}
+                    onChange={(e) => updateSettings({ normalsFovDeg: parseFloat(e.target.value) })}
+                    disabled={processing}
+                  />
+                  <div className="fuk-range-labels">
+                    <span>Tele (30°)</span>
+                    <span>Wide (120°)</span>
+                  </div>
                 </div>
-              </div>
+              )}
               
               <div className="fuk-form-group-compact">
                 <label className="fuk-label">Normal Space</label>

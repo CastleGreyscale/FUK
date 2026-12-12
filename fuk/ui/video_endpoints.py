@@ -70,13 +70,14 @@ class VideoPreprocessRequest(BaseModel):
     depth_process_res_method: Optional[str] = None
 
     # Normals parameters
-    normals_method: str = "from_depth"
-    normals_depth_model: str = "da3_mono_large"
+    normals_method: str = "lotus"  # 'lotus' or 'from_depth'
+    normals_depth_model: str = "da3_mono_large"  # from_depth only
     normals_space: str = "tangent"
     normals_flip_y: bool = False
     normals_flip_x: bool = False
     normals_intensity: float = 1.0
-    normals_fov_deg: float = 60.0
+    normals_fov_deg: float = 60.0  # from_depth only
+    normals_resolution: int = 1024  # Lotus only
 
     # Temporal stabilisation (depth, and normals derived from it)
     depth_temporal_align: bool = True
@@ -150,12 +151,13 @@ class VideoLayersRequest(BaseModel):
     depth_range_max: float = 1.0
     
     # Normals settings
-    normals_method: str = "from_depth"
-    normals_depth_model: str = "da3_mono_large"
+    normals_method: str = "lotus"  # 'lotus' or 'from_depth'
+    normals_depth_model: str = "da3_mono_large"  # from_depth only
     normals_space: str = "tangent"
     normals_flip_y: bool = False
     normals_intensity: float = 1.0
-    normals_fov_deg: float = 60.0
+    normals_fov_deg: float = 60.0  # from_depth only
+    normals_resolution: int = 1024  # Lotus only
 
     # Temporal stabilisation (depth, and normals derived from it)
     depth_temporal_align: bool = True
@@ -234,12 +236,6 @@ def setup_video_routes(
         "sam2_hiera_small": SAMModel.SMALL,
         "sam2_hiera_base_plus": SAMModel.BASE,
         "sam2_hiera_large": SAMModel.LARGE,
-    }
-    
-    # Anything else (a retired method saved in an older project) falls back to
-    # from_depth via the .get() default at each call site.
-    NORMALS_METHOD_MAP = {
-        "from_depth": NormalsMethod.FROM_DEPTH,
     }
     
     # ==================================================================
@@ -547,15 +543,17 @@ def setup_video_routes(
                 
                 batch_processed = True
                 
-            # ---- NORMALS (from one temporally aligned depth pass) ----
+            # ---- NORMALS (Lotus per frame, or one temporally aligned depth pass) ----
             elif request.method == "normals":
-                from core.preprocessors.normals import NormalsPreprocessor
+                from core.preprocessors.normals import NormalsPreprocessor, resolve_normals_method
+                normals_method = resolve_normals_method(request.normals_method)
                 depth_model = DEPTH_MODEL_MAP.get(request.normals_depth_model, DepthModel.DA3_MONO_LARGE)
-                log.info("VideoPreprocess", f"Normals from depth ({depth_model.value})")
+                log.info("VideoPreprocess", f"Normals ({normals_method.value}"
+                         + (f", depth {depth_model.value})" if normals_method == NormalsMethod.FROM_DEPTH else ")"))
 
-                normals_processor = NormalsPreprocessor(depth_model=depth_model)
+                normals_processor = NormalsPreprocessor(method=normals_method, depth_model=depth_model)
                 start_time = time.time()
-                result = normals_processor.process_video_from_depth(
+                result = normals_processor.process_video_normals(
                     video_path=input_path,
                     output_path=output_path,
                     output_mode="mp4" if output_mode == OutputMode.MP4 else "sequence",
@@ -567,6 +565,7 @@ def setup_video_routes(
                     flip_x=request.normals_flip_x,
                     intensity=request.normals_intensity,
                     fov_deg=request.normals_fov_deg,
+                    process_res=request.normals_resolution,
                 )
                 normals_processor.unload()
                 elapsed = time.time() - start_time
@@ -575,7 +574,11 @@ def setup_video_routes(
                 if output_mode == OutputMode.MP4:
                     _generate_thumbnail(output_path)
                 url_data = _build_response(output_path, result, output_mode, gen_dir)
-                processor_kwargs = {"normals_method": "from_depth", "depth_model": depth_model.value}
+                processor_kwargs = {"normals_method": normals_method.value}
+                if normals_method == NormalsMethod.FROM_DEPTH:
+                    processor_kwargs["depth_model"] = depth_model.value
+                else:
+                    processor_kwargs["process_res"] = request.normals_resolution
                 batch_processed = True
 
             # ---- OPENPOSE (frame-by-frame) ----
@@ -1113,7 +1116,8 @@ def setup_video_routes(
 
                 if request.layers.get("normals"):
                     try:
-                        normals_method = NORMALS_METHOD_MAP.get(request.normals_method, NormalsMethod.FROM_DEPTH)
+                        from core.preprocessors.normals import resolve_normals_method
+                        normals_method = resolve_normals_method(request.normals_method)
                         depth_model = DEPTH_MODEL_MAP.get(request.normals_depth_model, DepthModel.DA3_MONO_LARGE)
                         log.info("VideoLayers", f"Preview: normals ({normals_method.value})")
                         r = preprocessor_manager.normals(
@@ -1125,6 +1129,7 @@ def setup_video_routes(
                             flip_y=request.normals_flip_y,
                             intensity=request.normals_intensity,
                             fov_deg=request.normals_fov_deg,
+                            process_res=request.normals_resolution,
                         )
                         results["layers"]["normals"] = {
                             "url": get_project_relative_url(Path(r["output_path"])),
@@ -1206,24 +1211,29 @@ def setup_video_routes(
             
             # ----------------------------------------------------------
             # Normals layer - MP4 preview + raw .npy for lossless EXR.
-            # Derived from one temporally aligned depth pass; when the depth
-            # layer just ran with the same model, its buffer is reused and
-            # no second inference happens.
+            # Lotus runs per frame. Depth-derived normals come from one
+            # temporally aligned depth pass; when the depth layer just ran
+            # with the same model, its buffer is reused and no second
+            # inference happens.
             # ----------------------------------------------------------
             if request.layers.get("normals"):
-                from core.preprocessors.normals import NormalsPreprocessor
+                from core.preprocessors.normals import NormalsPreprocessor, resolve_normals_method
+                normals_method = resolve_normals_method(request.normals_method)
                 depth_model = DEPTH_MODEL_MAP.get(request.normals_depth_model, DepthModel.DA3_MONO_LARGE)
                 shared_depth = None
-                if "depth" in all_layer_results and request.normals_depth_model == request.depth_model:
-                    candidate = gen_dir / "depth_raw.npy"
-                    if candidate.exists():
-                        shared_depth = candidate
-                log.info("VideoLayers", f"Processing normals layer (from depth, {depth_model.value}"
-                                        f"{', reusing depth layer' if shared_depth else ''})...")
+                if normals_method == NormalsMethod.FROM_DEPTH:
+                    if "depth" in all_layer_results and request.normals_depth_model == request.depth_model:
+                        candidate = gen_dir / "depth_raw.npy"
+                        if candidate.exists():
+                            shared_depth = candidate
+                    log.info("VideoLayers", f"Processing normals layer (from depth, {depth_model.value}"
+                                            f"{', reusing depth layer' if shared_depth else ''})...")
+                else:
+                    log.info("VideoLayers", f"Processing normals layer (Lotus, {request.normals_resolution}px)...")
 
                 normals_output = gen_dir / "normals.mp4"
-                normals_processor = NormalsPreprocessor(depth_model=depth_model)
-                normals_result = normals_processor.process_video_from_depth(
+                normals_processor = NormalsPreprocessor(method=normals_method, depth_model=depth_model)
+                normals_result = normals_processor.process_video_normals(
                     video_path=input_path,
                     output_path=normals_output,
                     depth_raw_path=shared_depth,
@@ -1234,6 +1244,7 @@ def setup_video_routes(
                     flip_y=request.normals_flip_y,
                     intensity=request.normals_intensity,
                     fov_deg=request.normals_fov_deg,
+                    process_res=request.normals_resolution,
                 )
                 normals_processor.unload()
 

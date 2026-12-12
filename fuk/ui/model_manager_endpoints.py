@@ -607,6 +607,11 @@ def _ltx_hdr_targets() -> List[tuple]:
             for w in ltx_hdr_backend.missing_weights()]
 
 
+def _lotus_normals_targets() -> List[tuple]:
+    from core.preprocessors import lotus_normals
+    return [(m["label"], m["model_id"], m["pattern"]) for m in lotus_normals.missing_weights()]
+
+
 def _seedvr2_targets() -> List[tuple]:
     """Missing default SeedVR2 files as (label, "seedvr2", filename).
 
@@ -723,6 +728,7 @@ def _run_sam3_job(job_id: str, job_key: str, targets: List[tuple],
 # use, but listing it here lets a pod prefetch it (tool:seedvr2).
 _TOOL_DOWNLOADS: Dict[str, Callable[[], List[tuple]]] = {
     "ltx_hdr": _ltx_hdr_targets,
+    "lotus_normals": _lotus_normals_targets,
     "seedvr2": _seedvr2_targets,
     "sam3": _sam3_targets,
 }
@@ -740,6 +746,10 @@ def _tool_size_units(key: str, models_root: Path) -> Optional[List[tuple]]:
     if key == "ltx_hdr":
         from core import ltx_hdr_backend
         return [(models_root / m, m, p) for m, p in ltx_hdr_backend.WEIGHTS.values()]
+    if key == "lotus_normals":
+        from core.preprocessors import lotus_normals
+        return [(models_root / lotus_normals.REPO, lotus_normals.REPO, p)
+                for _label, p in lotus_normals.COMPONENTS]
     if key == "seedvr2":
         from core import seedvr2_backend
         d = seedvr2_backend.weights_dir()
@@ -933,6 +943,15 @@ def _tool_status(generation_backend, log) -> List[dict]:
         "Depth maps for control passes and the depth AOV.",
         _vendor_check("Depth-Anything-3"),
         docs_url="https://github.com/ByteDance-Seed/Depth-Anything-3")
+
+    def _lotus_normals():
+        from core.preprocessors import lotus_normals
+        return lotus_normals.availability()
+
+    add("lotus_normals", "Lotus-D — normals",
+        "The normals AOV, predicted from the image in one pass. Apache-2.0 weights "
+        "on Stable Diffusion 2 (Open RAIL++-M). Downloads on first use if not fetched here.",
+        _lotus_normals, docs_url="https://huggingface.co/jingheya/lotus-normal-d-v1-1")
 
     return tools
 

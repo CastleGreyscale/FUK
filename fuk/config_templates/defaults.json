@@ -180,7 +180,8 @@
       "colormap": "greyscale"
     },
     "normals": {
-      "method": "depth_gradient",
+      "method": "lotus",
+      "process_res": 1024,
       "depth_model": "da3_mono_large",
       "blur_radius": 3,
       "normalize": true,

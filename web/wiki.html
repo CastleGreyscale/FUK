@@ -1048,7 +1048,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>Beauty</td><td>Main generation output — full color render</td><td>RGB</td><td>Stable</td></tr>
                         <tr><td>Alpha</td><td>Subject mask / transparency channel</td><td>A</td><td>Stable</td></tr>
                         <tr><td>Depth</td><td>Scene depth encoded as normalized 32-bit float — closer subjects brighter</td><td>Z</td><td>Stable</td></tr>
-                        <tr><td>Normals</td><td>Camera-space surface normals derived from the depth pass — RGB encodes XYZ orientation</td><td>RGB</td><td>Stable</td></tr>
+                        <tr><td>Normals</td><td>Camera-space surface normals predicted from the image by Lotus-D (or derived from the depth pass) — RGB encodes XYZ orientation</td><td>RGB</td><td>Stable</td></tr>
                         <tr><td>Cryptomatte</td><td>Object segmentation masks compatible with the Cryptomatte standard — automatic via SAM 2, or named concepts ("person", "car") via SAM 3</td><td>RGBA × layers</td><td>Stable</td></tr>
                     </tbody>
                 </table>
@@ -2029,21 +2029,25 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                 </ul>
 
                 <h3>Temporal Stability Card</h3>
-                <p>Sits directly under Active Layers, shown for video when depth or normals are enabled. Applies to both passes.</p>
+                <p>Sits directly under Active Layers, shown for video when depth or normals are enabled. Alignment applies to depth; smoothing applies to depth and normals.</p>
                 <ul>
                     <li><strong>Align depth scale frame to frame</strong> — single-frame depth models choose a slightly different scale for every frame, which reads as the whole depth map pumping. This lines each frame up with the one before it, measured only on pixels where the picture didn't change, so a subject moving through frame can't drag the background. On by default</li>
                     <li><strong>Temporal Smoothing</strong> — Off, Light (3 frames), Medium (5, default) or Strong (9). Averages each pixel across neighbouring frames only where the picture is still; where something moves, that pixel keeps its own value, so moving edges don't ghost or trail</li>
                 </ul>
 
                 <h3>Normals Settings Card</h3>
-                <p>Normals are derived from Depth Anything 3 depth by unprojecting it through a pinhole camera. On video they reuse the depth pass when both use the same model, so no second inference runs.</p>
+                <p>Two methods. <strong>Lotus-D</strong>, the default, predicts normals from the image in one deterministic pass, so the same frame always gives the same normals. <strong>From depth</strong> derives them from a Depth Anything 3 depth map by unprojecting it through a pinhole camera; any shape error in the depth (a lit wall read as a slope, wallpaper stripes read as relief) comes out as a fold or noise in the normals, which is why it is no longer the default. On video, depth-derived normals reuse the depth pass when both use the same model, so no second inference runs.</p>
+                <p>Lotus downloads on first use (about 4.1 GB), or ahead of time from the <a href="#model-manager">Models panel</a>. It runs in about 3–5 GB of VRAM, under a second a frame on a 4090.</p>
                 <ul>
-                    <li><strong>Depth Model</strong> — which DA3 variant supplies the depth</li>
-                    <li><strong>Intensity</strong> — relief strength; 1.0 is physically correct, higher exaggerates</li>
-                    <li><strong>Camera FOV</strong> — assumed field of view (30–120°); sets the focal length used to turn depth slopes into surface angles. Match it to the shot for the most accurate relief</li>
+                    <li><strong>Method</strong> — Lotus-D or From depth</li>
+                    <li><strong>Resolution</strong> <em>(Lotus)</em> — longest edge it runs at: 768, 1024 (default) or 1536. Higher resolves more detail, and fur and hair come out smoother, but it starts inventing detail: at 1536, eyes looking down can come out open</li>
+                    <li><strong>Depth Model</strong> <em>(From depth)</em> — which DA3 variant supplies the depth</li>
+                    <li><strong>Intensity</strong> — relief strength; 1.0 is as estimated, higher exaggerates</li>
+                    <li><strong>Camera FOV</strong> <em>(From depth)</em> — assumed field of view (30–120°); sets the focal length used to turn depth slopes into surface angles. Match it to the shot for the most accurate relief</li>
                     <li><strong>Space</strong> — normal space label written with the pass</li>
                     <li><strong>Flip Y</strong> — flips the Y axis for OpenGL ↔ DirectX conventions</li>
                 </ul>
+                <p>Projects saved before Lotus was added switch to it when opened, because <em>From depth</em> was the only option then. Pick <em>From depth</em> again to keep it; that choice is saved with the project.</p>
 
                 <h3>Cryptomatte Settings Card</h3>
                 <ul>
@@ -2190,6 +2194,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>SAM2</td><td>Mask and cryptomatte <a href="#preprocessors">preprocessors</a></td></tr>
                         <tr><td>SAM 3</td><td>Cryptomatte named-concepts mode in the <a href="#layers-panel">Layers Panel</a>. Gated — needs a token and approved access; has a download button</td></tr>
                         <tr><td>Depth Anything 3</td><td>Depth control passes and the depth AOV</td></tr>
+                        <tr><td>Lotus-D</td><td>The normals AOV in the <a href="#layers-panel">Layers Panel</a>. Downloads on first use (about 4.1 GB); has a download button so a pod can prefetch it (<code>tool:lotus_normals</code>)</td></tr>
                     </tbody>
                 </table>
 
@@ -3143,7 +3148,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                         <tr><td>Image editing</td><td>Qwen-Image-Edit 2511 (Apache 2.0)</td><td>FLUX.2-dev</td></tr>
                         <tr><td>Video generation</td><td>Wan 2.2 (Apache 2.0)</td><td>—</td></tr>
                         <tr><td>Depth</td><td>Depth-Anything-3 mono / metric / base (Apache 2.0)</td><td>DA3-LARGE / GIANT</td></tr>
-                        <tr><td>Normals</td><td>DA3-derived normals (Apache 2.0)</td><td>—</td></tr>
+                        <tr><td>Normals</td><td>Lotus-D (Apache 2.0 weights on Stable Diffusion 2, CreativeML Open RAIL++-M: commercial use allowed, with its use restrictions), or DA3-derived (Apache 2.0)</td><td>—</td></tr>
                         <tr><td>Cryptomattes</td><td>SAM 2.1 (Apache 2.0), or SAM 3 for named concepts (SAM License — commercial use permitted)</td><td>—</td></tr>
                         <tr><td>3D reconstruction</td><td>TRELLIS (MIT); TRELLIS.2 (MIT, loads the DINOv3 encoder: DINOv3 License, commercial use permitted)</td><td>VGGT</td></tr>
                         <tr><td>Upscaling</td><td>Real-ESRGAN (BSD-3), SeedVR2 (Apache 2.0)</td><td>—</td></tr>

@@ -2,14 +2,19 @@
 """
 Surface Normal Map Preprocessor
 
-Normals are derived from Depth-Anything-3 depth by unprojecting it through an
-assumed pinhole camera.
+Two methods:
+- lotus (default): Lotus-D predicts normals from the image directly, in one
+  deterministic pass (see lotus_normals.py).
+- from_depth: normals derived from Depth-Anything-3 depth by unprojecting it
+  through an assumed pinhole camera. Kept for comparison and for shots where
+  normals must agree exactly with the depth pass.
 
-Single images go through process(). Video goes through
-process_video_from_depth(), which works from the depth layer's temporally
-aligned clip buffer rather than re-estimating depth frame by frame — per-frame
-estimation gave every frame its own Z scale, and the focal-length factor in
-the normal formula turned that into flicker.
+Single images go through process(). Video goes through process_video_normals(),
+which dispatches on the method. Depth-derived video works from the depth
+layer's temporally aligned clip buffer rather than re-estimating depth frame by
+frame — per-frame estimation gave every frame its own Z scale, and the
+focal-length factor in the normal formula turned that into flicker. Lotus runs
+per frame; both then go through the same motion-aware temporal filter.
 
 Good for:
 - Relighting in comp
@@ -32,43 +37,65 @@ import numpy as np
 
 from .base import BasePreprocessor
 from .depth import DepthPreprocessor, DepthModel
-from core.video_utils import get_video_info, assemble_video
+from . import lotus_normals
+from core.video_utils import get_video_info, assemble_video, extract_frames
 
 
 class NormalsMethod(str, Enum):
     """Available normal estimation methods"""
+    LOTUS = "lotus"              # Lotus-D, predicted from the image (default)
     FROM_DEPTH = "from_depth"    # Derive from depth map
 
 
-# Older projects and requests may name a retired method; they get the
-# depth-derived path. Keep this in sync with the method maps in the endpoints.
+DEFAULT_NORMALS_METHOD = NormalsMethod.LOTUS
+
+
 def resolve_normals_method(name: Optional[str]) -> NormalsMethod:
-    if name in (None, "", "from_depth", "depth_gradient"):
+    """
+    Method name from a request, project or config -> NormalsMethod.
+
+    Unset means the default (Lotus). So does 'depth_gradient': it was the
+    config template's value from before there was a choice, so a config that
+    still has it never chose depth-derived normals. Only an explicit
+    'from_depth' selects them. Anything else is a retired method (DSINE and
+    friends) and gets the default, with a note in the log.
+    """
+    if name in (None, "", "depth_gradient"):
+        return DEFAULT_NORMALS_METHOD
+    if name == NormalsMethod.FROM_DEPTH.value:
         return NormalsMethod.FROM_DEPTH
-    print(f"[Normals] Method '{name}' is no longer available; using from_depth")
-    return NormalsMethod.FROM_DEPTH
+    if name == NormalsMethod.LOTUS.value:
+        return NormalsMethod.LOTUS
+    print(f"[Normals] Method '{name}' is no longer available; using {DEFAULT_NORMALS_METHOD.value}")
+    return DEFAULT_NORMALS_METHOD
 
 
 class NormalsPreprocessor(BasePreprocessor):
-    """Surface normal map estimation from Depth-Anything-3 depth."""
+    """Surface normal map estimation: Lotus-D, or derived from DA3 depth."""
 
     def __init__(
         self,
-        method: NormalsMethod = NormalsMethod.FROM_DEPTH,
+        method: NormalsMethod = DEFAULT_NORMALS_METHOD,
         depth_model: DepthModel = DepthModel.DA3_MONO_LARGE,
         config_path: Optional[Path] = None
     ):
         super().__init__(config_path)
-        self.method = NormalsMethod.FROM_DEPTH
+        self.method = resolve_normals_method(getattr(method, "value", method))
         self.depth_model = depth_model
         self._depth_processor: Optional[DepthPreprocessor] = None
-        print(f"Normals preprocessor initialized: from_depth ({depth_model.value}) on {self.device}")
+        self._lotus: Optional[lotus_normals.LotusNormals] = None
+        detail = "Lotus-D" if self.method == NormalsMethod.LOTUS else f"from_depth ({depth_model.value})"
+        print(f"Normals preprocessor initialized: {detail} on {self.device}")
 
     def _initialize(self):
-        self._depth_processor = DepthPreprocessor(
-            model_type=self.depth_model,
-            config_path=self.config_path
-        )
+        if self.method == NormalsMethod.LOTUS:
+            self._lotus = lotus_normals.LotusNormals(device=str(self.device))
+            self._lotus.load()
+        else:
+            self._depth_processor = DepthPreprocessor(
+                model_type=self.depth_model,
+                config_path=self.config_path
+            )
 
     # ========================================================================
     # Single image
@@ -88,6 +115,7 @@ class NormalsPreprocessor(BasePreprocessor):
         edge_aware: bool = True,
         denoise: float = 0.05,
         edge_gamma: float = 0.05,
+        process_res: int = lotus_normals.DEFAULT_PROCESS_RES,
         **kwargs
     ) -> Dict[str, Any]:
         """
@@ -99,16 +127,19 @@ class NormalsPreprocessor(BasePreprocessor):
             space: Normal space ('tangent', 'world', 'object') — recorded only
             flip_y: Flip Y component (for different engine conventions)
             flip_x: Flip X component
-            intensity: Relief strength. 1.0 is physically correct; higher exaggerates.
+            intensity: Relief strength. 1.0 is as estimated; higher exaggerates.
             exact_output: If True, write to exact output_path (for video frames)
-            fov_deg: Assumed camera field-of-view in degrees (default 60); sets
-                     the focal length that converts pixel gradients to slope.
-            near_ratio: Near distance / scene depth span; smaller = deeper
-                        scene = stronger relief.
-            edge_aware: Suppress silhouette bevels.
-            denoise: Bilateral range sigma as a fraction of the depth span
-                     (default 0.05). 0 disables.
-            edge_gamma: Relative depth jump treated as an occlusion boundary.
+            process_res: Lotus only. Longest edge to run the model at.
+            fov_deg: from_depth only. Assumed camera field-of-view in degrees
+                     (default 60); sets the focal length that converts pixel
+                     gradients to slope.
+            near_ratio: from_depth only. Near distance / scene depth span;
+                        smaller = deeper scene = stronger relief.
+            edge_aware: from_depth only. Suppress silhouette bevels.
+            denoise: from_depth only. Bilateral range sigma as a fraction of
+                     the depth span (default 0.05). 0 disables.
+            edge_gamma: from_depth only. Relative depth jump treated as an
+                        occlusion boundary.
 
         Returns:
             Dict with output_path, metadata, and raw_normals (float32 [-1, 1])
@@ -117,6 +148,7 @@ class NormalsPreprocessor(BasePreprocessor):
             image_path,
             intensity=intensity, fov_deg=fov_deg, near_ratio=near_ratio,
             edge_aware=edge_aware, denoise=denoise, edge_gamma=edge_gamma,
+            process_res=process_res,
         )
         normals = self._apply_flips(normals, flip_x, flip_y)
 
@@ -127,12 +159,18 @@ class NormalsPreprocessor(BasePreprocessor):
             'flip_y': flip_y,
             'flip_x': flip_x,
             'intensity': intensity,
-            'fov_deg': fov_deg,
-            'near_ratio': near_ratio,
-            'edge_aware': edge_aware,
-            'denoise': denoise,
-            'edge_gamma': edge_gamma,
         }
+        if self.method == NormalsMethod.LOTUS:
+            params.update({'model': lotus_normals.REPO, 'process_res': int(process_res)})
+        else:
+            params.update({
+                'depth_model': self.depth_model.value,
+                'fov_deg': fov_deg,
+                'near_ratio': near_ratio,
+                'edge_aware': edge_aware,
+                'denoise': denoise,
+                'edge_gamma': edge_gamma,
+            })
         final_output = self._make_unique_path(output_path, params, exact_output=exact_output)
         cv2.imwrite(str(final_output), self.encode_bgr(normals))
 
@@ -153,11 +191,15 @@ class NormalsPreprocessor(BasePreprocessor):
         edge_aware: bool = True,
         denoise: float = 0.05,
         edge_gamma: float = 0.05,
+        process_res: int = lotus_normals.DEFAULT_PROCESS_RES,
         **_ignored,
     ) -> np.ndarray:
         """Raw normals at image resolution, float32 [-1, 1] (no flips applied)."""
         self._ensure_initialized()
         image = self.load_image_bgr(image_path)
+        if self.method == NormalsMethod.LOTUS:
+            normals = self._lotus.predict(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), process_res)
+            return self._apply_intensity(normals, intensity)
         depth, is_metric = self._depth_processor.get_depth_z(image_path, native=True)
         normals = self.normals_from_z(
             self._depth_at_working_res(depth, image.shape[:2]), is_metric,
@@ -169,6 +211,93 @@ class NormalsPreprocessor(BasePreprocessor):
     # ========================================================================
     # Video
     # ========================================================================
+
+    def process_video_normals(
+        self,
+        video_path: Path,
+        output_path: Path,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        Normals for a whole clip with this preprocessor's method.
+
+        Lotus runs per frame (process_video_lotus); from_depth works from one
+        temporally aligned depth pass (process_video_from_depth). Both take the
+        same keyword arguments and each ignores the other's; both return the
+        same result shape and write the raw buffer where EXR export looks.
+        """
+        if self.method == NormalsMethod.LOTUS:
+            return self.process_video_lotus(video_path, output_path, **kwargs)
+        return self.process_video_from_depth(video_path, output_path, **kwargs)
+
+    def process_video_lotus(
+        self,
+        video_path: Path,
+        output_path: Path,
+        output_mode: str = "mp4",
+        flip_y: bool = False,
+        flip_x: bool = False,
+        intensity: float = 1.0,
+        process_res: int = lotus_normals.DEFAULT_PROCESS_RES,
+        depth_kwargs: Optional[Dict[str, Any]] = None,
+        temporal_smooth: Optional[int] = None,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+        **_ignored,
+    ) -> Dict[str, Any]:
+        """
+        Lotus normals for a whole clip, one deterministic pass per frame.
+
+        Args:
+            temporal_smooth: Motion-aware temporal filter window (None = the
+                          Layers tab's shared setting in depth_kwargs, 0/1 =
+                          off). Lotus is deterministic per frame, but separate
+                          frames still differ slightly; the filter averages
+                          still pixels only, so motion doesn't ghost.
+            Other args: as process_video_from_depth() / process().
+        """
+        video_path = Path(video_path)
+        output_path, raw_path, _work_dir = self._video_output_paths(output_path, output_mode)
+        info = get_video_info(video_path)
+        out_w, out_h = info["width"], info["height"]
+        if temporal_smooth is None:
+            temporal_smooth = int((depth_kwargs or {}).get("temporal_smooth", 0) or 0)
+
+        def report(p, msg):
+            if progress_callback:
+                progress_callback(p, msg)
+
+        self._ensure_initialized()
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            report(0.0, "Extracting frames for normals...")
+            frame_paths = extract_frames(video_path, td / "src")
+            if not frame_paths:
+                raise RuntimeError(f"No frames could be read from {video_path}")
+            print(f"[Normals] Lotus normals for {len(frame_paths)} frames at {process_res}px "
+                  f"(output {out_w}x{out_h})")
+
+            def frame_normals(i: int) -> np.ndarray:
+                bgr = cv2.imread(str(frame_paths[i]), cv2.IMREAD_COLOR)
+                if bgr is None:
+                    raise RuntimeError(f"Could not read frame {frame_paths[i]}")
+                if bgr.shape[:2] != (out_h, out_w):
+                    bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_AREA)
+                n = self._lotus.predict(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), process_res)
+                n = self._apply_intensity(n, intensity)
+                return self._apply_flips(n, flip_x, flip_y)
+
+            try:
+                self._write_video_normals(
+                    video_path, output_path, raw_path, output_mode, info["fps"],
+                    len(frame_paths), (out_h, out_w), frame_normals, temporal_smooth,
+                    report, (0.05, 0.95), td,
+                )
+            except Exception:
+                raw_path.unlink(missing_ok=True)
+                raise
+
+        report(1.0, "Complete")
+        return self._video_result(output_path, output_mode, len(frame_paths), info["fps"], raw_path)
 
     def process_video_from_depth(
         self,
@@ -216,16 +345,7 @@ class NormalsPreprocessor(BasePreprocessor):
             Other args: as process().
         """
         video_path = Path(video_path)
-        output_path = Path(output_path)
-        if output_mode == "sequence":
-            output_path.mkdir(parents=True, exist_ok=True)
-            raw_path = output_path / "normals_raw.npy"
-            work_dir = output_path
-        else:
-            output_path = output_path.with_suffix(".mp4")
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            raw_path = output_path.parent / f"{output_path.stem}_raw.npy"
-            work_dir = output_path.parent
+        output_path, raw_path, work_dir = self._video_output_paths(output_path, output_mode)
 
         info = get_video_info(video_path)
         fps = info["fps"]
@@ -274,13 +394,7 @@ class NormalsPreprocessor(BasePreprocessor):
                 print(f"[Normals] Deriving normals for {n_frames} frames from {depth_raw_path.name} "
                       f"(depth {z_all.shape[2]}x{z_all.shape[1]} -> output {out_w}x{out_h})")
 
-                raw = np.lib.format.open_memmap(
-                    str(raw_path), mode="w+", dtype=np.float32, shape=(n_frames, out_h, out_w, 3)
-                )
-                frames_dir = td / "frames"
-                frames_dir.mkdir()
-                smoothing = temporal_smooth > 1 and n_frames > 1
-                for i in range(n_frames):
+                def frame_normals(i: int) -> np.ndarray:
                     n = self.normals_from_z(
                         self._depth_at_working_res(np.asarray(z_all[i], dtype=np.float32), (out_h, out_w)),
                         is_metric,
@@ -288,30 +402,13 @@ class NormalsPreprocessor(BasePreprocessor):
                         edge_aware=edge_aware, denoise=denoise, edge_gamma=edge_gamma,
                     )
                     n = self._upsample_normals(n, (out_h, out_w))
-                    n = self._apply_flips(n, flip_x, flip_y)
-                    raw[i] = n
-                    if not smoothing:
-                        cv2.imwrite(str(frames_dir / f"frame_{i + 1:06d}.png"), self.encode_bgr(n))
-                    if (i + 1) % 10 == 0 or i + 1 == n_frames:
-                        span = 0.2 if smoothing else 0.35
-                        report(0.6 + span * (i + 1) / n_frames, f"Normals frame {i + 1}/{n_frames}")
-                del z_all
+                    return self._apply_flips(n, flip_x, flip_y)
 
-                if smoothing:
-                    report(0.8, "Temporal smoothing normals...")
-                    self._temporal_filter_normals(
-                        raw, video_path, temporal_smooth,
-                        on_frame=lambda i, n: cv2.imwrite(
-                            str(frames_dir / f"frame_{i + 1:06d}.png"), self.encode_bgr(n)),
-                    )
-                raw.flush()
-                del raw
-
-                if output_mode == "sequence":
-                    for fp in sorted(frames_dir.glob("frame_*.png")):
-                        shutil.move(str(fp), str(output_path / fp.name))
-                else:
-                    assemble_video(frames_dir, output_path, fps)
+                self._write_video_normals(
+                    video_path, output_path, raw_path, output_mode, fps,
+                    n_frames, (out_h, out_w), frame_normals, temporal_smooth,
+                    report, (0.6, 0.95), td,
+                )
             except Exception:
                 raw_path.unlink(missing_ok=True)
                 raise
@@ -320,6 +417,79 @@ class NormalsPreprocessor(BasePreprocessor):
                     shutil.rmtree(own_depth_dir, ignore_errors=True)
 
         report(1.0, "Complete")
+        return self._video_result(output_path, output_mode, n_frames, fps, raw_path)
+
+    @staticmethod
+    def _video_output_paths(output_path: Path, output_mode: str) -> Tuple[Path, Path, Path]:
+        """(output_path, raw_path, work_dir) for an MP4 or a frame sequence."""
+        output_path = Path(output_path)
+        if output_mode == "sequence":
+            output_path.mkdir(parents=True, exist_ok=True)
+            return output_path, output_path / "normals_raw.npy", output_path
+        output_path = output_path.with_suffix(".mp4")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        return output_path, output_path.parent / f"{output_path.stem}_raw.npy", output_path.parent
+
+    def _write_video_normals(
+        self,
+        video_path: Path,
+        output_path: Path,
+        raw_path: Path,
+        output_mode: str,
+        fps: float,
+        n_frames: int,
+        out_hw: Tuple[int, int],
+        frame_normals: Callable[[int], np.ndarray],
+        temporal_smooth: int,
+        report: Callable[[float, str], None],
+        progress_span: Tuple[float, float],
+        td: Path,
+    ) -> None:
+        """
+        Shared tail of both video methods: fill the raw float buffer frame by
+        frame, temporally filter it, and write the PNGs and MP4/sequence.
+
+        Frames are written to PNG straight away when there is no smoothing;
+        with smoothing, the filter writes each one as it finishes it.
+        """
+        out_h, out_w = out_hw
+        p0, p1 = progress_span
+        smoothing = temporal_smooth > 1 and n_frames > 1
+        # Leave room on the progress bar for the filter pass when it runs.
+        p_end = p0 + (p1 - p0) * (0.6 if smoothing else 1.0)
+
+        raw = np.lib.format.open_memmap(
+            str(raw_path), mode="w+", dtype=np.float32, shape=(n_frames, out_h, out_w, 3)
+        )
+        frames_dir = td / "frames"
+        frames_dir.mkdir()
+        for i in range(n_frames):
+            n = frame_normals(i)
+            raw[i] = n
+            if not smoothing:
+                cv2.imwrite(str(frames_dir / f"frame_{i + 1:06d}.png"), self.encode_bgr(n))
+            if (i + 1) % 10 == 0 or i + 1 == n_frames:
+                report(p0 + (p_end - p0) * (i + 1) / n_frames, f"Normals frame {i + 1}/{n_frames}")
+
+        if smoothing:
+            report(p_end, "Temporal smoothing normals...")
+            self._temporal_filter_normals(
+                raw, video_path, temporal_smooth,
+                on_frame=lambda i, n: cv2.imwrite(
+                    str(frames_dir / f"frame_{i + 1:06d}.png"), self.encode_bgr(n)),
+            )
+        raw.flush()
+        del raw
+
+        if output_mode == "sequence":
+            for fp in sorted(frames_dir.glob("frame_*.png")):
+                shutil.move(str(fp), str(output_path / fp.name))
+        else:
+            assemble_video(frames_dir, output_path, fps)
+
+    @staticmethod
+    def _video_result(output_path: Path, output_mode: str, n_frames: int,
+                      fps: float, raw_path: Path) -> Dict[str, Any]:
         result = {
             "output_path": str(output_path),
             "is_sequence": output_mode == "sequence",
@@ -341,6 +511,15 @@ class NormalsPreprocessor(BasePreprocessor):
         """[-1, 1] float normals -> 8-bit BGR normal map (R=X, G=Y, B=Z)."""
         rgb = np.clip((normals + 1.0) * 127.5 + 0.5, 0, 255).astype(np.uint8)
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+    @staticmethod
+    def _apply_intensity(normals: np.ndarray, intensity: float) -> np.ndarray:
+        """Scale X/Y and renormalise: >1 exaggerates relief, <1 flattens it."""
+        if intensity == 1.0:
+            return normals
+        normals[:, :, :2] *= intensity
+        normals /= np.sqrt((normals ** 2).sum(axis=2, keepdims=True)) + 1e-8
+        return normals
 
     @staticmethod
     def _apply_flips(normals: np.ndarray, flip_x: bool, flip_y: bool) -> np.ndarray:
@@ -683,8 +862,11 @@ class NormalsPreprocessor(BasePreprocessor):
         return normals
 
     def unload(self):
-        """Unload the depth model from VRAM."""
+        """Unload the depth model or Lotus from VRAM."""
         if self._depth_processor is not None:
             self._depth_processor.unload()
             self._depth_processor = None
+        if self._lotus is not None:
+            self._lotus.unload()
+            self._lotus = None
         super().unload()

@@ -5,6 +5,14 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+- **Normals now come from Lotus-D by default.** Lotus-D predicts surface normals from the image in one deterministic pass, instead of differentiating a depth map. Depth-derived normals turned any shape error in the depth into the normals: on the passesdemo3 test frame, a lit backdrop came out as a fold, and wallpaper stripes as ribs. With Lotus, a flat wall's spread dropped from 29° to 11°. Hands, mugs and glass hold together, and outlines no longer speckle.
+  - **Layers tab:** a new **Method** setting (Lotus-D or From depth) and, for Lotus, **Resolution** (768, 1024 by default, or 1536). 1536 gives more detail and smoother fur, but can invent facial features; at 1536, eyes looking down came out open. Depth model and Camera FOV now show only for From depth.
+  - **Older projects** switch to Lotus when opened, because From depth was the only option before. Pick it again to keep it; the choice is saved with the project. A `defaults.json` with the old template value `"method": "depth_gradient"` also gets Lotus.
+  - **Video** runs Lotus frame by frame, then the same motion-aware temporal filter as before (the Temporal Smoothing setting).
+  - **Weights** (about 4.1 GB) download on first use, or from the Models panel's new Lotus-D card, so a pod can prefetch them with `tool:lotus_normals`. Lotus runs in fp16 on the GPU: 3–5 GB of VRAM, under a second a frame on a 4090. fp16 matched fp32 to within 0.05° on average.
+  - **Licence:** Apache-2.0 weights and code, on Stable Diffusion 2 (CreativeML Open RAIL++-M: commercial use allowed, with its use restrictions).
+
 ## [0.1.6] - 2026-12-12
 
 ### Added

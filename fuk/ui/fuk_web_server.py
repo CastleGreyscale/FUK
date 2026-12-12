@@ -303,6 +303,7 @@ try:
     from core.video_generation_manager import VideoGenerationManager
     from core.format_convert import FormatConverter
     from core.preprocessors import PreprocessorManager, DepthModel, NormalsMethod, SAMModel
+    from core.preprocessors.normals import resolve_normals_method
     from core.postprocessors import PostProcessorManager
     print("[STARTUP] Loaded modules from core/")
 except ImportError as e:
@@ -2808,12 +2809,13 @@ class PreprocessRequest(BaseModel):
     depth_process_res_method: Optional[str] = None
 
     # Normals parameters
-    normals_method: str = "from_depth"  # only from_depth remains
-    normals_depth_model: str = "da3_mono_large"
+    normals_method: str = "lotus"  # 'lotus' or 'from_depth'
+    normals_depth_model: str = "da3_mono_large"  # from_depth only
     normals_space: str = "tangent"  # 'tangent', 'world', 'object'
     normals_flip_y: bool = False
     normals_flip_x: bool = False
     normals_intensity: float = 1.0
+    normals_resolution: int = 1024  # Lotus: longest edge it runs at
     
     # Crypto/SAM parameters
     crypto_model: str = "sam2_hiera_large"
@@ -2914,9 +2916,6 @@ async def preprocess_image(request: PreprocessRequest):
         
         elif request.method == "normals":
             # Map strings to enums
-            normals_method_map = {
-                "from_depth": NormalsMethod.FROM_DEPTH,
-            }
             depth_model_map = {
                 "midas_small": DepthModel.MIDAS_SMALL,
                 "midas_large": DepthModel.MIDAS_LARGE,
@@ -2930,10 +2929,7 @@ async def preprocess_image(request: PreprocessRequest):
                 "zoedepth": DepthModel.ZOEDEPTH,
             }
             
-            normals_method = normals_method_map.get(
-                request.normals_method,
-                NormalsMethod.FROM_DEPTH
-            )
+            normals_method = resolve_normals_method(request.normals_method)
             depth_model = depth_model_map.get(
                 request.normals_depth_model,
                 DepthModel.DA3_MONO_LARGE
@@ -2948,6 +2944,7 @@ async def preprocess_image(request: PreprocessRequest):
                 flip_y=request.normals_flip_y,
                 flip_x=request.normals_flip_x,
                 intensity=request.normals_intensity,
+                process_res=request.normals_resolution,
             )
         
         elif request.method == "crypto":
@@ -3061,7 +3058,8 @@ async def get_preprocessor_models():
             "name": "Normal Map",
             "description": "Surface normal estimation for relighting",
             "methods": {
-                "from_depth": "From Depth (Fast, uses depth model)",
+                "lotus": "Lotus-D (default, predicted from the image)",
+                "from_depth": "From Depth (derived from a DA3 depth pass)",
             },
             "depth_models": {
                 "midas_small": "MiDaS Small (Fast)",
@@ -3078,7 +3076,9 @@ async def get_preprocessor_models():
                 },
                 "flip_y": {"type": "bool", "default": False, "description": "Flip Y for DirectX convention"},
                 "flip_x": {"type": "bool", "default": False},
-                "intensity": {"type": "float", "default": 1.0, "min": 0.1, "max": 5.0, "description": "Normal strength (depth-derived only)"},
+                "intensity": {"type": "float", "default": 1.0, "min": 0.1, "max": 5.0, "description": "Relief strength; 1.0 = as estimated"},
+                "resolution": {"type": "select", "default": 1024, "options": [768, 1024, 1536],
+                               "description": "Lotus only: longest edge it runs at. 1536 adds detail but can invent facial features"},
             }
         },
         "crypto": {
@@ -3171,12 +3171,13 @@ class LayersRequest(BaseModel):
     depth_range_max: float = 1.0
     
     # Normals settings
-    normals_method: str = "from_depth"
-    normals_depth_model: str = "da3_mono_large"
+    normals_method: str = "lotus"  # 'lotus' or 'from_depth'
+    normals_depth_model: str = "da3_mono_large"  # from_depth only
     normals_space: str = "tangent"
     normals_flip_y: bool = False
     normals_intensity: float = 1.0
-    normals_fov_deg: float = 60.0
+    normals_fov_deg: float = 60.0  # from_depth only
+    normals_resolution: int = 1024  # Lotus only
     
     # Crypto settings
     crypto_model: str = "sam2_hiera_large"
@@ -3264,11 +3265,9 @@ async def generate_layers(request: LayersRequest):
         # Generate normals
         if request.layers.get("normals"):
             try:
-                log.info("Layers", "Generating normals...")
+                normals_method = resolve_normals_method(request.normals_method)
+                log.info("Layers", f"Generating normals ({normals_method.value})...")
                 
-                normals_method_map = {
-                    "from_depth": NormalsMethod.FROM_DEPTH,
-                }
                 depth_model_map = {
                     "midas_small": DepthModel.MIDAS_SMALL,
                     "midas_large": DepthModel.MIDAS_LARGE,
@@ -3285,12 +3284,13 @@ async def generate_layers(request: LayersRequest):
                 normals_result = preprocessor_manager.normals(
                     image_path=input_path,
                     output_path=gen_dir / "normals.png",
-                    method=normals_method_map.get(request.normals_method, NormalsMethod.FROM_DEPTH),
+                    method=normals_method,
                     depth_model=depth_model_map.get(request.normals_depth_model, DepthModel.DA3_MONO_LARGE),
                     space=request.normals_space,
                     flip_y=request.normals_flip_y,
                     intensity=request.normals_intensity,
                     fov_deg=request.normals_fov_deg,
+                    process_res=request.normals_resolution,
                 )
                 
                 results["layers"]["normals"] = {
