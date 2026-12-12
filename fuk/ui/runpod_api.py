@@ -319,7 +319,8 @@ def unpulled_jobs() -> List[str]:
     """Local jobs still running on, or not yet brought back from, the pod."""
     gens = pod_bridge._ctx.get("active_generations") or {}
     return [gid for gid, g in gens.items()
-            if str(g.get("phase", "")).startswith("pod:") and g.get("status") in ("queued", "running")]
+            if str(g.get("phase", "")).startswith("pod:") and g.get("status") in ("queued", "running")
+            ] + list(pod_bridge.remote_jobs)    # dataset builds and training
 
 
 def _our_pod_id() -> Optional[str]:

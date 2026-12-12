@@ -64,6 +64,13 @@ QWEN_IMAGE_COMPONENTS = (
     "vae/diffusion_pytorch_model.safetensors",
 )
 
+# Loaded by train.py besides the model components: QwenImageTrainingModule's
+# default tokenizer and processor (we pass neither path).
+TRAIN_LOADS = (
+    ("Qwen/Qwen-Image", "tokenizer/"),
+    ("Qwen/Qwen-Image-Edit", "processor/"),
+)
+
 # Which repo each component comes from. 2512 ships only a transformer and shares
 # the rest with base Qwen-Image. Mirrors fuk/config/models.json, so training and
 # generation load the same weights. An unlisted model_id takes every component
@@ -484,6 +491,25 @@ class DiffSynthTrainer:
         model_id = self._model_id(config)
         family = MODEL_FAMILIES.get(model_id, {})
         return [(family.get(pattern, model_id), pattern) for pattern in QWEN_IMAGE_COMPONENTS]
+
+    def weight_parts(self, config) -> List[tuple]:
+        """Every (model_id, pattern) under models_root a run reads.
+
+        The model components, the tokenizer and processor train.py loads by
+        default (QwenImageTrainingModule), and the lora_checkpoint a control run
+        continues when it sits in models_root. Used to stage a run elsewhere
+        (the RunPod pod), where DIFFSYNTH_SKIP_DOWNLOAD makes any gap an error.
+        """
+        parts = list(self._components(config)) + list(TRAIN_LOADS)
+        checkpoint = self._lora_checkpoint(config)
+        if checkpoint:
+            try:
+                rel = Path(checkpoint).relative_to(config.models_root)
+            except ValueError:
+                rel = None
+            if rel is not None and len(rel.parts) > 2:
+                parts.append(("/".join(rel.parts[:2]), "/".join(rel.parts[2:])))
+        return parts
 
     def _model_arg(self, config) -> str:
         return ",".join(f"{mid}:{pattern}" for mid, pattern in self._components(config))

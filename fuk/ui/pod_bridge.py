@@ -305,7 +305,14 @@ def pod_busy() -> List[str]:
         active = httpx.get(_api_url("/api/status"), timeout=5).json().get("active", [])
         if any(g.get("status") in ("queued", "running") for g in active):
             busy.append("a job")
-    except (httpx.HTTPError, ValueError):
+        # Neither shows in /api/status: dataset builds call the backend
+        # directly, and training is its own subprocess.
+        if httpx.get(_api_url("/api/training/status"), timeout=5).json().get("running"):
+            busy.append("LoRA training")
+        builds = httpx.get(_api_url("/api/dataset/list"), timeout=5).json()
+        if any(b.get("status") in ("queued", "running") for b in builds):
+            busy.append("a dataset build")
+    except (httpx.HTTPError, ValueError, AttributeError):
         pass
     return busy
 
@@ -665,11 +672,7 @@ async def _ensure_models(client: httpx.AsyncClient, job: _Job, body: dict, task_
     manage = (await client.get("/api/models/manage", timeout=60)).json()
 
     if task_type == "video":
-        want = str(body.get("task") or "")
-        row = next((m for m in manage.get("models", [])
-                    if want and (m["key"] == want or want in (m.get("aliases") or []))), None)
-        if row and not row.get("downloaded"):
-            await _fetch_model(client, job, row)
+        await _ensure_model_key(client, job, str(body.get("task") or ""), manage)
     elif task_type == "hdr_video":
         tool = next((t for t in manage.get("tools", []) if t.get("key") == "ltx_hdr"), None)
         if tool and not tool.get("available"):
@@ -680,6 +683,52 @@ async def _ensure_models(client: httpx.AsyncClient, job: _Job, body: dict, task_
     # SeedVR2 fetches its own weights on first use, SHA-checked.
 
     await _ensure_loras(client, job, body, manage)
+
+
+async def _ensure_model_key(client: httpx.AsyncClient, job, want: str, manage: dict) -> None:
+    """Fetch one models.json entry (by key or alias) if the pod lacks any of it."""
+    row = next((m for m in manage.get("models", [])
+                if want and (m["key"] == want or want in (m.get("aliases") or []))), None)
+    if row and not row.get("downloaded"):
+        await _fetch_model(client, job, row)
+
+
+async def _ensure_components(client: httpx.AsyncClient, job, needed: List[tuple]) -> None:
+    """Get (model_id, pattern) weight parts onto the pod, whichever models.json entry lists them.
+
+    Training names its weights by repo and pattern rather than by FUK model key.
+    The parts are fetched through the entry that lists them (Hugging Face on the
+    pod, ModelScope-only parts uploaded from here). A part no entry lists is
+    uploaded from this machine's models folder if it is here.
+    """
+    manage = (await client.get("/api/models/manage", timeout=60)).json()
+    wanted = {tuple(w) for w in needed}
+    # The entry covering most of the run wins (qwen_image over a model that
+    # merely shares its VAE), the plainest on a tie (qwen_image over EliGen,
+    # which adds a LoRA), so the parts are fetched and shown under one name.
+    models = sorted(manage.get("models", []), key=lambda m: (
+        -sum((c.get("model_id"), c.get("pattern")) in wanted for c in m.get("components", [])),
+        len(m.get("components", []))))
+    rows: Dict[str, dict] = {}
+    listed = set()
+    for want in needed:
+        for m in models:
+            comp = next((c for c in m.get("components", [])
+                         if (c.get("model_id"), c.get("pattern")) == tuple(want)), None)
+            if comp is None:
+                continue
+            listed.add(tuple(want))
+            if not comp.get("present"):
+                row = rows.setdefault(m["key"], {**m, "components": []})
+                row["components"].append(comp)
+            break
+    for row in rows.values():
+        await _fetch_model(client, job, row)
+    for model_id, pattern in needed:
+        if (model_id, pattern) in listed:
+            continue
+        for path in await _to_thread(_local_matches, model_id, pattern):
+            await _upload(job, path)
 
 
 async def _ensure_loras(client: httpx.AsyncClient, job: _Job, body: dict, manage: dict) -> None:
@@ -950,3 +999,372 @@ async def _follow(client: httpx.AsyncClient, job: _Job, pod_id: str) -> dict:
                 return _with_dir(gen, reserved)
         except (httpx.HTTPError, ValueError):
             pass
+
+
+# ---------------------------------------------------------------------------
+# Local work waiting on the pod, besides active_generations
+#
+# Dataset builds and training keep their own job records, so the Stop button
+# and the idle auto-stop (runpod_api.unpulled_jobs) look here as well.
+# ---------------------------------------------------------------------------
+
+remote_jobs: Dict[str, str] = {}             # key -> what it is, for messages
+
+
+async def _reconnect_after(job, failures: int, exc: Exception) -> None:
+    """Shared by the followers: say so once, give up after 10 minutes, retry."""
+    if failures == 1:
+        job.say(f"lost the pod connection ({exc.__class__.__name__}); the work keeps "
+                f"running there — reconnecting", "warning")
+    if failures > 60:
+        raise PodError("couldn't reach the pod for 10 minutes; the work may still finish "
+                       "there — `fukpod ssh` to check")
+    await asyncio.sleep(10)
+    try:
+        await _to_thread(ensure_tunnel)
+    except PodError:
+        pass
+
+
+def _detail(r: httpx.Response) -> str:
+    try:
+        return str(r.json().get("detail") or r.text)[:500]
+    except ValueError:
+        return r.text[:500]
+
+
+# ---------------------------------------------------------------------------
+# LoRA Dataset Builder on the pod
+#
+# The job is created here as usual (sources copied, variations and seeds fixed,
+# manifest written), so the pod runs exactly this set. Its folder goes up to the
+# same path on the pod, the pod adopts it from the manifest, and each image
+# comes back as soon as it's done. Approving and exporting stay local.
+# ---------------------------------------------------------------------------
+
+class _DatasetSink:
+    """Stands in for _Job: weight fetches report to the dataset job's pod_phase."""
+
+    def __init__(self, job: dict):
+        self.job = job
+
+    def say(self, line: str, level: str = "info", phase: Optional[str] = None) -> None:
+        _log(f"dataset {self.job['job_id']}: {line}", level)
+        self.job["pod_phase"] = line
+
+    def _publish(self, **fields) -> None:
+        if fields.get("phase"):
+            self.job["pod_phase"] = fields["phase"].replace("pod: ", "")
+
+    def cancelled(self) -> bool:
+        return bool(self.job.get("cancelled"))
+
+
+async def run_dataset_remote(job_id: str, variation_id: Optional[str] = None) -> None:
+    """Generate a dataset job on the pod (or, with variation_id, rerun one image there)."""
+    from lora_dataset_manager import dataset_jobs, _save_manifest
+
+    job = dataset_jobs[job_id]
+    sink = _DatasetSink(job)
+    key = f"dataset:{job_id}:{variation_id or '*'}"
+    remote_jobs[key] = f"dataset {job['subject_name']}"
+    local_dir = Path(job["job_dir"])
+    try:
+        remote_dir = to_pod_path(local_dir)
+        sink.say("connecting to the pod")
+        await _to_thread(ensure_tunnel)
+        if await _to_thread(sync_config) == "synced":
+            sink.say("pushed your updated configs to the pod")
+
+        async with httpx.AsyncClient(base_url=_api_url(""), timeout=60) as client:
+            manage = (await client.get("/api/models/manage")).json()
+            await _ensure_model_key(client, sink, str(job["params"].get("model") or ""), manage)
+            await _ensure_loras(client, sink, {"lora": job["params"].get("lora")}, manage)
+            if sink.cancelled():
+                raise PodError("cancelled")
+
+            sink.say("sending sources")
+            await _to_thread(ssh, f"mkdir -p {shlex.quote(remote_dir)}")
+            await _to_thread(_rsync, ["--exclude=/generated/", "--exclude=/approved/",
+                                      f"{local_dir}/", f":{remote_dir}/"])
+            r = await client.post("/api/dataset/adopt", json={
+                "job_id": job_id, "job_dir": remote_dir, "variation_id": variation_id})
+            if r.status_code != 200:
+                raise PodError(f"pod refused the dataset job: {_detail(r)}")
+            sink.say("generating on the pod")
+            await _follow_dataset(client, job, sink, variation_id)
+
+    except Exception as exc:               # noqa: BLE001 — every failure must reach the UI
+        sink.say(str(exc), "warning")
+        if variation_id:
+            v = next((v for v in job["variations"] if v["id"] == variation_id), None)
+            if v is not None and v["status"] not in ("completed", "failed"):
+                v.update(status="failed", error=str(exc))
+        elif job["status"] not in ("complete", "failed", "cancelled"):
+            job["status"] = "cancelled" if job.get("cancelled") else "failed"
+            job["error"] = str(exc)
+    finally:
+        remote_jobs.pop(key, None)
+        _save_manifest(job)
+
+
+async def _follow_dataset(client: httpx.AsyncClient, job: dict, sink: _DatasetSink,
+                          variation_id: Optional[str]) -> None:
+    """Mirror the pod's job into the local one, pulling each image as it lands."""
+    from lora_dataset_manager import _save_manifest
+
+    local_dir = Path(job["job_dir"])
+    mine = {v["id"]: v for v in job["variations"]}
+    cancel_sent = False
+    failures = 0
+    while True:
+        await asyncio.sleep(2)
+        if job.get("cancelled") and not cancel_sent and not variation_id:
+            try:
+                await client.post(f"/api/dataset/{job['job_id']}/cancel")
+                cancel_sent = True
+            except httpx.HTTPError:
+                pass
+        try:
+            r = await client.get(f"/api/dataset/{job['job_id']}")
+            if r.status_code == 404:
+                raise PodError("the pod no longer knows this dataset job (did its FUK restart?)")
+            pod = r.json()
+            failures = 0
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            failures += 1
+            await _reconnect_after(sink, failures, exc)
+            continue
+
+        changed, pulled = False, []
+        for pv in pod.get("variations", []):
+            lv = mine.get(pv["id"])
+            if lv is None or (variation_id and pv["id"] != variation_id):
+                continue
+            if pv["status"] == lv["status"]:
+                continue
+            if pv["status"] == "completed":
+                # The image first, then the status: the UI shows a variation's
+                # image as soon as it reads "completed".
+                var_dir = local_dir / "generated" / pv["id"]
+                await _to_thread(pull, var_dir)
+                pulled.append(shlex.quote(f"{to_pod_path(var_dir)}/.pulled"))
+            # Approval is decided here, never taken from the pod.
+            lv.update(status=pv["status"], error=pv.get("error"), seed=pv.get("seed", lv.get("seed")))
+            changed = True
+        if pulled:
+            # Tells the pod's watchdog these images are safe here.
+            await _to_thread(ssh, "touch " + " ".join(pulled), 30, False)
+
+        if not variation_id:
+            job["progress"] = pod.get("progress", job["progress"])
+            job["current_idx"] = pod.get("current_idx", job["current_idx"])
+            if pod.get("status") and pod["status"] != job["status"]:
+                job["status"] = pod["status"]
+                changed = True
+        if changed:
+            _save_manifest(job)
+
+        if variation_id:
+            if mine[variation_id]["status"] in ("completed", "failed"):
+                return
+        elif job["status"] in ("complete", "failed", "cancelled"):
+            job["pod_phase"] = None
+            return
+
+
+# ---------------------------------------------------------------------------
+# LoRA training on the pod
+#
+# The local TrainingManager keeps the job slot; this mirrors the pod's run into
+# it. The project goes up to the same path on the pod (minus run state and the
+# precompute cache), the pod fetches whatever weights it lacks, and checkpoints
+# come back as they're written. Captioning stays local: it needs Ollama.
+# ---------------------------------------------------------------------------
+
+TRAIN_EXCLUDES = ["/.fuk_training/", "/cache_directory/"]
+TRAIN_PULL_EVERY = 120                      # seconds between checkpoint pulls mid-run
+
+
+class _TrainSink:
+    """Stands in for _Job: reports into the training manager's Job."""
+
+    def __init__(self, job):
+        self.job = job
+
+    def say(self, line: str, level: str = "info", phase: Optional[str] = None) -> None:
+        _log(f"training {self.job.project.name}: {line}", level)
+        self.job.add_log(f"[pod] {line}")
+        self.job.detail = line
+
+    def _publish(self, **fields) -> None:
+        if fields.get("phase"):
+            self.job.detail = fields["phase"].replace("pod: ", "")
+
+    def cancelled(self) -> bool:
+        return bool(self.job.stop_requested)
+
+
+def train_remote(job, *, local_output: Path, weights: List[tuple], resume: bool = False) -> tuple:
+    """Train job.project on the pod; blocks until the run ends. Returns (status, detail).
+
+    job is lora_training_manager.Job. resume=True only follows a run already
+    started (after this server restarted mid-run). Raises PodError on failure.
+    """
+    return asyncio.run(_train_remote(job, Path(local_output), weights, resume))
+
+
+async def _train_remote(job, local_output: Path, weights: List[tuple], resume: bool) -> tuple:
+    for _ in range(60):                     # a reattach starts before the server's configure()
+        if _ctx:
+            break
+        await asyncio.sleep(1)
+    sink = _TrainSink(job)
+    project = Path(job.project)
+    key = f"train:{project}"
+    remote_jobs[key] = f"LoRA training {project.name}"
+    try:
+        pod_project = to_pod_path(project)
+        await _to_thread(ensure_tunnel)
+        async with httpx.AsyncClient(base_url=_api_url(""), timeout=60) as client:
+            if not resume:
+                if await _to_thread(sync_config) == "synced":
+                    sink.say("pushed your updated configs to the pod")
+                st = (await client.get("/api/training/status")).json()
+                if st.get("running"):
+                    other = st.get("job") or {}
+                    raise PodError(f"the pod is already running a {other.get('kind')} job "
+                                   f"for {other.get('project_name')}")
+                sink.say("sending the project")
+                await _to_thread(_push_project, project, pod_project)
+                if sink.cancelled():
+                    return "stopped", "Stopped before training started"
+                await _ensure_components(client, sink, weights)
+                if sink.cancelled():
+                    return "stopped", "Stopped before training started"
+
+            r = await client.get("/api/training/preflight", params={"project": pod_project})
+            if r.status_code != 200:
+                raise PodError(f"the pod can't read the project: {_detail(r)}")
+            pre = r.json()
+            pod_output = pre["output"]
+
+            if not resume:
+                if pre.get("errors"):
+                    raise PodError("the pod can't train this yet:\n" + "\n".join(pre["errors"]))
+                # A fresh run's checkpoints are uncollected until pulled again.
+                await _to_thread(ssh, f"rm -f {shlex.quote(pod_output)}/.pulled", 30, False)
+                r = await client.post("/api/training/train", json={"project": pod_project})
+                if r.status_code != 200:
+                    raise PodError(f"the pod refused to train: {_detail(r)}")
+                sink.say("training on the pod")
+            return await _follow_training(client, job, sink, project, pod_project,
+                                          pod_output, local_output)
+    finally:
+        remote_jobs.pop(key, None)
+
+
+def _push_project(project: Path, pod_project: str) -> None:
+    """The project to its mirrored path; project.toml re-pointed at the pod's models folder."""
+    ssh(f"mkdir -p {shlex.quote(pod_project)}")
+    # --delete: an image removed here must not be trained on there. Excluded
+    # paths (the pod's own run state and cache) are left alone by it.
+    _rsync(["-L", "--delete", *[f"--exclude={e}" for e in TRAIN_EXCLUDES],
+            f"{project}/", f":{pod_project}/"])
+    # project.toml names weights by absolute path (lora_checkpoint for control
+    # training). Under this machine's models_root those live in the pod's.
+    toml = (project / "project.toml").read_text(encoding="utf-8")
+    local_models = os.path.abspath(_models_root()).rstrip("/") + "/"
+    if local_models in toml:
+        STATE.mkdir(parents=True, exist_ok=True)
+        tmp = STATE / f"project-{hashlib.sha1(str(project).encode()).hexdigest()[:12]}.toml"
+        tmp.write_text(toml.replace(local_models, f"{W}/models/"), encoding="utf-8")
+        try:
+            _rsync([str(tmp), f":{pod_project}/project.toml"])
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def _pull_training(project: Path, pod_project: str, pod_output: str, local_output: Path,
+                   final: bool) -> None:
+    """Checkpoints and loss.csv back to the local LoRA folder.
+
+    Mid-run a checkpoint still being written can arrive short; the next pull
+    replaces it (rsync compares size and time), and the final one always runs.
+    """
+    local_output.mkdir(parents=True, exist_ok=True)
+    try:
+        _rsync(["--exclude=.pulled", f":{pod_output}/", f"{local_output}/"])
+    except PodError:
+        if final:
+            raise
+        return                              # nothing written yet, or a blip: next time
+    if final:
+        run_dir = project / ".fuk_training"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            _rsync([f":{pod_project}/.fuk_training/train.log", str(run_dir / "train.log")])
+        except PodError:
+            pass
+        # Tells the pod's watchdog the checkpoints are safe here.
+        ssh(f"touch {shlex.quote(pod_output)}/.pulled", 30, False)
+
+
+async def _follow_training(client: httpx.AsyncClient, job, sink: _TrainSink, project: Path,
+                           pod_project: str, pod_output: str, local_output: Path) -> tuple:
+    log_from = 0
+    pod_job_id = None
+    stop_sent = False
+    failures = 0
+    last_pull = time.time()
+    while True:
+        if job.stop_requested and not stop_sent:
+            try:
+                await client.post("/api/training/stop")
+                stop_sent = True
+                sink.say("asked the pod to stop (it saves what it can first)")
+            except httpx.HTTPError:
+                pass
+        try:
+            st = (await client.get("/api/training/status", params={"log_from": log_from})).json()
+            failures = 0
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            failures += 1
+            await _reconnect_after(sink, failures, exc)
+            continue
+
+        pj = st.get("job")
+        if not pj or pj.get("project") != pod_project or pj.get("kind") != "train":
+            # The pod's FUK restarted after the run ended, so it has no job
+            # record for it: the run's own file says how it went.
+            r = await client.get("/api/training/project", params={"project": pod_project})
+            last = (r.json().get("last_run") if r.status_code == 200 else None) or {}
+            status = last.get("status") if last.get("status") not in (None, "running") else "interrupted"
+            await _to_thread(_pull_training, project, pod_project, pod_output, local_output, True)
+            return status, f"Finished on the pod while out of touch ({status})"
+        if pj["id"] != pod_job_id:
+            if pod_job_id is not None and log_from:
+                log_from = 0                # a new record (the pod's FUK reattached): reread
+                pod_job_id = pj["id"]
+                continue
+            pod_job_id = pj["id"]
+
+        for line in pj.get("log") or []:
+            job.add_log(line)
+        log_from = pj.get("log_next", log_from)
+        job.progress = pj.get("progress") or job.progress
+        job.detail = pj.get("detail") or job.detail
+        job.bar = pj.get("bar") or ""
+        if pj.get("summary"):
+            job.summary = pj["summary"]
+        with job.lock:
+            job.loss = list(pj.get("loss") or [])
+
+        if pj.get("status") != "running":
+            sink.say("bringing the checkpoints back")
+            await _to_thread(_pull_training, project, pod_project, pod_output, local_output, True)
+            return pj["status"], pj.get("detail") or pj["status"]
+        if time.time() - last_pull > TRAIN_PULL_EVERY:
+            await _to_thread(_pull_training, project, pod_project, pod_output, local_output, False)
+            last_pull = time.time()
+        await asyncio.sleep(3)

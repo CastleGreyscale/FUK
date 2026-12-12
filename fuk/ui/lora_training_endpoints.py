@@ -86,6 +86,11 @@ class ProjectRequest(BaseModel):
     project: str
 
 
+class TrainRequest(BaseModel):
+    project: str
+    remote: bool = False                # on the connected RunPod pod (pod_bridge)
+
+
 class SettingsRequest(BaseModel):
     project: str
     settings: Settings
@@ -194,9 +199,9 @@ async def save_settings(req: SettingsRequest):
 
 
 @router.get("/preflight")
-async def preflight(project: str):
+async def preflight(project: str, remote: bool = False):
     try:
-        return await asyncio.to_thread(_mgr().preflight, _project(project))
+        return await asyncio.to_thread(_mgr().preflight, _project(project), remote)
     except ConfigError as e:
         _bad(e)
 
@@ -258,9 +263,11 @@ async def start_annotate(req: AnnotateStart):
 
 
 @router.post("/train")
-async def start_train(req: ProjectRequest):
+async def start_train(req: TrainRequest):
+    m = _mgr()
+    start = m.start_train_remote if req.remote else m.start_train
     try:
-        return await asyncio.to_thread(_mgr().start_train, _project(req.project))
+        return await asyncio.to_thread(start, _project(req.project))
     except ConfigError as e:
         raise HTTPException(409, str(e))
 
@@ -370,6 +377,7 @@ def setup_training_routes(app, *, generation_backend, evict_gpu, gpu_busy, outpu
     """Register /api/training/* and reattach to any run that survived a restart."""
     global _manager, _defaults, _config_dir, _generation_backend
     import llm_endpoints
+    import pod_bridge
 
     _defaults = defaults or {}
     _config_dir = Path(config_dir)
@@ -385,7 +393,7 @@ def setup_training_routes(app, *, generation_backend, evict_gpu, gpu_busy, outpu
         captions_data_dir=Path(llm_endpoints.CAPTIONS_DIR),
         evict_gpu=evict_gpu, gpu_busy=gpu_busy,
         rescan_loras=generation_backend._scan_lora_dirs,
-        llm=llm_endpoints, log=log,
+        llm=llm_endpoints, log=log, remote_train=pod_bridge.train_remote,
     )
     try:
         _manager.reattach()

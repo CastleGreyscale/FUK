@@ -8,12 +8,15 @@
 #
 # Idle means, for FUK_POD_IDLE_MIN minutes (default 90, 0 disables):
 #   - no SSH connection (the workstation's bridge keeps one open while it runs)
-#   - no generation or task running in FUK (downloads alone don't count)
+#   - no generation, task, LoRA training or dataset build running in FUK
+#     (downloads alone don't count)
 #
 # Never terminates while any generation folder under the mirrored home has a
 # metadata.json but neither .pulled (the bridge brought it back) nor
-# .from_local (it was an input sent from the workstation). Work made directly
-# in the pod's UI counts as not collected, so it holds the pod until pulled.
+# .from_local (it was an input sent from the workstation). Likewise a dataset
+# image, or a LoRA output folder with a loss.csv, newer than its .pulled. Work
+# made directly in the pod's UI counts as not collected, so it holds the pod
+# until pulled.
 #
 # Uses the RUNPOD_POD_ID / RUNPOD_API_KEY RunPod puts in every pod.
 set -uo pipefail
@@ -38,6 +41,8 @@ busy() {
     # SSH sessions, including the workstation bridge's persistent one.
     [ "$(ss -Htn state established '( sport = :22 )' 2>/dev/null | wc -l)" -gt 0 ] && return 0
     curl -s -m 5 localhost:8000/api/status | grep -qE '"status":"(queued|running)"' && return 0
+    curl -s -m 5 localhost:8000/api/training/status | grep -q '"running":true' && return 0
+    curl -s -m 5 localhost:8000/api/dataset/list | grep -qE '"status":"(queued|running)"' && return 0
     # Downloads alone don't count: a throttled one can crawl for hours, and the
     # weights can always be fetched again. A job waiting on one is in /api/status.
     return 1
@@ -47,6 +52,13 @@ uncollected() {
     find "$W/home" -name metadata.json -path '*/cache/*' 2>/dev/null | while read -r meta; do
         d="$(dirname "$meta")"
         [ -e "$d/.pulled" ] || [ -e "$d/.from_local" ] || echo "$d"
+    done
+    # Dataset images and trained LoRAs: a rerun or a new run rewrites the file,
+    # so an older .pulled doesn't count.
+    { find "$W/home" -path '*/lora_datasets/*/generated/*/generated.png' 2>/dev/null
+      find "$W/models/loras" -maxdepth 2 -name loss.csv 2>/dev/null; } | while read -r f; do
+        d="$(dirname "$f")"
+        [ -e "$d/.pulled" ] && ! [ "$f" -nt "$d/.pulled" ] || echo "$d"
     done
 }
 

@@ -10,6 +10,7 @@ import ImageUploader from '../components/ImageUploader';
 import { ThumbsUp, ThumbsDown, CheckCircle } from '../components/Icons';
 import { buildImageUrl, sizedImageUrl } from '../utils/constants';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { usePod } from '../hooks/usePod';
 import { browseDirectory } from '../utils/fileBrowser';
 
 const toLabel = key => key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -25,6 +26,31 @@ function variationImageUrl(path, version) {
   if (!path) return null;
   const url = buildImageUrl(path);
   return version ? `${url}?v=${version}` : url;
+}
+
+// "Run on pod" for the builder: the whole set, and reruns in curation. Shared
+// across phases through one localStorage key.
+function usePodChoice() {
+  const pod = usePod();
+  const [runOnPod, setRunOnPod] = useLocalStorage('fuk_lora_dataset_run_on_pod', false);
+  return { runOnPod, setRunOnPod, connected: !!pod.connected, remote: runOnPod && !!pod.connected };
+}
+
+function PodToggle({ choice, disabled, title }) {
+  return (
+    <label
+      className={`fuk-pod-toggle ${choice.connected ? '' : 'is-disabled'}`}
+      title={choice.connected ? title : 'No pod connected — connect one in Utilities → Pod'}
+    >
+      <input
+        type="checkbox"
+        checked={choice.remote}
+        disabled={disabled || !choice.connected}
+        onChange={e => choice.setRunOnPod(e.target.checked)}
+      />
+      Run on pod
+    </label>
+  );
 }
 
 // ============================================================================
@@ -67,6 +93,7 @@ function SetupPhase({ config, onStart }) {
   const cfgFree = settingFor(model, 'cfg_scale', 2.5) === null;
   const [starting, setStarting]         = useState(false);
   const [error, setError]               = useState(null);
+  const podChoice = usePodChoice();
   const [sourceDragOver, setSourceDragOver] = useState(false);
   const [serverPresets, setServerPresets]   = useState(null);
 
@@ -166,6 +193,7 @@ function SetupPhase({ config, onStart }) {
             lora:               lora || null,
             lora_alpha:         loraAlpha,
           },
+          remote: podChoice.remote,
         }),
       });
       const data = await res.json();
@@ -401,12 +429,17 @@ function SetupPhase({ config, onStart }) {
 
         {error && <div className="dataset-error">{error}</div>}
 
+        <PodToggle
+          choice={podChoice}
+          disabled={starting}
+          title="Generate the set on the RunPod pod: sources go up, each image comes back here as it finishes"
+        />
         <button
           className="fuk-btn fuk-btn-primary dataset-start-btn"
           onClick={handleStart}
           disabled={!canStart || starting}
         >
-          {starting ? 'Starting…' : `Generate Dataset — ${totalGenerations} image${totalGenerations !== 1 ? 's' : ''}`}
+          {starting ? 'Starting…' : `Generate Dataset${podChoice.remote ? ' on Pod' : ''} — ${totalGenerations} image${totalGenerations !== 1 ? 's' : ''}`}
         </button>
       </div>
     </div>
@@ -493,8 +526,10 @@ function RunningPhase({ jobId, onComplete }) {
               : state.status === 'complete'  ? 'Complete'
               : state.status === 'failed'    ? 'Failed'
               : state.status === 'cancelled' ? 'Cancelled'
+              : state.remote && state.pod_phase ? `Pod: ${state.pod_phase}`
               : 'Starting…'
             }
+            {state.remote && state.status === 'running' && <span className="dataset-pod-badge">on pod</span>}
           </span>
           <div className="dataset-status-right">
             <span className="dataset-status-count">
@@ -526,6 +561,7 @@ function RunningPhase({ jobId, onComplete }) {
             style={{ width: `${pct}%` }}
           />
         </div>
+        {state.error && <div className="dataset-error">{state.error}</div>}
       </div>
 
       {/* Thumbnail grid */}
@@ -575,6 +611,7 @@ function CurationPhase({ jobId }) {
   const [exportResult, setExportResult] = useState(null);
   const [thumbSize, setThumbSize]   = useState(180);
   const [rerunning, setRerunning]   = useState(new Set());
+  const podChoice = usePodChoice();
   const pollRef = useRef(null);
 
   const fetchJob = useCallback(async () => {
@@ -611,7 +648,8 @@ function CurationPhase({ jobId }) {
 
   const handleRerun = async (variationId) => {
     try {
-      const res = await fetch(`/api/dataset/${jobId}/rerun/${variationId}`, { method: 'POST' });
+      const q = podChoice.remote ? '?remote=true' : '';
+      const res = await fetch(`/api/dataset/${jobId}/rerun/${variationId}${q}`, { method: 'POST' });
       if (!res.ok) return;
       setRerunning(prev => new Set([...prev, variationId]));
     } catch (_) {}
@@ -695,6 +733,10 @@ function CurationPhase({ jobId }) {
           >
             Reject All
           </button>
+          <PodToggle
+            choice={podChoice}
+            title="Reruns go to the RunPod pod; the new image comes back here"
+          />
           <label className="dataset-thumb-size-label">
             <span>Size</span>
             <input
