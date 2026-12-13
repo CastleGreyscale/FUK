@@ -363,8 +363,10 @@ function FileBrowser({ request, projectFolder, onDone }) {
     }
   };
 
-  // Keys run in the capture phase and stop there, so global shortcuts don't
-  // fire behind the modal. Typing in the path bar or filter is left alone.
+  // Keys run in the capture phase and stop there, so shortcuts behind the
+  // modal don't fire (the fullscreen gallery's -/+/arrows don't check for a
+  // focused text field). Typing in the path bar, name or filter still works:
+  // only the browser's own shortcuts are skipped there.
   useEffect(() => {
     const handler = (e) => {
       if (e.key === 'Escape') {
@@ -375,8 +377,8 @@ function FileBrowser({ request, projectFolder, onDone }) {
         else cancel();
         return;
       }
-      if (INPUT_TAGS.has(document.activeElement?.tagName)) return;
       e.stopPropagation();
+      if (INPUT_TAGS.has(document.activeElement?.tagName)) return;
       // Enter/Space on a focused button presses that button
       if (document.activeElement?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
       if (e.key === 'Enter') {

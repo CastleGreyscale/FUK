@@ -6,7 +6,8 @@
 .fb-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  /* Above everything it can be opened from, the fullscreen gallery (10000) included */
+  z-index: 10100;
   display: flex;
   align-items: center;
   justify-content: center;
