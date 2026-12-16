@@ -6,6 +6,7 @@ The bridge must not delete that folder, or start another job, before then.
 """
 
 import asyncio
+import json
 import sys
 import threading
 from pathlib import Path
@@ -120,7 +121,8 @@ def test_discard_waits_for_the_worker_to_stop(no_wait, monkeypatch, tmp_path):
             seen.append(phase)
             return httpx.Response(200, json={"status": status, "phase": phase})
         assert req.url.path.startswith("/api/progress/")
-        return httpx.Response(200, text=f'data: {{"gen_dir": "{gen_dir}"}}\n\n')
+        # json.dumps: a Windows path's backslashes must be escaped in the SSE line.
+        return httpx.Response(200, text="data: " + json.dumps({"gen_dir": str(gen_dir)}) + "\n\n")
 
     _patch_clients(monkeypatch, handler)
     collected = []
