@@ -46,7 +46,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from file_browser_endpoints import setup_file_browser_routes
 from video_endpoints import setup_video_routes
 from core.diffsynth_backend import DiffSynthBackend, PRECISIONS, LEGACY_PRESETS
@@ -766,6 +766,14 @@ class VideoGenerationRequest(BaseModel):
     outpaint_align_x: Optional[float] = None
     outpaint_align_y: Optional[float] = None
     outpaint_feather: Optional[int] = None  # px blended inside the source edge
+    # LTX-2.5 shot extension. control_path is then the clip being extended; the
+    # runner adds extend_seconds after its end or before its start, using
+    # extend_context_seconds of it as context (ltx_extend.py). The frame count
+    # and rate come from the clip, so video_length is ignored.
+    extend: bool = False
+    extend_seconds: Optional[float] = None
+    extend_direction: Literal["after", "before"] = "after"
+    extend_context_seconds: Optional[float] = None
     # Wan Animate inputs (frame folders or video files). The model applies the
     # pose only when it also has the face clip. control_path still reaches the
     # pose slot through the model's parameter_map; an explicit
@@ -1630,11 +1638,18 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         progress_cb = ProgressCallback(generation_id)
         
         log.info("VideoGen", f"Starting generation with task: {request.task}")
-        
+
+        # Cancellation: /api/cancel sets status=cancelled; the pipeline aborts
+        # at its next denoise step (pipeline_base.cancel_between_steps).
+        def cancel_check():
+            gen = active_generations.get(generation_id)
+            return bool(gen) and gen.get("status") == "cancelled"
+
         # Generate video using DiffSynth backend
         result = await asyncio.to_thread(
             generation_backend.run,
             "video",
+            step_cancel_check=cancel_check,
             prompt=prompt,
             output_path=paths["generated_mp4"],
             task=request.task,
@@ -1655,6 +1670,10 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             outpaint_align_x=request.outpaint_align_x,
             outpaint_align_y=request.outpaint_align_y,
             outpaint_feather=request.outpaint_feather,
+            extend=request.extend,
+            extend_seconds=request.extend_seconds,
+            extend_direction=request.extend_direction,
+            extend_context_seconds=request.extend_context_seconds,
             lora=request.lora,
             lora_multiplier=request.lora_multiplier,
             loras=request.loras,
@@ -1763,6 +1782,8 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             # Where the source landed on the canvas, from the runner: the rect
             # is snapped to the VAE grid, so it is not derivable from the request.
             outpaint=eff.get("outpaint"),
+            # Direction, seconds added and final length, from the runner.
+            extend=eff.get("extend"),
             sigma_shift=eff_shift,
             audio_flow_shift=eff.get("audio_flow_shift"),
             control_scale=eff.get("control_scale"),
@@ -1811,23 +1832,40 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         clear_vram()
         
     except Exception as e:
-        log.exception("VideoGen", e)
-        active_generations[generation_id].update({
-            "status": "failed",
-            "error": str(e),
-            "failed_at": datetime.now().isoformat()
-        })
+        # A user cancellation (GenerationCancelled from the step hook, or the
+        # status already flipped) is not a failure; same handling as ImageGen.
+        _gen = active_generations.get(generation_id, {})
+        cancelled = type(e).__name__ == "GenerationCancelled" or _gen.get("status") == "cancelled"
+        if cancelled:
+            log.info("VideoGen", "Generation cancelled — cleaning up")
+            active_generations[generation_id].update({
+                "status": "cancelled",
+                "phase": "cancelling",
+                "cancelled_at": datetime.now().isoformat(),
+            })
+        else:
+            log.exception("VideoGen", e)
+            active_generations[generation_id].update({
+                "status": "failed",
+                "error": str(e),
+                "failed_at": datetime.now().isoformat()
+            })
 
-        # Clean up failed generation directory
+        # Clean up the partial generation directory (cancelled or failed)
         gen_dir = active_generations[generation_id].get("gen_dir")
         if gen_dir:
-            cleanup_failed_generation(gen_dir, reason=str(e))
+            cleanup_failed_generation(gen_dir, reason="cancelled" if cancelled else str(e))
 
         # Clear VRAM even on failure (full — must recover from OOM states)
         try:
             clear_vram(full=True)
         except:
             pass
+
+        # Only now is the abort done ('cancelling' -> 'cancelled'): the pod
+        # bridge waits for this before it reuses the GPU or deletes the folder.
+        if cancelled:
+            active_generations[generation_id]["phase"] = "cancelled"
     
     finally:
         # Always clear the current generation for log capture

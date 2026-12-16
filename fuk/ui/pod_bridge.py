@@ -185,7 +185,9 @@ def _rsync_cmd(args: List[str]) -> List[str]:
     """rsync over the pod's SSH; arguments starting with ':' are pod paths."""
     pod = _pod()
     rsh = "ssh " + " ".join(shlex.quote(o) for o in _ssh_opts(pod))
-    full = ["rsync", "-a", "-e", rsh]
+    # --no-owner/--no-group: a RunPod network volume is NFS, where the pod's
+    # root may not chown, and every failed chown turns the copy into exit 23.
+    full = ["rsync", "-a", "--no-owner", "--no-group", "-e", rsh]
     for a in args:
         full.append(f"root@{pod['POD_IP']}:{a[1:]}" if a.startswith(":") else a)
     return full
@@ -295,6 +297,18 @@ def _local_sync_hash() -> str:
          + str(Path.home())).encode()).hexdigest()
 
 
+def _still_running(gen: dict) -> bool:
+    """A pod job record whose worker hasn't finished yet.
+
+    /api/cancel flips status to "cancelled" at once, while the worker only
+    stops at its next check (older pod images never stop a video run at all).
+    Until the worker ends it the phase stays "cancelling", and the job still
+    holds the GPU and still writes into its output folder.
+    """
+    return (gen.get("status") in ("queued", "running")
+            or (gen.get("status") == "cancelled" and gen.get("phase") == "cancelling"))
+
+
 def pod_busy() -> List[str]:
     """What a pod restart would kill right now."""
     busy = []
@@ -303,7 +317,7 @@ def pod_busy() -> List[str]:
         if any(j.get("status") == "running" for j in jobs):
             busy.append("downloads")
         active = httpx.get(_api_url("/api/status"), timeout=5).json().get("active", [])
-        if any(g.get("status") in ("queued", "running") for g in active):
+        if any(_still_running(g) for g in active):
             busy.append("a job")
         # Neither shows in /api/status: dataset builds call the backend
         # directly, and training is its own subprocess.
@@ -870,7 +884,13 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
             await _to_thread(_rsync, ["--include=/*/", "--exclude=*", f"{cache_dir}/",
                                       f":{to_pod_path(cache_dir)}/"])
 
-            r = await client.post(api_path, json=body)
+            # One job on the pod at a time: concurrent runs share the cached
+            # pipeline, and two MiniMax-H3 runs under CPU offload took the
+            # pod's FUK down with no traceback. The lock covers the POST, so
+            # a second local job then sees this one in the pod's list.
+            async with _submit_lock:
+                await _wait_for_free_pod(client, job)
+                r = await client.post(api_path, json=body)
             if r.status_code != 200:
                 raise PodError(f"pod refused the job: {r.text[:300]}")
             pod_id = r.json()["generation_id"]
@@ -899,7 +919,7 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
             if pod_id:
                 # The pod may finish the job anyway; mark its output discarded
                 # so the pod's watchdog doesn't wait for it to be collected.
-                asyncio.create_task(_discard_when_done(pod_id))
+                asyncio.create_task(_discard_when_done(pod_id, job.reserved))
         else:
             job.say(str(exc), "error")
             job._publish(status="failed", error=str(exc), failed_at=datetime.now().isoformat())
@@ -909,28 +929,67 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
             local_dir.rmdir()
 
 
-async def _discard_when_done(pod_id: str) -> None:
+_submit_lock = asyncio.Lock()
+
+
+async def _wait_for_free_pod(client: httpx.AsyncClient, job: _Job) -> None:
+    """Hold the job back while the pod is still running another one."""
+    said = False
+    failures = 0
+    while True:
+        if job.cancelled():
+            raise PodError("cancelled")
+        try:
+            active = (await client.get("/api/status")).json().get("active", [])
+            failures = 0
+        except (httpx.HTTPError, ValueError) as exc:
+            failures += 1
+            if failures > 60:
+                raise PodError("couldn't reach the pod for 10 minutes while waiting to start "
+                               f"({exc.__class__.__name__})")
+            active = None
+        if active is not None and not any(_still_running(g) for g in active):
+            return
+        if not said and active:
+            job.say("the pod is still busy with another job; this one starts when it ends",
+                    phase="pod: waiting for the pod")
+            said = True
+        await asyncio.sleep(10)
+
+
+async def _discard_when_done(pod_id: str, known_dir: Optional[Path] = None) -> None:
+    # Wait for the pod's worker to really end. The status reads "cancelled"
+    # from the moment the cancel lands, and deleting the folder then pulled it
+    # out from under a run that was still going (it failed writing the video).
     async with httpx.AsyncClient(base_url=_api_url(""), timeout=30) as client:
         for _ in range(720):                # give up after 2 hours
             await asyncio.sleep(10)
             try:
-                s = (await client.get(f"/api/status/{pod_id}")).json()
+                r = await client.get(f"/api/status/{pod_id}")
+                if r.status_code == 404:    # the pod's FUK restarted: nothing is running
+                    break
+                s = r.json()
             except (httpx.HTTPError, ValueError):
                 continue
-            if s.get("status") in ("complete", "failed", "cancelled"):
+            if not _still_running(s):
                 break
     # /api/status has no gen_dir; the job record on the pod does, via /api/progress.
+    # The folder the follower saw is the fallback, for a pod that has forgotten the job.
+    gen_dir = str(known_dir) if known_dir else None
     try:
         async with httpx.AsyncClient(base_url=_api_url(""), timeout=30) as client:
             async with client.stream("GET", f"/api/progress/{pod_id}") as resp:
                 async for line in resp.aiter_lines():
                     if line.startswith("data: "):
-                        gen_dir = json.loads(line[6:]).get("gen_dir")
-                        if gen_dir:
-                            await _to_thread(_collected, to_pod_path(Path(gen_dir)))
+                        gen_dir = json.loads(line[6:]).get("gen_dir") or gen_dir
                         break
-    except (httpx.HTTPError, PodError, ValueError):
+    except (httpx.HTTPError, ValueError):
         pass
+    if gen_dir:
+        try:
+            await _to_thread(_collected, to_pod_path(Path(gen_dir)))
+        except PodError:
+            pass
 
 
 def _with_dir(gen: dict, reserved: Optional[Path]) -> dict:

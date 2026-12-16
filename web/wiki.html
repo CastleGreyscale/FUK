@@ -2873,7 +2873,8 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     </thead>
                     <tbody>
                         <tr><td><kbd>Shift+G</kbd></td><td>Generate</td><td>Works inside inputs — shift modifier makes it intentional</td></tr>
-                        <tr><td><kbd>Esc</kbd></td><td>Blur focused prompt field, or cancel generation</td><td>If a prompt textarea is focused, blurs it first; otherwise cancels. During a batch on the Image tab this cancels the rest of the batch</td></tr>
+                        <tr><td><kbd>Esc</kbd></td><td>Blur focused prompt field</td><td>Also closes the fullscreen gallery and other overlays. It never cancels a generation</td></tr>
+                        <tr><td><kbd>Shift+Esc</kbd></td><td>Cancel generation</td><td>Same as the Cancel button. During a batch on the Image tab this cancels the rest of the batch</td></tr>
                         <tr><td><kbd>1</kbd></td><td>Switch to Utilities tab</td><td></td></tr>
                         <tr><td><kbd>2</kbd></td><td>Switch to Storyboard tab</td><td></td></tr>
                         <tr><td><kbd>3</kbd></td><td>Switch to Pre-Processors tab</td><td></td></tr>
@@ -3297,7 +3298,7 @@ blender -b MyRig_OP.blend --python fuk/plugins/blender/openpose_gn_prototype.py 
                 <p>The add-on renders the control pass over the whole range into a folder (depth is normalized over a global range so it doesn't flicker) and runs <code>wan_vace_a14b</code> with that sequence as the control video and your still as the reference. The result loads into Blender's Video Sequencer. Video is slow and runs on demand — there is no live mode for it.</p>
 
                 <h3>Cancelling</h3>
-                <p>Press <strong>Esc</strong> or the <strong>Cancel</strong> button to stop a generation. Image generations abort at the next diffusion step; video currently stops waiting but continues rendering on the server.</p>
+                <p>Press <strong>Esc</strong> or the <strong>Cancel</strong> button to stop a generation. Image and video generations both abort at the next diffusion step.</p>
             </div>
 
             <!-- PhotoCraft Bridge -->

@@ -37,6 +37,12 @@ An in-context LoRA additionally takes a driving video via `control_path`,
 passed to the pipeline as `in_context_videos`. The scale it is encoded at is
 read from the LoRA's metadata unless the call names one.
 
+Shot extension (`extend=True`) takes `control_path` as the clip to extend
+instead, and adds `extend_seconds` after its end or before its start. It needs
+no LoRA: it is DiffSynth's retake on a canvas of source context plus new
+frames, then spliced back onto the source — see ltx_extend.py. First/last/extra
+frames and in-context video are off while extending.
+
 Three sampling modes, selected per model entry or per call:
   - one-stage (default): plain denoise at the requested size.
   - distilled: few-step, needs the distilled DiT weights.
@@ -54,6 +60,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 
 from pipeline_base import PipelineRunner, _log
+import ltx_extend
 
 from perf_monitor import record_timing
 
@@ -92,6 +99,11 @@ class LTX2PipelineRunner(PipelineRunner):
         control_path: Optional[Path] = None,
         # None = read it from the IC-LoRA(s), as upstream does (see below).
         in_context_downsample_factor: Optional[int] = None,
+        # Shot extension: control_path is then the clip to extend (ltx_extend.py)
+        extend: bool = False,
+        extend_seconds: Optional[float] = None,
+        extend_direction: str = "after",
+        extend_context_seconds: Optional[float] = None,
         # Sampling mode
         use_two_stage_pipeline: Optional[bool] = None,
         use_distilled_pipeline: Optional[bool] = None,
@@ -156,8 +168,41 @@ class LTX2PipelineRunner(PipelineRunner):
         constraints = self.get_constraints(entry)
         spatial = (constraints.get("spatial_multiple_two_stage", 64) if two_stage
                    else constraints.get("spatial_multiple", 32))
+
+        # Extension lays out its own frame count and runs at the source's
+        # frame rate, so the join lines up in time. Planned before anything
+        # loads: a bad source or length fails here, not after the model load.
+        extend_plan = None
+        if extend:
+            if not control_path or not Path(control_path).exists():
+                raise ValueError("Extend needs a source clip (control_path)")
+            # The muxer takes an integer rate (DiffSynth's write_video_audio
+            # does int(fps)), so NTSC sources run at the nearest whole rate:
+            # 23.976 as 24. Their own audio then drifts ~0.1% against the
+            # frames — about 10ms over a 10s source.
+            real_fps = ltx_extend.source_fps(control_path)
+            fps = max(1, round(real_fps))
+            if abs(real_fps - fps) > 1e-3:
+                _log(self.log_prefix,
+                     f"  Extend: source is {real_fps:.3f}fps, generating at {fps}fps", "warning")
+            width, height = self.snap_to_grid(width, height, None, entry, spatial=spatial)
+            source_frames = ltx_extend.read_source_frames(control_path, width, height)
+            extend_plan = ltx_extend.plan_extension(
+                len(source_frames), fps, extend_seconds, extend_direction,
+                extend_context_seconds or ltx_extend.DEFAULT_CONTEXT_SECONDS)
+            num_frames = extend_plan.total_frames
+            if image_path or end_image_path or extra_frames:
+                _log(self.log_prefix,
+                     "  Extending: start/end/extra frames are ignored", "warning")
+            image_path = end_image_path = None
+            extra_frames = None
+
         width, height, num_frames = self.snap_to_grid(
             width, height, num_frames, entry, spatial=spatial)
+        if extend_plan and num_frames != extend_plan.total_frames:
+            raise ValueError(
+                f"extend canvas of {extend_plan.total_frames} frames was re-snapped to "
+                f"{num_frames}; the join would no longer sit on a latent boundary")
 
         log_params = {
             "prompt": prompt,
@@ -174,7 +219,9 @@ class LTX2PipelineRunner(PipelineRunner):
                            if end_image_path else None),
             "extra_frames": [f"{f.get('path')} @ frame {f.get('frame')}"
                              for f in (extra_frames or [])] or None,
-            "in_context_video": str(control_path) if control_path else None,
+            "in_context_video": str(control_path) if control_path and not extend_plan else None,
+            "extend": (f"{control_path}: " + "; ".join(ltx_extend.describe(extend_plan))
+                       if extend_plan else None),
             "lora": f"{lora} (α={lora_multiplier})" if lora else None,
             "loras": [f"{l.get('name','?')} (α={l.get('alpha', 1.0)})" for l in (loras or [])],
         }
@@ -215,7 +262,7 @@ class LTX2PipelineRunner(PipelineRunner):
         # In-context control video, for the IC-LoRAs. The reference is encoded at
         # the stage-1 size divided by in_context_downsample_factor — see
         # _load_control_video for why that has to be matched exactly.
-        if control_path:
+        if control_path and not extend_plan:
             if in_context_downsample_factor is None:
                 in_context_downsample_factor = self._reference_downscale_factor(
                     lora, lora_multiplier, loras)
@@ -225,6 +272,30 @@ class LTX2PipelineRunner(PipelineRunner):
             if ctx is not None:
                 pipe_kwargs["in_context_videos"] = [ctx]
                 pipe_kwargs["in_context_downsample_factor"] = in_context_downsample_factor
+
+        # Shot extension: the canvas and its soundtrack as a retake, with only
+        # the new seconds regenerated. The audio rate is the vocoder's, the
+        # same one the result is written at.
+        out_rate = int(
+            getattr(getattr(pipe, "audio_vocoder", None), "output_sampling_rate", None)
+            or entry.get("audio_sample_rate", 48000))
+        source_audio = None
+        if extend_plan:
+            start = extend_plan.context_start
+            context = source_frames[start:start + extend_plan.context_frames]
+            pipe_kwargs["retake_video"] = ltx_extend.build_canvas(context, extend_plan)
+            pipe_kwargs["retake_video_regions"] = [extend_plan.region]
+            try:
+                source_audio = ltx_extend.read_audio(control_path, out_rate)
+            except Exception as e:
+                _log(self.log_prefix, f"  Could not read the source's audio ({e}); "
+                     f"continuing from silence", "warning")
+            pipe_kwargs["retake_audio"] = ltx_extend.canvas_audio(
+                source_audio, extend_plan, out_rate)
+            pipe_kwargs["audio_sample_rate"] = out_rate
+            pipe_kwargs["retake_audio_regions"] = [extend_plan.region]
+            _log(self.log_prefix,
+                 f"  Extend: source audio {'found' if source_audio is not None else 'none — silence'}")
 
         if two_stage:
             pipe_kwargs["use_two_stage_pipeline"] = True
@@ -265,10 +336,15 @@ class LTX2PipelineRunner(PipelineRunner):
             # and twice the length, so the muxed clip runs long and the picture
             # appears to freeze once the video track ends. Upstream's examples
             # read the same attribute. The registry value is only a fallback.
-            audio_sample_rate = int(
-                getattr(getattr(pipe, "audio_vocoder", None), "output_sampling_rate", None)
-                or entry.get("audio_sample_rate", 48000)
-            )
+            audio_sample_rate = out_rate
+            if extend_plan:
+                video = ltx_extend.splice_frames(source_frames, video, extend_plan)
+                if audio is not None:
+                    audio = ltx_extend.splice_audio(
+                        source_audio, audio, extend_plan, audio_sample_rate)
+                _log(self.log_prefix,
+                     f"  Extend: spliced {extend_plan.output_frames} frames "
+                     f"({extend_plan.output_frames / fps:.2f}s)")
             write_video_audio_ltx2(
                 video=video,
                 audio=audio,
@@ -301,6 +377,11 @@ class LTX2PipelineRunner(PipelineRunner):
                     # The frame each conditioning image actually landed on,
                     # after clamping to the snapped clip length.
                     "input_frame_indexes": indexes or None,
+                    "extend": ({"direction": extend_plan.direction,
+                                "seconds_added": round(extend_plan.new_frames / fps, 3),
+                                "context_frames": extend_plan.context_frames,
+                                "output_frames": extend_plan.output_frames}
+                               if extend_plan else None),
                 },
                 has_audio=audio is not None,
                 audio_wav=wav_path,

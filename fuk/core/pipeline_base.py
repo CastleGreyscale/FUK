@@ -8,7 +8,9 @@ while the DiffSynthBackend hub manages pipeline lifecycle, VRAM, and LoRA state.
 
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import contextmanager
 import torch
 from core import device as accel
 from pathlib import Path
@@ -56,6 +58,45 @@ class GenerationCancelled(Exception):
     class name, so this type's name is load-bearing — do not rename it without
     updating that check.
     """
+
+
+# Per-step cancellation for runners that take no cancel_check of their own
+# (the video families). Every DiffSynth pipeline calls BasePipeline.step once
+# per denoise step, so one class-level check covers Wan, LTX-2 and MiniMax-H3.
+# The check is thread-local: each generation runs in its own worker thread.
+_step_cancel = threading.local()
+
+
+def _patch_base_step() -> None:
+    from diffsynth.diffusion.base_pipeline import BasePipeline
+    if getattr(BasePipeline.step, "_fuk_cancellable", False):
+        return
+    original = BasePipeline.step
+
+    def step(self, *args, **kwargs):
+        check = getattr(_step_cancel, "check", None)
+        if check is not None and check():
+            raise GenerationCancelled()
+        return original(self, *args, **kwargs)
+
+    step._fuk_cancellable = True
+    BasePipeline.step = step
+
+
+@contextmanager
+def cancel_between_steps(check):
+    """While inside, any DiffSynth pipeline on this thread aborts at its next
+    denoise step once check() returns True (GenerationCancelled)."""
+    if check is None:
+        yield
+        return
+    _patch_base_step()
+    previous = getattr(_step_cancel, "check", None)
+    _step_cancel.check = check
+    try:
+        yield
+    finally:
+        _step_cancel.check = previous
 
 
 class PipelineRunner:

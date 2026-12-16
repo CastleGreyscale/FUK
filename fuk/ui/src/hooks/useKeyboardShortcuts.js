@@ -90,11 +90,14 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // Escape: blur focused input or cancel generation
+      // Shift+Escape: cancel generation. Plain Escape only blurs a focused
+      // input: it also closes the fullscreen gallery and other overlays, whose
+      // own handlers see the same keypress, so a bare Escape that cancelled
+      // killed a running job (a half-hour pod render) on the way out.
       if (key === 'Escape') {
         if (inInput()) {
           document.activeElement?.blur();
-        } else {
+        } else if (shift && !ctrl) {
           dispatch('fuk-shortcut-cancel');
         }
         return;

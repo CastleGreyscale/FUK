@@ -54,7 +54,8 @@ pod_rsync() {  # pod_rsync <rsync args...>  (remote side written as :path)
     for a in "$@"; do
         if [[ "$a" == :* ]]; then args+=("root@$POD_IP${a}"); else args+=("$a"); fi
     done
-    rsync -az --info=progress2 -e "ssh $(ssh_opts)" "${args[@]}"
+    # No owner/group: the network volume is NFS and won't let root chown.
+    rsync -az --no-owner --no-group --info=progress2 -e "ssh $(ssh_opts)" "${args[@]}"
 }
 
 # A server restart kills in-flight downloads and generations (both run as

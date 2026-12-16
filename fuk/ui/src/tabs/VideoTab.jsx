@@ -149,6 +149,11 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     outpaint_align_x: videoDefaults.outpaint_align_x ?? 0.5,
     outpaint_align_y: videoDefaults.outpaint_align_y ?? 0.5,
     outpaint_feather: videoDefaults.outpaint_feather ?? 16,
+    // LTX-2.5 shot extension (ltx_extend.py): control_path is the clip to extend.
+    extend: false,
+    extend_seconds: 3,
+    extend_direction: 'after',
+    extend_context_seconds: 3,
   }), [videoDefaults]);
   
   // Fallback localStorage for when no project is loaded
@@ -342,6 +347,11 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   const outpaintOn = supportsOutpaint && !!formData.outpaint;
   const outpaintOnRef = useRef(outpaintOn);
   outpaintOnRef.current = outpaintOn;
+  // Shot extension (LTX-2.5): the control video becomes the clip to extend,
+  // and the frame count comes from it plus the seconds added.
+  const supportsExtend = !!videoModels.find(m => m.key === formData.task)
+    ?.supports?.includes('in_context_videos');
+  const extendOn = supportsExtend && !!formData.extend;
 
   // Metadata reload from history drag
   const [metaDragOver, setMetaDragOver] = useState(false);
@@ -656,6 +666,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       // Explicit, not the spread value: the flag persists in the form when
       // the model changes, and a model without mask support rejects it.
       outpaint: outpaintOn,
+      extend: extendOn,
       lora: null,
       lora_multiplier: 1.0,
       lora_bypass: undefined,
@@ -853,7 +864,15 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
 
   // The video slot means something different per family, and only Wan's is
   // actually required, so it is labelled from the model rather than assumed.
-  const videoSlot = outpaintOn
+  const videoSlot = extendOn
+    ? {
+        label: 'Source Clip',
+        required: true,
+        help: 'The shot to extend. Its last (or first) few seconds are held as '
+            + 'context and only the new seconds are generated, sound included; '
+            + 'the result is the whole clip plus the new part.',
+      }
+    : outpaintOn
     ? {
         label: 'Source Video',
         required: true,
@@ -872,8 +891,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     ? {
         label: 'In-Context Video',
         required: false,
-        help: 'Driving video for the IC-LoRAs — currently a low-resolution clip '
-            + 'for the 2.5 pixel spatial upscaler. Only used when one is loaded.',
+        help: 'Driving clip for an IC-LoRA (Day-To-Night, Clean Plate, Union '
+            + 'Control...). Only used when one is loaded. With no Start Image, '
+            + 'size and length come from this clip.',
       }
     : modelSupports.includes('references')
     ? {
@@ -922,17 +942,35 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // gating Generate on an image would block valid work.
   const imageInputsOptional = modelSupports.includes('keyframes')
     || modelSupports.includes('references')
-    || outpaintOn;
+    || outpaintOn
+    || extendOn;
   // LTX-2 still needs its first frame, but the last one is a bonus.
   const endImageOptional = imageInputsOptional
     || modelSupports.includes('input_images');
+
+  // LTX-2's start image and in-context video are an either/or: some IC-LoRAs
+  // (Day-To-Night, Clean Plate, Deblur...) work on footage alone and have no
+  // first frame to give, and the pipeline denoises from noise without one.
+  // Either input satisfies Generate; with only the clip, size and length are
+  // already inherited from it.
+  const startImageOrVideo = modelSupports.includes('in_context_videos') && !outpaintOn && !extendOn;
+  const hasStartImageOrVideo = !!formData.image_path || !!formData.control_path;
+  const startImageReady = imageInputsOptional
+    || !requiresStartImage
+    || !!formData.image_path
+    || (startImageOrVideo && !!formData.control_path);
+  // The label each slot shows for that either/or: both read as "one of
+  // these" until one is filled, then the other is plainly optional.
+  const eitherOrTag = (otherName) => (hasStartImageOrVideo
+    ? <span className="fuk-label-description">(Optional)</span>
+    : <span className="fuk-label-required">(Required, or {otherName})</span>);
 
   // LTX-2 places each conditioning image on a frame of its own: the start
   // image is always frame 0, the end image defaults to the last frame but can
   // move, and extra keyframes go wherever they are put. Indexes are clamped
   // into the clip the same way the runner clamps them, so a clash shown here
   // is exactly the one the runner would refuse.
-  const supportsFrameIndexes = modelSupports.includes('input_images');
+  const supportsFrameIndexes = modelSupports.includes('input_images') && !extendOn;
   const lastFrameIndex = Math.max(0, (formData.video_length ?? 1) - 1);
   const clampFrame = (f) => Math.min(Math.max(f, 0), lastFrameIndex);
   const placedExtraFrames = (formData.extra_frames || [])
@@ -958,6 +996,30 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // The canvas is derived from the clip's own size, so without it there are no
   // dimensions to post.
   const outpaintSourceUnread = outpaintOn && !!formData.control_path && !outpaintSourceRatio;
+
+  // Preview of the extension's frame layout — the same arithmetic as
+  // ltx_extend.plan_extension, which has the final say. The join sits on a
+  // latent boundary, so the new part rounds up to the 8-frame grid.
+  const extendAfter = formData.extend_direction !== 'before';
+  const extendPlan = (() => {
+    if (!extendOn || !sourceVideoInfo?.frame_count || !sourceVideoInfo?.fps) return null;
+    const fps = Math.max(1, Math.round(sourceVideoInfo.fps));
+    const src = sourceVideoInfo.frame_count;
+    const secs = Number(formData.extend_seconds) || 0;
+    if (secs <= 0 || src < 9) return null;
+    const wantedNew = Math.max(1, Math.ceil(secs * fps));
+    const wantedCtx = Math.min(src, Math.max(1,
+      Math.round((Number(formData.extend_context_seconds) || 3) * fps)));
+    const added = extendAfter
+      ? 8 * Math.ceil(wantedNew / 8)
+      : 8 * Math.ceil(Math.max(0, wantedNew - 1) / 8) + 1;
+    const context = extendAfter
+      ? 8 * Math.max(1, Math.floor((wantedCtx - 1) / 8)) + 1
+      : 8 * Math.max(1, Math.floor(wantedCtx / 8));
+    return { fps, src, added, context, canvas: added + context, output: src + added };
+  })();
+  const extendSourceTooShort = extendOn && !!sourceVideoInfo?.frame_count
+    && sourceVideoInfo.frame_count < 9;
   const outpaintAspects = [
     ...(config?.defaults?.aspect_ratios || []).map(a => ({ label: a.label, ratio: a.ratio })),
     { label: '4:5 (Portrait)', ratio: 0.8 },
@@ -1186,7 +1248,9 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               <div className="fuk-form-group-compact">
                 <label className="fuk-label">
                   {videoSlot.label}{' '}
-                  {videoSlot.required
+                  {startImageOrVideo
+                    ? eitherOrTag('a Start Image')
+                    : videoSlot.required
                     ? <span className="fuk-label-required">(Required)</span>
                     : <span className="fuk-label-description">(Optional)</span>}
                 </label>
@@ -1326,6 +1390,88 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               </>
             )}
 
+            {/* Extend — LTX-2.5 retake on a longer canvas: add seconds to a shot */}
+            {supportsExtend && (
+              <div className="fuk-form-group-compact">
+                <label className="fuk-checkbox-group">
+                  <input
+                    type="checkbox"
+                    className="fuk-checkbox"
+                    checked={!!formData.extend}
+                    disabled={generating}
+                    onChange={(e) => setFormData(prev => ({ ...prev, extend: e.target.checked }))}
+                  />
+                  <div>
+                    <span className="fuk-label" title="Add seconds after the end of a clip, or before its start. The clip's own frames and sound are held as context and only the new part is generated, so motion and audio carry on across the join. No LoRA needed.">
+                      Extend clip <Info className="fuk-label-info" />
+                    </span>
+                  </div>
+                </label>
+              </div>
+            )}
+            {extendOn && (
+              <>
+                <div className="fuk-form-pair">
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label">Direction</label>
+                    <select
+                      className="fuk-select"
+                      value={formData.extend_direction || 'after'}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, extend_direction: e.target.value }))}
+                    >
+                      <option value="after">After the end</option>
+                      <option value="before">Before the start</option>
+                    </select>
+                  </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label">Seconds to add</label>
+                    <input
+                      type="number"
+                      className="fuk-input"
+                      value={formData.extend_seconds ?? ''}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({
+                        ...prev,
+                        extend_seconds: e.target.value === '' ? null : parseFloat(e.target.value),
+                      }))}
+                      step={0.5}
+                      min={0.5}
+                      max={20}
+                    />
+                  </div>
+                </div>
+                <div className="fuk-form-group-compact">
+                  <label className="fuk-label" title="How much of the source, next to the join, the model sees. More gives it more motion and sound to continue from, at the cost of a longer canvas to denoise.">
+                    Context (seconds) <Info className="fuk-label-info" />
+                  </label>
+                  <input
+                    type="number"
+                    className="fuk-input"
+                    value={formData.extend_context_seconds ?? ''}
+                    disabled={generating}
+                    onChange={(e) => setFormData(prev => ({
+                      ...prev,
+                      extend_context_seconds: e.target.value === '' ? null : parseFloat(e.target.value),
+                    }))}
+                    step={0.5}
+                    min={0.5}
+                    max={10}
+                  />
+                </div>
+                {extendSourceTooShort && (
+                  <p className="fuk-help-text fuk-help-text--warning">
+                    <AlertCircle className="fuk-icon--sm" />
+                    The source is too short to extend — it needs at least 9 frames.
+                  </p>
+                )}
+                <p className="fuk-help-text">
+                  Describe what happens in the new part only; the clip already
+                  carries the scene. Start/end images are not used while extending.
+                </p>
+              </>
+            )}
+
             {/* Animate Pose Video */}
             {requiresAnimatePoseVideo && (
               <div className="fuk-form-group-compact">
@@ -1406,13 +1552,16 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               </div>
             )}
 
-            {/* Start Image - for I2V modes (optional in Fun Control, required for Animate) */}
-            {(requiresStartImage || isFunControl) ? (
+            {/* Start Image - for I2V modes (optional in Fun Control, required for Animate).
+                Hidden while extending: the source clip is the only input then. */}
+            {extendOn ? null : (requiresStartImage || isFunControl) ? (
               <>
                 <div className={`fuk-form-group-compact ${(requiresControlVideo || requiresAnimatePoseVideo) ? 'fuk-mt-4' : ''}`}>
                   <label className="fuk-label">
                     {startImageLabel}
-                    {(isFunControl || imageInputsOptional)
+                    {startImageOrVideo
+                      ? eitherOrTag('an In-Context Video')
+                      : (isFunControl || imageInputsOptional)
                       ? <span className="fuk-label-description">(Optional)</span>
                       : <span className="fuk-label-required">(Required)</span>}
                   </label>
@@ -1611,6 +1760,20 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               )}
             </div>
 
+            {extendOn ? (
+            <div className="fuk-form-group-compact">
+              <label className="fuk-label">Frames</label>
+              <p className="fuk-help-text">
+                {extendPlan
+                  ? <>Generates {extendPlan.canvas} frames: {extendPlan.context} of
+                      context + {extendPlan.added} new
+                      ({getFrameDuration(extendPlan.added, extendPlan.fps)}). Output
+                      {' '}{extendPlan.output} frames
+                      ≈ {getFrameDuration(extendPlan.output, extendPlan.fps)} @ {extendPlan.fps}fps.</>
+                  : 'Set by the source clip plus the seconds added.'}
+              </p>
+            </div>
+            ) : (
             <div className="fuk-form-group-compact">
               <label className="fuk-label">
                 Frames
@@ -1659,6 +1822,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 </p>
               )}
             </div>
+            )}
 
             {!hiddenControls.has('sliding_window') && (
             <div className="fuk-form-pair">
@@ -2022,7 +2186,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
         onGenerate={handleGenerate}
         onCancel={cancel}
         canGenerate={!!formData.prompt
-          && (imageInputsOptional || !requiresStartImage || !!formData.image_path)
+          && startImageReady
           && (endImageOptional || !requiresEndImage || !!formData.end_image_path)
           && (!requiresAnimatePoseVideo || !!formData.animate_pose_video)
           && (!requiresAnimateFaceVideo || !!formData.animate_face_video)
@@ -2035,6 +2199,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
           && (!requiresControlVideo || !videoSlot.required || !!formData.control_path)
           && !outpaintNothingToFill
           && !outpaintSourceUnread
+          && (!extendOn || (Number(formData.extend_seconds) > 0 && !extendSourceTooShort))
           && clashingFrames.length === 0}
         generateLabel={runOnPod && pod.connected ? 'Generate on Pod' : 'Generate Video'}
         podToggle={{ checked: runOnPod, onChange: setRunOnPod, connected: !!pod.connected }}

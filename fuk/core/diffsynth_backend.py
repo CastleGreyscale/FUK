@@ -54,6 +54,7 @@ import json
 
 from perf_monitor import record_timing
 from encode_cache import install_encode_cache
+from pipeline_base import cancel_between_steps
 # Imported for its import-time side effect: folds Qwen's causal conv3d to a 2D
 # conv for single-frame input, which is what keeps a 2048x2048 image decode
 # from asking for a 20 GiB im2col workspace. Lives here so every entry point
@@ -278,6 +279,9 @@ class DiffSynthBackend:
         # Precision is consumed here rather than threaded through every runner:
         # get_pipeline() reads it for the cache key and the FP8-compute toggle.
         self._precision = self.resolve_precision(kwargs.pop("precision", None), family)
+        # Image runners take cancel_check themselves; this one works for any
+        # runner, at the pipeline's step (see pipeline_base.cancel_between_steps).
+        step_cancel_check = kwargs.pop("step_cancel_check", None)
 
         # Auto-detect runner from model pipeline type when possible
         model_name = kwargs.get("model") or kwargs.get("task")
@@ -295,12 +299,11 @@ class DiffSynthBackend:
                 runner = self.runners.get(pipeline_type) if pipeline_type else None
             except (ValueError, KeyError):
                 pass
+        if not runner:
+            runner = self.runners.get(family)
         if runner:
-            return runner.generate(**kwargs)
-
-        runner = self.runners.get(family)
-        if runner:
-            return runner.generate(**kwargs)
+            with cancel_between_steps(step_cancel_check):
+                return runner.generate(**kwargs)
         raise ValueError(
             f"No runner for family '{family}'. "
             f"Available: {list(self.runners.keys())}. "
