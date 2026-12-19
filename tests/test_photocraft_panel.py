@@ -621,8 +621,9 @@ def test_preview_run_parks_its_entry_and_save_brings_it_back(session):
     out = ps.save_preview()
     entry = Path(pe.get_cache_root()) / out["entry"]
     assert (entry / "generated.png").exists()
-    meta = (entry / "metadata.json").read_text()
-    assert str(entry) in meta, "paths in the metadata follow the entry"
+    meta = json.loads((entry / "metadata.json").read_text())
+    assert meta["control_image"] and all(p.startswith(str(entry)) for p in meta["control_image"]), \
+        "paths in the metadata follow the entry"
     with pytest.raises(ps.RunError):
         ps.save_preview()
 

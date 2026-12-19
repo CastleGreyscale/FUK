@@ -723,9 +723,21 @@ def save_preview() -> dict:
     # URLs and paths in the metadata still name the folder it was generated in.
     meta_path = new_dir / "metadata.json"
     if meta_path.exists():
-        text = meta_path.read_text()
-        text = text.replace(parked["was"], str(new_dir)).replace(parked["was_id"] + "/", _entry_id(new_dir) + "/")
-        meta_path.write_text(text)
+        # Rewrite the parsed strings, not the file text: JSON escapes the
+        # backslashes in Windows paths, so a text replace would never match.
+        old_id, new_id = parked["was_id"] + "/", _entry_id(new_dir) + "/"
+
+        def moved(value):
+            if isinstance(value, str):
+                return value.replace(parked["was"], str(new_dir)).replace(old_id, new_id)
+            if isinstance(value, list):
+                return [moved(v) for v in value]
+            if isinstance(value, dict):
+                return {k: moved(v) for k, v in value.items()}
+            return value
+
+        meta = moved(json.loads(meta_path.read_text()))
+        meta_path.write_text(json.dumps(meta, indent=2))
     _write_back_seed(parked["shot"], parked["model"], parked["seed"])
     bump_version()
     with _lock:
