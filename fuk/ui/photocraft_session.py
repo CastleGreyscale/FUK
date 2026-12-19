@@ -497,7 +497,7 @@ def _notice(title: str, lines: list | None = None, tone: str = "neutral") -> Non
     try:
         with _photocraft(timeout=5.0) as pc:
             notice(pc, title, lines, tone)
-    except PhotoCraftError:
+    except Exception:       # best effort: a notice must never decide how a run ends
         pass
 
 
@@ -603,19 +603,20 @@ def _run_thread(run: dict) -> None:
             result_url = get_project_relative_url(parked / "generated.png")
         bump_version()
         elapsed = time.time() - run["started_at"]
+        # Notices go up before the status flips, so whoever sees "done" sees the notice too.
+        _notice(f"FUK · Done in {elapsed:.0f} s", [placed["name"]] + warnings[:2], "good")
         _run_update(status="done", phase="done", progress=1.0, seed=seed_used, layer=placed["name"],
                     entry=entry, result_url=result_url, warnings=warnings, finished_at=time.time())
-        _notice(f"FUK · Done in {elapsed:.0f} s", [placed["name"]] + warnings[:2], "good")
         _log(f"{label} placed {placed['name']!r} in {doc.get('name')} ({elapsed:.0f}s)")
     except _Cancelled:
         _cleanup_preview(preview)
-        _run_update(status="cancelled", phase="cancelled", finished_at=time.time())
         _notice("FUK · Cancelled", [], "neutral")
+        _run_update(status="cancelled", phase="cancelled", finished_at=time.time())
     except Exception as e:      # the thread's top level: a run must never stay "running"
         message = str(e) or type(e).__name__
         _cleanup_preview(preview)
-        _run_update(status="failed", phase="failed", error=message, finished_at=time.time())
         _notice("FUK · Failed", [message[:200]], "bad")
+        _run_update(status="failed", phase="failed", error=message, finished_at=time.time())
         _log(f"{label} failed: {message}", "warning")
 
 
