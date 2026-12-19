@@ -104,7 +104,9 @@ Pulls never start a generation. Each one creates an `import_###` history entry
 ## Panel and hotkeys
 
 **Pop-out panel** on the PhotoCraft card opens `/photocraft`, a narrow window
-to keep beside PhotoCraft. It holds the prompt, negative, model, seed,
+to keep beside PhotoCraft. It is served by FUK on FUK's own port
+(`http://127.0.0.1:8000/photocraft` by default, `http://localhost:3000/photocraft`
+under `fuk dev`), so it can be bookmarked. It holds the prompt, negative, model, seed,
 steps/CFG, input mode, the diffusion preview toggle, Generate, Quick Preview,
 Cancel and Save to History. **Install PhotoCraft actions** adds an action set
 `FUK` to PhotoCraft's Actions panel and binds its keys:
