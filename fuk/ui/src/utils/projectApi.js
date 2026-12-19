@@ -79,8 +79,11 @@ export async function loadProject(filename) {
 /**
  * Save project state to file
  */
-export async function saveProject(filename, state) {
-  const res = await fetch(`${API_URL}/project/save/${encodeURIComponent(filename)}`, {
+export async function saveProject(filename, state, { knownEdits } = {}) {
+  // knownEdits: the server-side edits to this file already merged here; the
+  // server refuses (409, err.conflict) if it has made another since.
+  const query = knownEdits == null ? '' : `?known_edits=${knownEdits}`;
+  const res = await fetch(`${API_URL}/project/save/${encodeURIComponent(filename)}${query}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(state),
@@ -88,6 +91,11 @@ export async function saveProject(filename, state) {
   
   if (!res.ok) {
     const error = await res.json().catch(() => ({ detail: res.statusText }));
+    if (res.status === 409 && error.detail?.external_edits != null) {
+      const err = new Error(error.detail.message);
+      err.conflict = true;
+      throw err;
+    }
     throw new Error(error.detail || `Failed to save project`);
   }
   

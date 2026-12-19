@@ -469,7 +469,14 @@ class _PollAccessLogFilter(logging.Filter):
 async def _lifespan(app: FastAPI):
     # Startup: runs after uvicorn has configured its loggers, so the filter sticks.
     logging.getLogger("uvicorn.access").addFilter(_PollAccessLogFilter())
+    # The PhotoCraft panel starts generations from its own threads (hotkeys
+    # pressed in PhotoCraft), which need this loop to run them on.
+    global _MAIN_LOOP
+    _MAIN_LOOP = asyncio.get_running_loop()
+    import photocraft_session
+    photocraft_session.start_watcher()
     yield
+    photocraft_session.stop_watcher()
 
 
 app = FastAPI(title="FUK Generation API", version="1.0.0", lifespan=_lifespan)
@@ -1517,12 +1524,8 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
         clear_current_generation()
 
 
-@app.post("/api/generate/image", response_model=GenerationResponse)
-async def generate_image(request: ImageGenerationRequest, background_tasks: BackgroundTasks):
-    """Start image generation"""
-    
+def _register_image_generation(request: ImageGenerationRequest) -> str:
     generation_id = str(uuid.uuid4())
-    
     active_generations[generation_id] = {
         "id": generation_id,
         "type": "image",
@@ -1532,6 +1535,14 @@ async def generate_image(request: ImageGenerationRequest, background_tasks: Back
         "request": request.dict(),
         "created_at": datetime.now().isoformat()
     }
+    return generation_id
+
+
+@app.post("/api/generate/image", response_model=GenerationResponse)
+async def generate_image(request: ImageGenerationRequest, background_tasks: BackgroundTasks):
+    """Start image generation"""
+    
+    generation_id = _register_image_generation(request)
     
     background_tasks.add_task(run_image_generation, generation_id, request)
     
@@ -4154,6 +4165,36 @@ setup_photocraft_routes(
     clear_vram=clear_vram,
     defaults=DEFAULTS,
     log=log,
+)
+
+# The PhotoCraft panel (photocraft_session.py) runs generations itself, from a
+# worker thread, so a key pressed in PhotoCraft works with no browser open.
+_MAIN_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_background_generations: set = set()
+
+
+async def _start_image_generation(payload: dict) -> str:
+    request = ImageGenerationRequest(**payload)
+    generation_id = _register_image_generation(request)
+    task = asyncio.create_task(run_image_generation(generation_id, request))
+    _background_generations.add(task)
+    task.add_done_callback(_background_generations.discard)
+    return generation_id
+
+
+def _start_image_generation_from_thread(payload: dict) -> str:
+    if _MAIN_LOOP is None:
+        raise RuntimeError("The server's event loop is not running yet")
+    return asyncio.run_coroutine_threadsafe(_start_image_generation(payload), _MAIN_LOOP).result(timeout=15)
+
+
+from photocraft_session import setup_photocraft_session
+setup_photocraft_session(
+    app,
+    start_generation=_start_image_generation_from_thread,
+    active_generations=active_generations,
+    model_supports=lambda model: generation_backend.get_model_entry(model).get("supports", []),
+    gpu_blocked=lambda: gpu_lease.blocks("POST", "/api/generate/image"),
 )
 
 # ============================================================================

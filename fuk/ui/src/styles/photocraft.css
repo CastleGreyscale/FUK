@@ -123,3 +123,132 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* ============================================================================
+ * Pop-out panel (/photocraft, PhotoCraftPanel.jsx): a narrow window pinned
+ * beside PhotoCraft.
+ * ========================================================================== */
+
+.fuk-pc-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-height: 100vh;
+  padding: var(--spacing-sm);
+  background: var(--color-background);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
+
+.fuk-pc-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs-sm);
+  padding: var(--spacing-sm);
+  background: var(--card-bg);
+  border: var(--border-width) solid var(--card-border);
+  border-radius: var(--radius-md);
+}
+
+.fuk-pc-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-weight: 600;
+}
+
+.fuk-pc-head .fuk-pc-sub {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.fuk-pc-sub,
+.fuk-pc-panel .fuk-help-text {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fuk-pc-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs-sm);
+}
+
+.fuk-pc-row > label {
+  flex-shrink: 0;
+  min-width: 4.5rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.fuk-pc-row > .fuk-input,
+.fuk-pc-row > .fuk-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.fuk-pc-prompt .fuk-textarea {
+  font-size: var(--prompt-font-size, var(--font-size-sm));
+  width: 100%;
+}
+
+.fuk-pc-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-xs-sm);
+}
+
+.fuk-pc-buttons .fuk-pc-wide {
+  grid-column: 1 / -1;
+}
+
+.fuk-pc-progress {
+  height: 0.25rem;
+  background: var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.fuk-pc-progress > div {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width var(--transition-base);
+}
+
+.fuk-pc-image {
+  display: block;
+  width: 100%;
+  max-height: 22rem;
+  object-fit: contain;
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+}
+
+.fuk-pc-keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--spacing-2xs) var(--spacing-sm);
+  font-size: var(--font-size-xs);
+}
+
+.fuk-pc-keys kbd {
+  font-family: inherit;
+  padding: 0 var(--spacing-xs);
+  border: var(--border-width) solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+}
+
+.fuk-pc-error {
+  color: var(--color-error-400);
+}
+
+.fuk-pc-warn {
+  color: var(--color-warning-400);
+}
+
+.fuk-pc-ok {
+  color: var(--color-success-400);
+}

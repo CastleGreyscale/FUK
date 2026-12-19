@@ -25,9 +25,14 @@ import {
   mergeWithDefaults,
   organizeProjectFiles,
 } from '../utils/projectManager';
+import { jsonEqual, threeWayMerge } from '../utils/threeWayMerge';
 
 // Autosave delay in milliseconds
 const AUTOSAVE_DELAY = 2000;
+
+// How often to ask whether the server changed the open shot file (the
+// PhotoCraft panel writes prompts and seeds into it).
+const EXTERNAL_EDIT_POLL = 2500;
 
 export function useProject() {
   // Persist last used project folder
@@ -64,6 +69,36 @@ export function useProject() {
   
   // Autosave timer ref
   const autosaveTimerRef = useRef(null);
+  // The state last known to match the file on disk: the base for merging
+  // in a change the server made to it (see the external-edits effect).
+  const diskStateRef = useRef(null);
+  const projectStateRef = useRef(null);
+  // Per shot file: how many server-side edits (external-edits) are merged in.
+  const externalSeenRef = useRef({});
+  // syncExternalEdits(filename), set below; the save paths call it on a 409.
+  const syncExternalRef = useRef(null);
+
+  /**
+   * Save to the open shot file without writing away an edit the server made
+   * to it (the PhotoCraft panel's prompt edits and seed write-back): the save
+   * names the server edits it has merged, and if the server refuses because
+   * there is a newer one, merge that in and save again. Returns what was saved.
+   */
+  const saveMerging = async (filename, state) => {
+    let current = state;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await saveProject(filename, current, { knownEdits: externalSeenRef.current[filename] || 0 });
+        diskStateRef.current = current;
+        return current;
+      } catch (err) {
+        if (!err.conflict) throw err;
+        const merged = await syncExternalRef.current?.(filename);
+        if (merged) current = { ...merged, meta: { ...merged.meta, updatedAt: new Date().toISOString() } };
+      }
+    }
+    throw new Error('The shot file keeps changing on the server; not saved');
+  };
   
   // Organized files (grouped by shot/version)
   const organizedFiles = useMemo(() => {
@@ -251,6 +286,7 @@ export function useProject() {
       const merged = mergeWithDefaults(data, defaults || {});
 
       setProjectState(merged);
+      diskStateRef.current = merged;
       setCurrentFilename(filename);
       setHasUnsavedChanges(false);
       setSavedLastFile(filename);
@@ -308,8 +344,8 @@ export function useProject() {
         },
       };
       
-      await saveProject(currentFilename, stateToSave);
-      setProjectState(stateToSave);
+      const saved = await saveMerging(currentFilename, stateToSave);
+      setProjectState(saved);
       setHasUnsavedChanges(false);
       setLastSaved(new Date());
       
@@ -379,6 +415,7 @@ export function useProject() {
       // Refresh file list
       await refreshProjectFiles();
       
+      diskStateRef.current = stateToSave;
       setProjectState(stateToSave);
       setCurrentFilename(newFilename);
       setHasUnsavedChanges(false);
@@ -561,7 +598,8 @@ export function useProject() {
           },
         };
         
-        await saveProject(currentFilename, stateToSave);
+        const saved = await saveMerging(currentFilename, stateToSave);
+        if (saved !== stateToSave) setProjectState(saved);
         setHasUnsavedChanges(false);
         setLastSaved(new Date());
         console.log('[Project] Autosaved:', currentFilename);
@@ -580,6 +618,52 @@ export function useProject() {
       }
     };
   }, [hasUnsavedChanges, currentFilename, projectState]);
+
+  /**
+   * External edits: the server changes the open shot file itself when the
+   * PhotoCraft panel edits a prompt or a run writes its seed back. Merge those
+   * in (three-way, against the state last saved or loaded) so they show here
+   * and the next save keeps them; edits made here meanwhile are kept too.
+   * Returns the merged state, or null when there was nothing new.
+   */
+  useEffect(() => { projectStateRef.current = projectState; }, [projectState]);
+
+  const syncExternalEdits = useCallback(async (filename) => {
+    const res = await fetch('/api/project/external-edits');
+    if (!res.ok) return null;
+    const { versions = {} } = await res.json();
+    const count = versions[filename] || 0;
+    if (count <= (externalSeenRef.current[filename] || 0)) return null;
+    const response = await loadProject(filename);
+    externalSeenRef.current[filename] = count;
+    const remote = mergeWithDefaults(response.data || response, defaults || {});
+    const local = projectStateRef.current;
+    const merged = threeWayMerge(diskStateRef.current || local, local, remote);
+    diskStateRef.current = remote;
+    projectStateRef.current = merged;
+    setProjectState(merged);
+    setHasUnsavedChanges(!jsonEqual(merged, remote));
+    console.log('[Project] Merged a server-side edit of', filename);
+    return merged;
+  }, [defaults]);
+  syncExternalRef.current = syncExternalEdits;
+
+  useEffect(() => {
+    if (!currentFilename) return undefined;
+    let stop = false;
+    let timer = null;
+    const check = async () => {
+      try {
+        if (!document.hidden) await syncExternalEdits(currentFilename);
+      } catch (err) {
+        console.warn('[Project] External-edit check failed:', err);
+      } finally {
+        if (!stop) timer = setTimeout(check, EXTERNAL_EDIT_POLL);
+      }
+    };
+    timer = setTimeout(check, EXTERNAL_EDIT_POLL);
+    return () => { stop = true; clearTimeout(timer); };
+  }, [currentFilename, syncExternalEdits]);
 
   // Check for existing project folder on mount
   useEffect(() => {

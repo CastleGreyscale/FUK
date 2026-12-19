@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
+import PhotoCraftPanel from './photocraft/PhotoCraftPanel'
 import '@fontsource-variable/inter'
 import './styles/index.css'
 
@@ -29,6 +30,7 @@ new MutationObserver((mutations) => {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    {/* /photocraft is the PhotoCraft pop-out panel (PhotoCraftCard opens it) */}
+    {window.location.pathname.replace(/\/+$/, '') === '/photocraft' ? <PhotoCraftPanel /> : <App />}
   </React.StrictMode>,
 )
