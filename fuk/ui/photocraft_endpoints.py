@@ -43,8 +43,9 @@ from photocraft_bridge import (
     PhotoCraftClient,
     PhotoCraftError,
     depth_from_raw,
-    entity_filename,
     export_document,
+    find_mask_layer,
+    fit_max_side,
     flatten_rgb,
     mask_from_layer,
     place_array,
@@ -53,6 +54,7 @@ from photocraft_bridge import (
     write_depth_exr,
     write_depth_png16,
     write_depth_png8_rgb,
+    write_eligen_masks,
     write_png,
 )
 from project_endpoints import (
@@ -75,6 +77,10 @@ _STATUS_CODES = {"unreachable": 503, "auth": 401, "timeout": 504, "remote": 502,
 # One PhotoCraft operation at a time: each one opens scratch documents in the
 # app, and two interleaved would pick up each other's.
 _op_lock = threading.Lock()
+# How long a request waits for _op_lock before calling the bridge busy. The
+# PhotoCraft panel's watcher (photocraft_session.py) holds it for a moment
+# several times a second; a wait this long only fails behind a real operation.
+_LOCK_WAIT = 2.0
 
 _ctx: dict[str, Any] = {}
 
@@ -122,7 +128,7 @@ def _require_project() -> Path:
 async def _locked(fn: Callable, *args):
     """Run a blocking bridge operation off the event loop, one at a time."""
     def runner():
-        if not _op_lock.acquire(blocking=False):
+        if not _op_lock.acquire(timeout=_LOCK_WAIT):
             raise HTTPException(status_code=409, detail="The PhotoCraft bridge is busy with another operation")
         try:
             try:
@@ -145,12 +151,7 @@ def _log(message: str, level: str = "info") -> None:
         getattr(log, level, log.info)("PhotoCraft", message)
 
 
-def _fit_max_side(img: np.ndarray, max_side: int, interp=cv2.INTER_AREA) -> np.ndarray:
-    h, w = img.shape[:2]
-    if not max_side or max(w, h) <= max_side:
-        return img
-    scale = max_side / max(w, h)
-    return cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=interp)
+_fit_max_side = fit_max_side
 
 
 def _max_side(requested: Optional[int]) -> int:
@@ -272,12 +273,18 @@ async def status():
         "root": str(ex.root),
         "token_file_exists": ex.token_file.exists(),
         "reachable": False,
-        "busy": _op_lock.locked(),
+        "busy": False,
     }
-    if base["busy"]:
-        return base
 
     def probe():
+        if not _op_lock.acquire(timeout=_LOCK_WAIT):
+            return {"busy": True}
+        try:
+            return _probe()
+        finally:
+            _op_lock.release()
+
+    def _probe():
         with _client() as pc:
             s = pc.execute("session.inspect") or {}
             docs = s.get("documents") or []
@@ -378,15 +385,11 @@ async def pull_inpaint(req: PullInpaintRequest):
             export = export_document(pc, _exchange(), req.doc_index, selection_mask=want_selection)
         ora = export.ora
         warnings = []
-        mask_layer = None
-        if want_selection and export.selection_layer:
-            mask_layer = ora.find(export.selection_layer)
-        elif req.mask_from == "selection":
+        if req.mask_from == "selection" and not export.selection_layer:
             raise HTTPException(status_code=400, detail="There is no active selection in PhotoCraft")
-        if mask_layer is None and req.mask_from in ("auto", "layer"):
-            mask_layer = ora.find(req.mask_layer)
-            if mask_layer is None and req.mask_from == "layer":
-                raise HTTPException(status_code=404, detail=f"No {req.mask_layer!r} layer in {export.doc.get('name')}")
+        mask_layer = find_mask_layer(export, req.mask_from, req.mask_layer)
+        if mask_layer is None and req.mask_from == "layer":
+            raise HTTPException(status_code=404, detail=f"No {req.mask_layer!r} layer in {export.doc.get('name')}")
         if mask_layer is None and req.mask_from != "none":
             warnings.append(f"No selection and no {req.mask_layer!r} layer: pulled the image only (img2img)")
 
@@ -416,10 +419,6 @@ async def pull_inpaint(req: PullInpaintRequest):
     return await _locked(run)
 
 
-_ENTITY_COLOURS = [(230, 25, 75), (60, 180, 75), (255, 225, 25), (0, 130, 200), (245, 130, 48),
-                   (145, 30, 180), (70, 240, 240), (240, 50, 230), (210, 245, 60), (250, 190, 212)]
-
-
 @router.post("/pull-eligen")
 async def pull_eligen(req: PullEligenRequest):
     _require_project()
@@ -437,34 +436,13 @@ async def pull_eligen(req: PullEligenRequest):
         h, w = plate.shape[:2]
         import_dir = get_generation_output_dir("import")
         eligen_dir = import_dir / "eligen"
-        eligen_dir.mkdir()
-        preview = (plate.astype(np.float32) * 0.45)
-        entities, warnings = [], []
-        for layer in candidates:
-            prompt = layer.name[len(req.prefix):].strip()
-            mask = mask_from_layer(layer.canvas(ora.width, ora.height))
-            if mask.shape[:2] != (h, w):
-                mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_AREA)
-            coverage = float((mask >= 128).mean())
-            if coverage == 0.0:
-                warnings.append(f"Skipped {layer.name!r}: nothing painted")
-                continue
-            order = len(entities) + 1
-            filename, truncated = entity_filename(order, prompt)
-            if truncated:
-                warnings.append(f"Prompt of {layer.name!r} was too long for a filename and was shortened")
-            write_png(eligen_dir / filename, mask)
-            colour = np.array(_ENTITY_COLOURS[(order - 1) % len(_ENTITY_COLOURS)], np.float32)
-            sel = mask >= 128
-            preview[sel] = preview[sel] * 0.4 + colour * 0.6
-            entities.append({"order": order, "prompt": prompt, "layer": layer.name, "file": filename,
-                             "coverage": round(coverage, 4)})
+        entities, warnings, preview = write_eligen_masks(ora, eligen_dir, (w, h), plate, req.prefix)
         if not entities:
             shutil.rmtree(import_dir, ignore_errors=True)
             raise HTTPException(status_code=400, detail="Every entity layer is empty")
 
         write_png(import_dir / "plate.png", plate)
-        preview_path = write_png(import_dir / "eligen_preview.png", np.clip(preview, 0, 255).astype(np.uint8))
+        preview_path = write_png(import_dir / "eligen_preview.png", preview)
         stem = Path(export.doc.get("name") or "document").stem
         reg = _register_import(import_dir, preview_path, f"PhotoCraft: {stem} EliGen ({len(entities)})",
                                _export_meta(export, {"source": "eligen", "entities": entities,

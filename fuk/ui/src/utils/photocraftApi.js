@@ -47,3 +47,29 @@ export const depthToPhotoCraftLayer = (opts = {}) => call('depth-to-layer', opts
 
 /** Any FUK image (URL or absolute path) → a new layer in the active document. */
 export const sendToPhotoCraft = (path, opts = {}) => call('place', { path, ...opts });
+
+// ---------------------------------------------------------------------------
+// Panel session (server routes in fuk/ui/photocraft_session.py). The server
+// owns the run, so a hotkey pressed in PhotoCraft works with the panel closed;
+// the panel is a view of GET /session plus these actions.
+// ---------------------------------------------------------------------------
+
+/** Connection, active document, actions, the current run and the shot's settings. */
+export const getPanelState = () => call('session');
+
+/** Patch prompt/seed/model (to the shot's model slot) or panel options. */
+export const updatePanelSettings = (values) => call('session/settings', { values });
+
+/** @param {'full'|'preview'} mode */
+export const startPanelRun = (mode) => call('session/run', { mode });
+
+export const cancelPanelRun = () => call('session/cancel', {});
+
+/** Keep the last quick preview as a History entry. */
+export const savePanelPreview = () => call('session/save-preview', {});
+
+/** Create the FUK action set in PhotoCraft and bind its keys. */
+export const installPanelActions = (keys) => call('session/install-actions', keys ? { keys } : {});
+
+/** Watch PhotoCraft for the FUK hotkeys. */
+export const setPanelWatch = (on) => call('session/watch', { on });

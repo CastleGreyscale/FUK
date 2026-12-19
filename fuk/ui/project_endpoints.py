@@ -18,6 +18,7 @@ import io
 from datetime import datetime, timedelta
 import subprocess
 import sys
+import threading
 import os
 import re
 
@@ -49,6 +50,7 @@ def _is_shot_file(path: Path) -> bool:
 # Will be set by main server
 _project_folder = None
 _project_state = None  # Current loaded project state
+_current_filename = None  # The shot file _project_state was loaded from / last saved to
 _cache_root = None
 _default_cache_root = None  # Original cache root before any project is opened
 
@@ -202,7 +204,7 @@ def ensure_project_loaded():
     
     Returns True if a project is loaded, False otherwise.
     """
-    global _project_state
+    global _project_state, _current_filename
     
     # Already have a loaded project
     if _project_state:
@@ -230,6 +232,7 @@ def ensure_project_loaded():
         try:
             with open(latest_file) as f:
                 _project_state = json.load(f)
+            _current_filename = latest_file.name
             print(f"[PROJECT] Auto-loaded: {latest_file.name}", flush=True)
             return True
         except Exception as e:
@@ -696,8 +699,9 @@ async def load_file(filename: str):
             data = json.load(f)
         
         # Update global project state
-        global _project_state
+        global _project_state, _current_filename
         _project_state = data
+        _current_filename = filename
         
         # Get the new project-specific cache directory
         project_cache = get_project_cache_dir()
@@ -718,26 +722,49 @@ async def load_file(filename: str):
         raise HTTPException(status_code=500, detail=f"Failed to load file: {str(e)}")
 
 @router.post("/save/{filename}")
-async def save_file(filename: str, state: dict = Body(...)):
-    """Save project state to file"""
+async def save_file(filename: str, state: dict = Body(...), known_edits: Optional[int] = None):
+    """Save project state to file.
+
+    `known_edits` is the browser's count of server-side edits to this file
+    (patch_shot_file) that it has merged; if the server made one since, the
+    save is refused with 409 so the browser merges it in and saves again,
+    instead of writing it away. Without it the save is unconditional.
+    """
     if not _project_folder:
         raise HTTPException(status_code=400, detail="No project folder set")
     
     file_path = _project_folder / filename
     
     try:
-        with open(file_path, 'w') as f:
-            json.dump(state, f, indent=2)
-        
+        with _shot_write_lock:
+            edits = _external_edits.get(filename, 0)
+            if known_edits is not None and edits > known_edits:
+                raise _ExternalEditConflict(edits)
+            with open(file_path, 'w') as f:
+                json.dump(state, f, indent=2)
+
         # Update global project state
-        global _project_state
+        global _project_state, _current_filename
         _project_state = state
-        
+        _current_filename = filename
+
         print(f"[PROJECT] Saved: {filename}", flush=True)
         
         return {"success": True, "path": str(file_path)}
+    except _ExternalEditConflict as e:
+        raise HTTPException(status_code=409, detail={
+            "message": "The shot file was changed on the server; merge and save again",
+            "external_edits": e.edits,
+        })
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
+
+
+class _ExternalEditConflict(Exception):
+    def __init__(self, edits: int):
+        super().__init__(edits)
+        self.edits = edits
+
 
 @router.post("/new")
 async def create_new(data: dict = Body(...)):
@@ -809,9 +836,10 @@ async def create_new(data: dict = Body(...)):
             json.dump(state, f, indent=2)
         
         # Update global project state
-        global _project_state
+        global _project_state, _current_filename
         _project_state = state
-        
+        _current_filename = filename
+
         print(f"[PROJECT] Created new project: {filename}", flush=True)
         
         return {"success": True, "filename": filename, "path": str(file_path)}
@@ -2043,6 +2071,55 @@ def get_project_folder() -> Optional[Path]:
 def get_project_state() -> Optional[Dict[str, Any]]:
     """Get the currently loaded project (shot) state."""
     return _project_state
+
+
+def get_current_filename() -> Optional[str]:
+    """The shot file the loaded state came from (None before one is loaded)."""
+    return _current_filename
+
+
+# ============================================================================
+# Shot edits from outside the web UI
+# ============================================================================
+#
+# The web UI holds the open shot in memory and autosaves all of it, so a shot
+# written by anything else (the PhotoCraft panel) would be overwritten by its
+# next autosave. patch_shot_file() writes under a lock and counts the edit per
+# file; the web UI polls /api/project/external-edits and reloads a shot whose
+# count moved. Its own saves don't count, so it never reloads its own writes.
+
+_shot_write_lock = threading.RLock()
+_external_edits: Dict[str, int] = {}
+
+
+def patch_shot_file(filename: str, fn) -> Dict[str, Any]:
+    """Read-modify-write one shot file: `fn(state)` edits the dict in place.
+
+    Keeps the in-memory state current when it is the loaded shot, and counts an
+    external edit so an open web UI reloads it. Returns the new state.
+    """
+    global _project_state
+    if not _project_folder:
+        raise RuntimeError("No project folder set")
+    path = Path(_project_folder) / filename
+    if not _is_shot_file(path) or path.parent != Path(_project_folder):
+        raise ValueError(f"Not a shot file: {filename}")
+    with _shot_write_lock:
+        state = json.loads(path.read_text())
+        fn(state)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(state, indent=2))
+        os.replace(tmp, path)
+        if filename == _current_filename:
+            _project_state = state
+        _external_edits[filename] = _external_edits.get(filename, 0) + 1
+    return state
+
+
+@router.get("/external-edits")
+async def external_edits():
+    """Per shot file, how many times something other than the web UI wrote it."""
+    return {"versions": dict(_external_edits)}
 
 # ============================================================================
 # Image Preview Serving

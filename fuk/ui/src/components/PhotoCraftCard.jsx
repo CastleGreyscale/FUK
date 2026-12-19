@@ -134,6 +134,12 @@ export default function PhotoCraftCard({ active = true, disabled = false, onElig
       {message && (
         <p className={`fuk-help-text fuk-photocraft-msg ${message.kind}`}>{message.text}</p>
       )}
+
+      <button type="button" className="fuk-btn fuk-btn-secondary fuk-btn-full fuk-mt-2"
+              onClick={() => window.open('/photocraft', 'fuk-photocraft', 'popup,width=360,height=900')}
+              title="Open the PhotoCraft panel in its own window, to keep beside PhotoCraft: prompt, Generate, Quick Preview and the PhotoCraft hotkeys">
+        Pop-out panel
+      </button>
     </div>
   );
 }

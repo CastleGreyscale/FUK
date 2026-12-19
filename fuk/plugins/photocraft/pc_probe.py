@@ -63,6 +63,54 @@ def check(label: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
+def check_panel(pc: PhotoCraftClient, ex: Exchange, index: int) -> list[bool]:
+    """What the PhotoCraft panel (photocraft_session.py) leans on: an action that
+    takes a `fuk:<verb>` snapshot without a history step, and a preview layer
+    that history can take back. Installs the FUK actions without touching any
+    key binding, and removes them again unless they were there before."""
+    out = []
+    lib_before = pc.execute("actions.list") or {}
+    had = {a.get("name") for a in lib_before.get("actions") or []}
+    try:
+        pb.install_actions(pc, {verb: None for verb in pb.ACTIONS})
+        before = pc.execute("document.inspect", document=index)
+        pc.execute("actions.play", action=pb.ACTIONS["preview"])
+        info = pc.execute("document.inspect", document=index)
+        out.append(check("a FUK action leaves its trigger snapshot and no history step",
+                         ("preview" in dict(pb.triggers(info)).values()
+                          and info["revision"] == before["revision"]
+                          and len(info["history"]) == len(before["history"])),
+                         f"snapshots {info.get('snapshots')}"))
+        verbs = pb.consume_triggers(pc, info)
+        left = pb.triggers(pc.execute("document.inspect", document=index))
+        out.append(check("the trigger is consumed", verbs == ["preview"] and not left, f"{verbs}, left {left}"))
+
+        frame = np.zeros((H // 4, W // 4, 3), np.uint8)
+        frame[..., 2] = 200
+        doc = next(d for d in pc.execute("session.inspect")["documents"] if d["index"] == index)
+        layer = pb.PreviewLayer(ex, {"index": index, "name": doc.get("name"), "path": doc.get("path")})
+        layer.update(pc, frame)
+        layer.update(pc, frame)
+        how = layer.clear(pc)
+        info = pc.execute("document.inspect", document=index)
+        names = [row.get("name") for row in info.get("layers") or []]
+        out.append(check("the preview layer rewinds out of history",
+                         how == "rewound" and pb.PREVIEW_LAYER not in names
+                         and len(info["history"]) - 1 == layer.base_state,
+                         f"{how}, history {info['history'][-3:]}"))
+    finally:
+        for name in pb.ACTIONS.values():
+            if name not in had:
+                try:
+                    pc.execute("actions.delete", action=name)
+                except PhotoCraftError:
+                    pass
+        lib = pc.execute("actions.list") or {}
+        if not lib.get("actions") and lib.get("sets") == [pb.ACTION_SET] and not lib_before.get("sets"):
+            pc.execute("actions.clearAll", confirm=True)
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=47823)
@@ -125,6 +173,7 @@ def main() -> int:
             final = pc.execute("session.inspect")
             results.append(check("staging documents are closed",
                                  len(final["documents"]) == len(session["documents"])))
+            results += check_panel(pc, ex, index)
             if not args.keep:
                 pc.execute("file.close", document=index)
                 results.append(check("test document closed",

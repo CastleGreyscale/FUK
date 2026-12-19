@@ -5,6 +5,18 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **Generate from inside PhotoCraft.** A Blender-style loop for the PhotoCraft bridge: you can stay in PhotoCraft from prompt to result.
+  - **Pop-out panel:** a narrow FUK window beside PhotoCraft, opened from the PhotoCraft card. It has the prompt, negative, model, seed, steps/CFG, input mode, Generate, Quick Preview, Cancel and Save to History. The settings are the open shot's, in the same per-model slot the Image tab uses, and the Image tab's active model isn't changed.
+  - **Hotkeys in PhotoCraft:** **Install PhotoCraft actions** adds a FUK action set and binds F9 (Generate), Shift+F9 (Quick Preview) and F10 (Cancel). Keys PhotoCraft already uses are left alone and reported. A key press adds no undo step, and the hotkeys work with the panel closed.
+  - **Input from the document:** Auto picks EliGen for `@` layers, inpaint for a selection or `_mask`, and otherwise the composite as control, depending on what the model supports.
+  - **Diffusion preview:** the image forms on a `_fuk_preview` layer, which is then rewound out of the document's history.
+  - **Result:** the result lands as a layer. Notices in PhotoCraft report start, finish and failure.
+  - **Shot edits from the panel** (and seeds written back after a run) appear in an open Image tab within a few seconds. They are merged with edits made there, and autosave can't overwrite them.
+
+### Fixed
+- **Inpaint from a PhotoCraft selection masked the whole canvas** on PhotoCraft 0.24. Duplicated documents no longer keep the selection, so the bridge now loads it into its scratch copy.
+
 ### Changed
 - **Normals now come from Lotus-D by default.** Lotus-D predicts surface normals from the image in one deterministic pass, instead of differentiating a depth map. Depth-derived normals turned any shape error in the depth into the normals: on the passesdemo3 test frame, a lit backdrop came out as a fold, and wallpaper stripes as ribs. With Lotus, a flat wall's spread dropped from 29° to 11°. Hands, mugs and glass hold together, and outlines no longer speckle.
   - **Layers tab:** a new **Method** setting (Lotus-D or From depth) and, for Lotus, **Resolution** (768, 1024 by default, or 1536). 1536 gives more detail and smoother fur, but can invent facial features; at 1536, eyes looking down came out open. Depth model and Camera FOV now show only for From depth.

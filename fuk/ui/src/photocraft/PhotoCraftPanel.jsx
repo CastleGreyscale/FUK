@@ -1,0 +1,441 @@
+/**
+ * PhotoCraft panel: the pop-out window (/photocraft) that sits beside
+ * PhotoCraft, as the Blender addon's panel sits beside the viewport.
+ *
+ * Everything lives on the server (fuk/ui/photocraft_session.py): the run, the
+ * hotkey watcher and the settings, which are the open shot's image-model slot.
+ * This page polls GET /api/photocraft/session and sends edits and buttons;
+ * closing it stops nothing, and the PhotoCraft hotkeys work without it.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import MarkerTextarea from '../components/MarkerTextarea';
+import { useLocalStorage } from '../hooks/useLocalStorage';
+import { fetchConfig } from '../utils/api';
+import { buildImageUrl } from '../utils/constants';
+import { fetchPromptTokens } from '../utils/promptApi';
+import { setUiDefaults, uiDefault } from '../utils/uiDefaults';
+import {
+  cancelPanelRun, getPanelState, installPanelActions, launchPhotoCraft,
+  savePanelPreview, setPanelWatch, startPanelRun, updatePanelSettings,
+} from '../utils/photocraftApi';
+
+const INPUTS = [
+  ['auto', 'Auto'],
+  ['composite', 'Composite → control'],
+  ['inpaint', 'Inpaint (selection / _mask)'],
+  ['eligen', '@ layers → EliGen'],
+  ['text', 'Text only'],
+];
+const KIND_LABEL = { control: 'composite → control', inpaint: 'inpaint', eligen: 'EliGen', text: 'text only' };
+const TEXT_KEYS = new Set(['prompt', 'negative_prompt']);
+const PROMPT_FONT_MIN = 11;
+const PROMPT_FONT_MAX = 22;
+
+const isActive = (run) => !!run && !['done', 'failed', 'cancelled'].includes(run.status);
+
+function numberOrNull(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function withVersion(url, version) {
+  const full = buildImageUrl(url);
+  if (!full) return null;
+  return `${full}${full.includes('?') ? '&' : '?'}v=${version}`;
+}
+
+export default function PhotoCraftPanel() {
+  const [state, setState] = useState(null);
+  const [offline, setOffline] = useState(null);     // FUK server unreachable
+  const [models, setModels] = useState([]);
+  const [tokens, setTokens] = useState([]);
+  const [draft, setDraft] = useState({});           // edits not yet confirmed by the server
+  const [message, setMessage] = useState(null);     // {kind, text}
+  const [busy, setBusy] = useState(null);
+  const [conflicts, setConflicts] = useState(null);
+  const [storedFontPx] = useLocalStorage('fuk_prompt_font_px', null);
+  const [, setConfigLoaded] = useState(false);
+
+  const pending = useRef({});
+  const flushTimer = useRef(null);
+  const shotRef = useRef(null);
+
+  useEffect(() => { document.title = 'FUK · PhotoCraft'; }, []);
+
+  useEffect(() => {
+    fetchConfig()
+      .then(({ defaults, models: m }) => {
+        setUiDefaults(defaults?.ui);
+        setModels(m?.image_models || []);
+        setConfigLoaded(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Poll the session: faster while a run is going, slower in the background.
+  const runActive = isActive(state?.run);
+  useEffect(() => {
+    let stop = false;
+    let timer = null;
+    const tick = async () => {
+      try {
+        const s = await getPanelState();
+        if (stop) return;
+        setState(s);
+        setOffline(null);
+        const shot = s.shot?.filename || null;
+        if (shot !== shotRef.current) {
+          shotRef.current = shot;
+          setDraft({});
+          pending.current = {};
+        }
+      } catch (e) {
+        if (!stop) setOffline(e.message || String(e));
+      }
+      if (!stop) {
+        const ms = document.hidden ? 3000 : runActive ? 400 : 1000;
+        timer = setTimeout(tick, ms);
+      }
+    };
+    tick();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [runActive]);
+
+  const settings = state?.settings ? { ...state.settings, ...draft } : null;
+  const model = settings?.model;
+
+  useEffect(() => {
+    if (!model) return;
+    fetchPromptTokens({ model }).then(d => setTokens(d?.tokens || [])).catch(() => setTokens([]));
+  }, [model]);
+
+  const flush = useCallback(async () => {
+    clearTimeout(flushTimer.current);
+    const values = pending.current;
+    if (!Object.keys(values).length) return true;
+    pending.current = {};
+    try {
+      const res = await updatePanelSettings(values);
+      setState(s => (s ? { ...s, settings: res.settings } : s));
+      setDraft(d => {
+        const next = { ...d };
+        for (const [k, v] of Object.entries(values)) {
+          if (next[k] === v && !(k in pending.current)) delete next[k];
+        }
+        return next;
+      });
+      return true;
+    } catch (e) {
+      setMessage({ kind: 'error', text: e.message });
+      setDraft(d => {
+        const next = { ...d };
+        for (const k of Object.keys(values)) if (!(k in pending.current)) delete next[k];
+        return next;
+      });
+      return false;
+    }
+  }, []);
+
+  const edit = (key, value) => {
+    setDraft(d => ({ ...d, [key]: value }));
+    pending.current = { ...pending.current, [key]: value };
+    clearTimeout(flushTimer.current);
+    flushTimer.current = setTimeout(flush, TEXT_KEYS.has(key) ? 600 : 0);
+  };
+
+  // Don't lose a half-typed prompt when the window closes.
+  useEffect(() => {
+    const onHide = () => {
+      if (!Object.keys(pending.current).length) return;
+      navigator.sendBeacon?.('/api/photocraft/session/settings',
+        new Blob([JSON.stringify({ values: pending.current })], { type: 'application/json' }));
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+  }, []);
+
+  const act = async (label, fn) => {
+    setBusy(label);
+    setMessage(null);
+    try {
+      return await fn();
+    } catch (e) {
+      setMessage({ kind: 'error', text: e.message });
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const run = (mode) => act(mode, async () => {
+    if (!(await flush())) return;
+    const res = await startPanelRun(mode);
+    setState(s => (s ? { ...s, run: res.run } : s));
+  });
+
+  const cancel = () => act('cancel', async () => { await cancelPanelRun(); });
+
+  const savePreview = () => act('save', async () => {
+    const res = await savePanelPreview();
+    setMessage({ kind: 'ok', text: `Saved to History as ${res.entry || 'a new entry'}` });
+  });
+
+  const install = () => act('install', async () => {
+    const res = await installPanelActions();
+    setConflicts(res.conflicts || {});
+    setState(s => (s ? { ...s, actions: res } : s));
+  });
+
+  const toggleWatch = (on) => act('watch', async () => {
+    const res = await setPanelWatch(on);
+    setState(s => (s ? { ...s, watch: res.watch } : s));
+  });
+
+  const launch = () => act('launch', async () => {
+    const res = await launchPhotoCraft();
+    setMessage({ kind: 'ok', text: res.already_running ? 'Already running' : 'Starting PhotoCraft…' });
+  });
+
+  const configFontPx = Number(uiDefault('prompt_font_px')) || 14;
+  const promptFontPx = Math.min(PROMPT_FONT_MAX, Math.max(PROMPT_FONT_MIN, Number(storedFontPx) || configFontPx));
+
+  if (offline && !state) {
+    return (
+      <div className="fuk-pc-panel">
+        <div className="fuk-pc-section">
+          <div className="fuk-pc-head">FUK · PhotoCraft</div>
+          <p className="fuk-pc-error">Can't reach the FUK server: {offline}</p>
+        </div>
+      </div>
+    );
+  }
+  if (!state) {
+    return <div className="fuk-pc-panel"><p className="fuk-help-text">Loading…</p></div>;
+  }
+
+  const doc = state.doc;
+  const r = state.run;
+  const active = isActive(r);
+  const actions = state.actions?.actions;
+  const keys = state.keys || {};
+  const canRun = state.reachable && !!doc && !!state.shot && !active && !busy;
+  const image = r && (r.status === 'done' ? r.result_url : r.preview_url || r.result_url);
+  const docHints = doc ? [
+    doc.has_selection && 'selection',
+    doc.has_mask && '_mask',
+    doc.entities > 0 && `${doc.entities} @ layer${doc.entities === 1 ? '' : 's'}`,
+  ].filter(Boolean) : [];
+
+  return (
+    <div className="fuk-pc-panel" style={{ '--prompt-font-size': `${promptFontPx}px` }}>
+      {/* 1. Connection and shot */}
+      <div className="fuk-pc-section">
+        <div className="fuk-pc-head">
+          <span className={`fuk-photocraft-dot ${state.reachable ? 'on' : 'off'}`} />
+          PhotoCraft
+          <span className="fuk-pc-sub">
+            {offline ? 'FUK server lost' : state.reachable ? (doc ? `${doc.width}×${doc.height}` : 'no document') : 'not connected'}
+          </span>
+        </div>
+        {state.reachable ? (
+          <p className="fuk-pc-sub">
+            {doc ? <>{doc.name}{docHints.length ? ` · ${docHints.join(' · ')}` : ''}</> : 'Open a document in PhotoCraft.'}
+          </p>
+        ) : (
+          <>
+            {state.error && <p className="fuk-pc-sub">{state.error}</p>}
+            <button type="button" className="fuk-btn fuk-btn-secondary fuk-btn-full" onClick={launch} disabled={!!busy}>
+              {busy === 'launch' ? 'Launching…' : 'Launch PhotoCraft'}
+            </button>
+          </>
+        )}
+        <p className="fuk-pc-sub">
+          {state.shot
+            ? <>Shot: <strong>{state.shot.name} · {state.shot.shot} · {state.shot.version}</strong> (the shot open in FUK)</>
+            : <span className="fuk-pc-warn">No shot open in FUK. Open or create one in the main window.</span>}
+        </p>
+      </div>
+
+      {settings && (
+        <>
+          {/* 2. Prompt */}
+          <div className="fuk-pc-section fuk-pc-prompt">
+            <MarkerTextarea
+              value={settings.prompt}
+              onChange={v => edit('prompt', v)}
+              placeholder="Prompt (#tags work)"
+              rows={5}
+              model={model}
+              tokens={tokens}
+              autoResize
+              resizeKey={promptFontPx}
+            />
+            <MarkerTextarea
+              value={settings.negative_prompt}
+              onChange={v => edit('negative_prompt', v)}
+              placeholder="Negative prompt"
+              rows={2}
+              model={model}
+              tokens={tokens}
+              autoResize
+              resizeKey={promptFontPx}
+            />
+            {settings.loras > 0 && (
+              <p className="fuk-pc-sub">{settings.loras} LoRA{settings.loras === 1 ? '' : 's'} from the Image tab apply.</p>
+            )}
+          </div>
+
+          {/* 3. Model, seed, steps */}
+          <div className="fuk-pc-section">
+            <div className="fuk-pc-row">
+              <label htmlFor="pc-model">Model</label>
+              <select id="pc-model" className="fuk-select" value={model || ''}
+                      onChange={e => edit('model', e.target.value)}>
+                {!models.some(m => m.key === model) && model && <option value={model}>{model}</option>}
+                {models.map(m => <option key={m.key} value={m.key}>{m.description || m.key}</option>)}
+              </select>
+            </div>
+            <div className="fuk-pc-row">
+              <label htmlFor="pc-seed">Seed</label>
+              <select className="fuk-select" value={settings.seedMode || 'random'}
+                      onChange={e => edit('seedMode', e.target.value)} title="Seed mode">
+                <option value="random">random</option>
+                <option value="fixed">fixed</option>
+                <option value="increment">increment</option>
+              </select>
+              <input id="pc-seed" className="fuk-input" type="number" min="0"
+                     value={settings.seed ?? ''} disabled={settings.seedMode === 'random'}
+                     onChange={e => edit('seed', numberOrNull(e.target.value))} />
+            </div>
+            {settings.lastUsedSeed != null && (
+              <p className="fuk-pc-sub">
+                Last used: {settings.lastUsedSeed}{' '}
+                <button type="button" className="fuk-photocraft-send"
+                        onClick={() => { edit('seed', settings.lastUsedSeed); edit('seedMode', 'fixed'); }}
+                        title="Keep this seed (sets the seed mode to fixed)">
+                  reuse
+                </button>
+              </p>
+            )}
+            <div className="fuk-pc-row">
+              <label htmlFor="pc-steps">Steps / CFG</label>
+              <input id="pc-steps" className="fuk-input" type="number" min="1" placeholder="steps"
+                     value={settings.steps ?? ''} onChange={e => edit('steps', numberOrNull(e.target.value))} />
+              <input className="fuk-input" type="number" min="0" step="0.1" placeholder="cfg"
+                     value={settings.guidance_scale ?? ''}
+                     onChange={e => edit('guidance_scale', numberOrNull(e.target.value))} title="Guidance scale" />
+            </div>
+          </div>
+
+          {/* 4. Input and preview */}
+          <div className="fuk-pc-section">
+            <div className="fuk-pc-row">
+              <label htmlFor="pc-input">Input</label>
+              <select id="pc-input" className="fuk-select" value={settings.input || 'auto'}
+                      onChange={e => edit('input', e.target.value)}
+                      title="Auto: @ layers → EliGen, a selection or _mask layer → inpaint, otherwise the composite as control (whatever the model supports)">
+                {INPUTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </div>
+            <div className="fuk-checkbox-group">
+              <input id="pc-diff" type="checkbox" className="fuk-checkbox"
+                     checked={!!settings.diffusion_preview}
+                     onChange={e => edit('diffusion_preview', e.target.checked)} />
+              <label htmlFor="pc-diff" className="fuk-checkbox-label">Diffusion preview in PhotoCraft</label>
+            </div>
+            <div className="fuk-pc-row">
+              <label htmlFor="pc-pscale">Quick preview</label>
+              <select id="pc-pscale" className="fuk-select" value={String(settings.preview_scale ?? 0.5)}
+                      onChange={e => edit('preview_scale', Number(e.target.value))} title="Quick Preview resolution">
+                <option value="0.25">25% size</option>
+                <option value="0.5">50% size</option>
+                <option value="0.75">75% size</option>
+                <option value="1">full size</option>
+              </select>
+              <input className="fuk-input" type="number" min="1" placeholder="steps"
+                     value={settings.preview_steps ?? ''} title="Quick Preview steps (blank: the model's)"
+                     onChange={e => edit('preview_steps', numberOrNull(e.target.value))} />
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 5. Run */}
+      <div className="fuk-pc-section">
+        <div className="fuk-pc-buttons">
+          <button type="button" className={`fuk-btn fuk-btn-primary fuk-pc-wide${active ? ' fuk-btn-generating' : ''}`}
+                  onClick={() => run('full')} disabled={!canRun}>
+            {active && r.mode === 'full' ? 'Generating…' : 'Generate'}
+          </button>
+          <button type="button" className="fuk-btn fuk-btn-secondary" onClick={() => run('preview')} disabled={!canRun}>
+            {active && r.mode === 'preview' ? 'Previewing…' : 'Quick Preview'}
+          </button>
+          <button type="button" className="fuk-btn fuk-btn-secondary" onClick={cancel} disabled={!active || r.cancelling}>
+            {r?.cancelling ? 'Cancelling…' : 'Cancel'}
+          </button>
+          <button type="button" className="fuk-btn fuk-btn-secondary fuk-pc-wide" onClick={savePreview}
+                  disabled={!state.parked || active || !!busy}
+                  title="Keep the last Quick Preview as a History entry">
+            {busy === 'save' ? 'Saving…' : 'Save preview to History'}
+          </button>
+        </div>
+
+        {r && (
+          <>
+            {active && (
+              <div className="fuk-pc-progress"><div style={{ width: `${Math.round((r.progress || 0) * 100)}%` }} /></div>
+            )}
+            <p className={`fuk-pc-sub ${r.status === 'failed' ? 'fuk-pc-error' : r.status === 'done' ? 'fuk-pc-ok' : ''}`}>
+              {r.mode === 'preview' ? 'Quick preview' : 'Generate'}
+              {r.origin === 'hotkey' ? ' (hotkey)' : ''} · {r.status === 'running' ? r.phase || 'running' : r.status}
+              {r.kind ? ` · ${KIND_LABEL[r.kind] || r.kind}` : ''}
+              {r.seed != null ? ` · seed ${r.seed}` : ''}
+              {r.elapsed != null ? ` · ${r.elapsed}s` : ''}
+            </p>
+            {r.error && <p className="fuk-pc-sub fuk-pc-error">{r.error}</p>}
+            {(r.warnings || []).map((w, i) => <p key={i} className="fuk-pc-sub fuk-pc-warn">{w}</p>)}
+            {image && <img className="fuk-pc-image" src={withVersion(image, state.version)} alt="" />}
+          </>
+        )}
+        {message && (
+          <p className={`fuk-pc-sub ${message.kind === 'error' ? 'fuk-pc-error' : 'fuk-pc-ok'}`}>{message.text}</p>
+        )}
+      </div>
+
+      {/* 6. PhotoCraft hotkeys */}
+      <div className="fuk-pc-section">
+        <div className="fuk-pc-head">
+          Hotkeys in PhotoCraft
+          <span className="fuk-pc-sub">
+            {state.actions == null ? '' : state.actions.installed ? 'installed' : 'not installed'}
+          </span>
+        </div>
+        <div className="fuk-pc-keys">
+          {Object.entries(state.actions_names || {}).map(([verb, name]) => {
+            const bound = actions?.[verb]?.key;
+            return [
+              <kbd key={`${verb}-k`}>{bound || keys[verb] || '—'}</kbd>,
+              <span key={`${verb}-n`}>
+                {name}
+                {conflicts?.[verb] ? <span className="fuk-pc-warn"> · {keys[verb]} is PhotoCraft's “{conflicts[verb]}”; no key</span> : null}
+                {actions && !actions[verb]?.installed ? <span className="fuk-pc-sub"> · missing</span> : null}
+              </span>,
+            ];
+          })}
+        </div>
+        <button type="button" className="fuk-btn fuk-btn-secondary fuk-btn-full"
+                onClick={install} disabled={!state.reachable || !!busy}
+                title="Creates the FUK action set in PhotoCraft's Actions panel and binds the keys; safe to repeat">
+          {busy === 'install' ? 'Installing…' : state.actions?.installed ? 'Reinstall PhotoCraft actions' : 'Install PhotoCraft actions'}
+        </button>
+        <div className="fuk-checkbox-group">
+          <input id="pc-watch" type="checkbox" className="fuk-checkbox" checked={!!state.watch}
+                 onChange={e => toggleWatch(e.target.checked)} />
+          <label htmlFor="pc-watch" className="fuk-checkbox-label">Listen for the hotkeys</label>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -25,9 +25,17 @@ serve` has a richer doc.* API that the desktop app does not):
     out. The launcher uses `--present-mode mailbox` for that reason.
 
 So pulling a document is: image.duplicate → hide utility layers in the copy →
+(load the original's selection into it: duplicates lose it since 0.24) →
 app.save the copy as .ora → close it, then read the ORA here (it carries the
 composite plus every layer with its offset). Placing a file is: app.open it as
 its own document → layer.copyToDocument into the target → close it.
+
+For the PhotoCraft panel (photocraft_session.py), probed on 0.24.6: FUK actions
+in PhotoCraft each take a `fuk:<verb>` history snapshot, which is not a history
+state, so a hotkey leaves no undo step; the server polls for and deletes them
+(triggers, consume_triggers). Action keys are prefs (install_actions). The
+diffusion preview is a `_fuk_preview` layer that history can take back
+(PreviewLayer).
 
 This module has no FastAPI or project imports (and no module-level mutable
 state) so tests can import it without starting the server; the routes live in
@@ -275,6 +283,15 @@ def write_png(path: str | Path, arr: np.ndarray) -> Path:
     return path
 
 
+def fit_max_side(img: np.ndarray, max_side: int, interp=cv2.INTER_AREA) -> np.ndarray:
+    """Downscale so the longer side is at most `max_side` (0 = leave alone)."""
+    h, w = img.shape[:2]
+    if not max_side or max(w, h) <= max_side:
+        return img
+    scale = max_side / max(w, h)
+    return cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=interp)
+
+
 def to_8bit(arr: np.ndarray) -> np.ndarray:
     if arr.dtype == np.uint8:
         return arr
@@ -335,6 +352,49 @@ def entity_filename(order: int, prompt: str, max_bytes: int = 180) -> tuple[str,
     if truncated:
         safe = raw[:max_bytes].decode("utf-8", "ignore").rstrip()
     return f"{order:02d}_{safe}.png", truncated
+
+
+ENTITY_COLOURS = [(230, 25, 75), (60, 180, 75), (255, 225, 25), (0, 130, 200), (245, 130, 48),
+                  (145, 30, 180), (70, 240, 240), (240, 50, 230), (210, 245, 60), (250, 190, 212)]
+
+
+def write_eligen_masks(ora: OraDoc, out_dir: str | Path, size: tuple[int, int],
+                       plate: np.ndarray | None = None,
+                       prefix: str = ENTITY_PREFIX) -> tuple[list, list, np.ndarray | None]:
+    """Write each `@<prompt>` layer as `NN_<prompt>.png` in `out_dir`, sized `size` (w, h).
+
+    The layer nearest the top becomes entity 01; empty layers are skipped.
+    Returns (entities, warnings, preview), where preview is `plate` (RGB at
+    `size`) darkened with each entity tinted in, or None without a plate.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    w, h = size
+    preview = plate.astype(np.float32) * 0.45 if plate is not None else None
+    entities, warnings = [], []
+    for layer in ora.entities(prefix):
+        prompt = layer.name[len(prefix):].strip()
+        mask = mask_from_layer(layer.canvas(ora.width, ora.height))
+        if mask.shape[:2] != (h, w):
+            mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_AREA)
+        coverage = float((mask >= 128).mean())
+        if coverage == 0.0:
+            warnings.append(f"Skipped {layer.name!r}: nothing painted")
+            continue
+        order = len(entities) + 1
+        filename, truncated = entity_filename(order, prompt)
+        if truncated:
+            warnings.append(f"Prompt of {layer.name!r} was too long for a filename and was shortened")
+        write_png(out_dir / filename, mask)
+        if preview is not None:
+            colour = np.array(ENTITY_COLOURS[(order - 1) % len(ENTITY_COLOURS)], np.float32)
+            sel = mask >= 128
+            preview[sel] = preview[sel] * 0.4 + colour * 0.6
+        entities.append({"order": order, "prompt": prompt, "layer": layer.name, "file": filename,
+                         "coverage": round(coverage, 4)})
+    if preview is not None:
+        preview = np.clip(preview, 0, 255).astype(np.uint8)
+    return entities, warnings, preview
 
 
 def layer_name(text: str, limit: int = 120) -> str:
@@ -497,8 +557,9 @@ def export_document(pc: PhotoCraftClient, ex: Exchange, doc_index: Optional[int]
 
     Works on an image.duplicate copy (app.save re-targets whatever it saves):
     utility layers are hidden in the copy so the merged composite is clean,
-    and with `selection_mask` the active selection is filled white on a new
-    `_fuk_selection` layer so it travels as pixels.
+    and with `selection_mask` the active selection, loaded into the copy from
+    the original, is filled white on a new `_fuk_selection` layer so it
+    travels as pixels.
     """
     doc = dict(resolve_document(pc, doc_index))
     target = doc["index"]
@@ -518,6 +579,15 @@ def export_document(pc: PhotoCraftClient, ex: Exchange, doc_index: Optional[int]
         if noisy:
             pc.execute("layer.setProps", layers=noisy, visible=False)
         if selection_mask and doc["has_selection"]:
+            # A duplicate doesn't carry the selection (0.24.6); load the
+            # original's into it, which leaves the original untouched.
+            try:
+                pc.execute("select.loadSelection", channel="selection", document=target)
+            except PhotoCraftError:
+                pass
+            if not (pc.execute("document.inspect", document=dup) or {}).get("hasSelection"):
+                raise PhotoCraftError("remote", "Couldn't copy the selection out of PhotoCraft; "
+                                                "save it to a _mask layer instead")
             pc.execute("layer.new.layer", name=SELECTION_LAYER)
             pc.execute("edit.fill", contents="white")
             pc.execute("layer.setProps", visible=False)
@@ -570,3 +640,213 @@ def place_array(pc: PhotoCraftClient, ex: Exchange, image: np.ndarray, name: str
     h, w = image.shape[:2]
     return {"document": target, "doc_name": doc.get("name"), "layer": layer_ids[0], "name": name,
             "resized": resized, "size": [w, h], "doc_size": [doc["width"], doc["height"]]}
+
+
+def find_mask_layer(export: Export, mask_from: str = "auto",
+                    mask_layer: str = MASK_LAYER) -> OraLayer | None:
+    """The layer an inpaint mask comes from: the selection (as `export_document`
+    filled it in), else the `mask_layer` layer. `mask_from` is auto | selection |
+    layer | none. None when there is nothing to use."""
+    ora = export.ora
+    if mask_from in ("auto", "selection") and export.selection_layer:
+        found = ora.find(export.selection_layer)
+        if found is not None:
+            return found
+    if mask_from in ("auto", "layer"):
+        return ora.find(mask_layer)
+    return None
+
+
+def find_document(pc: PhotoCraftClient, ident: dict) -> int:
+    """The current index of a document seen earlier (`ident` = a session row).
+
+    Indexes shift when a document to its left is closed, so a long operation
+    finds its document again by path (saved files) or name before each step.
+    """
+    docs, _ = _documents(pc)
+    path, name = ident.get("path"), ident.get("name")
+    for d in docs:
+        if path and d.get("path") == path:
+            return d["index"]
+    named = [d for d in docs if d.get("name") == name]
+    if len(named) == 1:
+        return named[0]["index"]
+    if any(d.get("index") == ident.get("index") for d in named):
+        return ident["index"]
+    raise PhotoCraftError("remote", f"The document {name!r} is no longer open in PhotoCraft")
+
+
+# ============================================================================
+# Panel: hotkeys, notices, the diffusion preview layer
+# ============================================================================
+#
+# PhotoCraft can't call out, but an action can leave a mark FUK can see. Each
+# FUK action is one `history.newSnapshot {"name": "fuk:<verb>"}` step: a
+# snapshot is not a history state (no undo step, the document revision doesn't
+# move), and it shows in `document.inspect`. FUK's watcher polls for those,
+# deletes them and acts. The actions' function keys live in PhotoCraft's
+# preferences as `shortcuts["actions.play:<action>"]` (what an .atn's keys
+# become on load); `edit.keyboardShortcuts` refuses action ids, `prefs.set` on
+# the section takes them. Probed on PhotoCraft 0.24.6.
+
+TRIGGER_PREFIX = "fuk:"
+ACTION_SET = "FUK"
+ACTIONS = {"generate": "FUK Generate", "preview": "FUK Quick Preview", "cancel": "FUK Cancel"}
+DEFAULT_KEYS = {"generate": "F9", "preview": "Shift+F9", "cancel": "F10"}
+SHORTCUT_PREFIX = "actions.play:"
+PREVIEW_LAYER = "_fuk_preview"
+
+
+def triggers(info: dict) -> list[tuple[int, str]]:
+    """(snapshot id, verb) for every `fuk:<verb>` snapshot in a document.inspect reply."""
+    out = []
+    for snap in info.get("snapshots") or []:
+        name = str(snap.get("name") or "")
+        if name.startswith(TRIGGER_PREFIX) and snap.get("id") is not None:
+            out.append((int(snap["id"]), name[len(TRIGGER_PREFIX):]))
+    return out
+
+
+def consume_triggers(pc: PhotoCraftClient, info: dict) -> list[str]:
+    """Delete the trigger snapshots in `info` (the active document's) and return their verbs."""
+    verbs = []
+    for sid, verb in triggers(info):
+        try:
+            pc.execute("history.deleteSnapshot", snapshot=sid)
+        except PhotoCraftError:
+            continue
+        verbs.append(verb)
+    return verbs
+
+
+def notice(pc: PhotoCraftClient, title: str, lines: list | None = None, tone: str = "neutral") -> None:
+    """A notice card in PhotoCraft (tone: neutral, accent, info, good, warn, bad). Best effort."""
+    try:
+        pc.call("ui.notice.post", title=title, lines=[str(x) for x in (lines or [])], tone=tone)
+    except PhotoCraftError:
+        pass
+
+
+def _shortcut_owners(pc: PhotoCraftClient) -> dict[str, list[str]]:
+    """Key → the PhotoCraft commands bound to it (defaults and overrides)."""
+    listing = pc.execute("edit.keyboardShortcuts", list=True) or {}
+    owners: dict[str, list[str]] = {}
+    for row in listing.get("commands") or []:
+        keys = [row.get("shortcut")] + list(row.get("alternates") or row.get("alternateShortcuts") or [])
+        for key in keys:
+            if key:
+                owners.setdefault(key, []).append(row.get("id"))
+    return owners
+
+
+def actions_status(pc: PhotoCraftClient) -> dict:
+    """Which FUK actions are installed with the right step, and their keys."""
+    lib = pc.execute("actions.list") or {}
+    names = {a.get("name") for a in lib.get("actions") or []}
+    shortcuts = pc.execute("prefs.get", path="shortcuts") or {}
+    out = {}
+    for verb, name in ACTIONS.items():
+        ok = False
+        if name in names:
+            steps = (pc.execute("actions.get", action=name) or {}).get("steps") or []
+            ok = any(s[0] == "history.newSnapshot" and (s[1] or {}).get("name") == TRIGGER_PREFIX + verb
+                     for s in steps if isinstance(s, list) and len(s) == 2)
+        out[verb] = {"action": name, "installed": ok, "key": shortcuts.get(SHORTCUT_PREFIX + name)}
+    return {"actions": out, "installed": all(v["installed"] for v in out.values())}
+
+
+def install_actions(pc: PhotoCraftClient, keys: dict | None = None) -> dict:
+    """Create (or recreate) the FUK action set and give its actions function keys.
+
+    A key already bound to a PhotoCraft command is left off, and reported, so a
+    default like F7 (Layers) is never taken over. A key another action holds
+    moves to ours, as loading an .atn does.
+    """
+    keys = {**DEFAULT_KEYS, **(keys or {})}
+    lib = pc.execute("actions.list") or {}
+    if lib.get("recording"):
+        raise PhotoCraftError("remote", "PhotoCraft is recording an action; stop it first")
+    existing = {a.get("name") for a in lib.get("actions") or []}
+    for name in ACTIONS.values():
+        if name in existing:
+            pc.execute("actions.delete", action=name)
+    if ACTION_SET not in (lib.get("sets") or []):
+        pc.execute("actions.newSet", name=ACTION_SET)
+    for verb, name in ACTIONS.items():
+        pc.execute("actions.record", name=name, set=ACTION_SET)
+        pc.execute("actions.stop")
+        pc.execute("actions.insert", action=name, id="history.newSnapshot",
+                   params={"name": TRIGGER_PREFIX + verb, "replaceExisting": True})
+
+    owners = _shortcut_owners(pc)
+    conflicts = {verb: owners[key] for verb, key in keys.items() if key and owners.get(key)}
+    wanted = {SHORTCUT_PREFIX + ACTIONS[verb]: key for verb, key in keys.items()
+              if key and verb in ACTIONS and verb not in conflicts}
+    current = pc.execute("prefs.get", path="shortcuts") or {}
+    taken = set(wanted.values())
+    for sid, key in current.items():
+        if sid.startswith(SHORTCUT_PREFIX) and key in taken and sid not in wanted:
+            pc.execute("prefs.reset", path=f"shortcuts.{sid}")
+    if wanted:
+        pc.execute("prefs.set", path="shortcuts", value=wanted)
+    status = actions_status(pc)
+    status["conflicts"] = conflicts
+    return status
+
+
+class PreviewLayer:
+    """The `_fuk_preview` layer that shows a generation forming, and leaves no trace.
+
+    Each frame is placed as a new layer and the previous one deleted (two
+    history states). `clear()` then takes the document back to the history state
+    before the first frame when nothing else happened since, so the final layer
+    is the only step the run leaves; placing it discards the preview states,
+    which were only left redoable. If the user edited meanwhile, or the history
+    dropped old states, it just deletes the layer.
+    """
+
+    def __init__(self, ex: Exchange, ident: dict):
+        self.ex = ex
+        self.ident = ident
+        self.layer: int | None = None
+        self.base_state: int | None = None   # history index before the first frame
+        self.revision: int | None = None     # document revision after our last step
+        self.steps = 0                          # history states we added
+        self.frames = 0
+
+    def update(self, pc: PhotoCraftClient, image: np.ndarray) -> None:
+        index = find_document(pc, self.ident)
+        if self.base_state is None:
+            info = pc.execute("document.inspect", document=index) or {}
+            self.base_state = len(info.get("history") or [None]) - 1
+        placed = place_array(pc, self.ex, image, PREVIEW_LAYER, index)
+        self.steps += 1
+        if self.layer is not None:
+            try:
+                pc.execute("layer.delete", layer=self.layer)
+                self.steps += 1
+            except PhotoCraftError:
+                pass   # the user deleted it already
+        self.layer = placed["layer"]
+        self.frames += 1
+        self.revision = (pc.execute("document.inspect", document=index) or {}).get("revision")
+
+    def clear(self, pc: PhotoCraftClient) -> str:
+        """Remove the preview layer: 'rewound', 'deleted' or 'none'."""
+        if self.layer is None:
+            return "none"
+        layer, self.layer = self.layer, None
+        index = find_document(pc, self.ident)
+        info = pc.execute("document.inspect", document=index) or {}
+        history = info.get("history") or []
+        untouched = (info.get("revision") == self.revision
+                     and len(history) - 1 == self.base_state + self.steps)
+        pc.execute("document.activate", document=index)
+        if untouched:
+            pc.execute("history.selectState", state=self.base_state)
+            return "rewound"
+        try:
+            pc.execute("layer.delete", layer=layer)
+        except PhotoCraftError:
+            return "none"
+        return "deleted"

@@ -235,7 +235,14 @@
       "port": 47823,
       "root": "",
       "app_id": "ai.storyteller.photocraft",
-      "max_pull_side": 2048
+      "max_pull_side": 2048,
+      "watch": true,
+      "watch_interval": 0.75,
+      "keys": {
+        "generate": "F9",
+        "preview": "Shift+F9",
+        "cancel": "F10"
+      }
     }
   },
   "ltx2": {

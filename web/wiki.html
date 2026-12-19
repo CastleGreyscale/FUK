@@ -3182,7 +3182,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                 <h3>Available Plugins</h3>
                 <ul>
                     <li><strong><a href="#blender-plugin">Blender Bridge</a></strong> — render structural control passes from a Blender scene, generate control-guided stills and VACE video in FUK, and bring the results back into the viewport.</li>
-                    <li><strong><a href="#photocraft-plugin">PhotoCraft Bridge</a></strong> <em>(Beta)</em> — pull composites, masks, layers and <code>@</code> entity layers from PhotoCraft into the Image tab, and place results and depth maps back as layers.</li>
+                    <li><strong><a href="#photocraft-plugin">PhotoCraft Bridge</a></strong> <em>(Beta)</em> — pull composites, masks, layers and <code>@</code> entity layers from PhotoCraft into the Image tab, and place results and depth maps back as layers. A pop-out panel and PhotoCraft hotkeys let you generate without leaving PhotoCraft.</li>
                 </ul>
             </div>
 
@@ -3310,7 +3310,7 @@ blender -b MyRig_OP.blend --python fuk/plugins/blender/openpose_gn_prototype.py 
                     <p><strong>Beta.</strong> The bridge is new and depends on PhotoCraft's desktop control channel, which supports much less than its protocol docs describe. A PhotoCraft update can change what is available. Re-run the self-check (<code>fuk/plugins/photocraft/pc_probe.py</code>) after updating, and please report anything that breaks.</p>
                 </div>
 
-                <p>Unlike the Blender Bridge, this works the other way round. PhotoCraft has no plugin API and cannot call out to other programs, so the controls live in the FUK web UI and the FUK server drives PhotoCraft over its local control channel.</p>
+                <p>Unlike the Blender Bridge, this works the other way round. PhotoCraft has no plugin API and cannot call out to other programs, so the controls live in FUK and the FUK server drives PhotoCraft over its local control channel. The <a href="#photocraft-panel">panel and hotkeys</a> come close to the Blender loop anyway: a small FUK window beside PhotoCraft, keys in PhotoCraft, and results landing as layers.</p>
 
                 <h3>Setup</h3>
                 <p>PhotoCraft is installed as the Flatpak <code>ai.storyteller.photocraft</code>. Start it with the launcher, or press <strong>Launch PhotoCraft</strong> on the Image tab's PhotoCraft card, which runs the same script:</p>
@@ -3322,7 +3322,7 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
                     <li><strong>Mailbox present mode.</strong> Control requests run on PhotoCraft's frame loop. Under the default vsync mode a hidden window stops drawing, so requests queue up and time out. If you still see <em>"bring its window into view"</em>, do that and retry.</li>
                     <li><strong>The control token and exchange folder.</strong> Files are exchanged through <code>&lt;Pictures&gt;/fuk_photocraft/exchange/</code>, which the sandbox can already see.</li>
                 </ul>
-                <p>Settings live in <code>defaults.json</code> under <code>tools.photocraft</code>: <code>port</code>, <code>root</code> (the exchange folder), <code>app_id</code>, and <code>max_pull_side</code>. Pulls are downscaled to <code>max_pull_side</code> (default 2048), so a 6K document does not become a 6K generation. Results placed back are scaled up to the document size.</p>
+                <p>Settings live in <code>defaults.json</code> under <code>tools.photocraft</code>: <code>port</code>, <code>root</code> (the exchange folder), <code>app_id</code>, and <code>max_pull_side</code>. Pulls are downscaled to <code>max_pull_side</code> (default 2048), so a 6K document does not become a 6K generation. Results placed back are scaled up to the document size. For the hotkeys: <code>keys</code> (the keys <strong>Install PhotoCraft actions</strong> binds), <code>watch</code> and <code>watch_interval</code>.</p>
 
                 <h3>Layer Conventions</h3>
                 <table class="wiki-table">
@@ -3348,11 +3348,35 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
                 </ul>
                 <p>Pulls never start a generation. Each one creates an <code>import_###</code> entry in the Generation History, and you press Generate when ready.</p>
 
+                <h3 id="photocraft-panel">Panel and Hotkeys</h3>
+                <p>Press <strong>Pop-out panel</strong> on the PhotoCraft card to open a narrow FUK window. Keep it beside PhotoCraft. It has the prompt, negative prompt, model, seed, steps and CFG, the input mode, and the run buttons. The prompt and settings are the open shot's, the same ones the Image tab shows for that model, so editing either place changes both.</p>
+                <p>Press <strong>Install PhotoCraft actions</strong> once. It adds a <em>FUK</em> set to PhotoCraft's Actions panel and binds these keys:</p>
+                <table class="wiki-table">
+                    <thead>
+                        <tr><th>Key</th><th>Does</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><kbd>F9</kbd></td><td>Generate from the active document</td></tr>
+                        <tr><td><kbd>Shift</kbd>+<kbd>F9</kbd></td><td>Quick Preview: half size and fewer steps by default, not kept unless you press <strong>Save preview to History</strong></td></tr>
+                        <tr><td><kbd>F10</kbd></td><td>Cancel the run</td></tr>
+                    </tbody>
+                </table>
+                <p>What a run does:</p>
+                <ul>
+                    <li><strong>Input.</strong> On <em>Auto</em>, <code>@</code> layers make an EliGen run, a selection or <code>_mask</code> layer makes an inpaint, and otherwise the composite is used as the control image, each only if the model supports it. You can pick one explicitly, or <em>Text only</em>.</li>
+                    <li><strong>Diffusion preview.</strong> The image forms on a <code>_fuk_preview</code> layer while it generates. When the run ends, the preview is taken back out of the document's history, so it leaves no undo steps unless you edited during the run.</li>
+                    <li><strong>Result.</strong> The result lands as a new layer, for example <code>FUK img_gen_012 s1234</code>. It is kept in the Generation History, and the seed is written back to the shot as the Image tab would.</li>
+                    <li><strong>Notices.</strong> PhotoCraft shows a notice when a run starts, finishes or fails.</li>
+                </ul>
+                <p>The hotkeys work with the panel closed. Runs go to the shot open in FUK. If a key is already used by PhotoCraft, it is left unbound and the panel says so. Bind another in PhotoCraft's Keyboard Shortcuts.</p>
+
                 <h3>Known Limitations</h3>
                 <ul>
                     <li><strong>Bit depth cannot be changed by automation.</strong> PhotoCraft's desktop control server refuses the commands that would do it. Layers placed into an 8-bit document are quantised to 8 bits, which is why depth offers to open a separate 16-bit or EXR document.</li>
                     <li><strong>PhotoCraft must be drawing.</strong> If its window is fully hidden and requests time out, bring it into view and retry.</li>
                     <li><strong>Stills only.</strong> FilmCraft and the other ArtCraft apps are not bridged yet.</li>
+                    <li><strong>Every pull shows a PhotoCraft notice</strong>, <em>"Saved document.ora with 1 warning"</em>. It is harmless: OpenRaster does not store document metadata, and automation cannot turn the notice off.</li>
+                    <li><strong>The panel is a separate window.</strong> PhotoCraft cannot host plugin panels yet. Pin the window beside PhotoCraft with your window manager.</li>
                 </ul>
 
                 <details class="wiki-more">
