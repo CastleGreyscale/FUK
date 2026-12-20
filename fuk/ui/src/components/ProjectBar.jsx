@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { Save, Loader2, CheckCircle, Folder, FilePlus, Plus, ChevronDown } from './Icons';
+import { newShotIdProblem } from '../utils/projectManager';
 
 
 export default function ProjectBar({
@@ -29,8 +30,16 @@ export default function ProjectBar({
 
   const handleNewShotSubmit = (e) => {
     e.preventDefault();
-    if (newShotNumber) {
-      onNewShot(newShotNumber);
+    const id = newShotNumber.trim();
+    if (id) {
+      const problem = newShotIdProblem(id);
+      if (problem) {
+        const input = e.currentTarget.elements[0];
+        input.setCustomValidity(problem);
+        input.reportValidity();
+        return;
+      }
+      onNewShot(id);
       setNewShotNumber('');
       setShowNewShotInput(false);
     }
@@ -104,7 +113,10 @@ export default function ProjectBar({
                 type="text"
                 className="fuk-new-shot-input"
                 value={newShotNumber}
-                onChange={(e) => setNewShotNumber(e.target.value)}
+                onChange={(e) => {
+                  e.target.setCustomValidity('');
+                  setNewShotNumber(e.target.value);
+                }}
                 placeholder="shot-id"
                 pattern="[A-Za-z0-9][A-Za-z0-9-]*"
                 title="Alphanumeric or hyphens; must start alphanumeric. No underscores or spaces."
@@ -212,7 +224,10 @@ export default function ProjectBar({
                 type="text"
                 className="fuk-new-shot-input"
                 value={newShotNumber}
-                onChange={(e) => setNewShotNumber(e.target.value)}
+                onChange={(e) => {
+                  e.target.setCustomValidity('');
+                  setNewShotNumber(e.target.value);
+                }}
                 placeholder="id"
                 pattern="[A-Za-z0-9][A-Za-z0-9-]*"
                 title="Alphanumeric or hyphens; must start alphanumeric. No underscores or spaces."

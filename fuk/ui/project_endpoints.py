@@ -22,6 +22,7 @@ import threading
 import os
 import re
 
+import shot_files
 from media_previews import (
     PREVIEW_CACHE_DIRNAME,
     PREVIEW_SIZES,
@@ -31,21 +32,13 @@ from media_previews import (
     source_etag,
 )
 
-# Shot id: alphanumeric, hyphens allowed mid-string. No underscores (the
-# filename uses `_` as the field separator). 1-32 chars to keep paths sane.
-_SHOT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
-
-# Project name follows the same shape — keeps the filename parseable.
+# Project name: keeps the filename parseable.
 _PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
-# A shot file follows `{project}_shot{id}_{version}.json`. Anything else
-# (storyboard manifest, future project-level json) must NOT be picked up by
-# the project file machinery — autosave would overwrite it with shot state.
-_SHOT_FILENAME_RE = re.compile(r"^.+_shot[A-Za-z0-9][A-Za-z0-9-]*_.+\.json$", re.IGNORECASE)
-
-
-def _is_shot_file(path: Path) -> bool:
-    return bool(_SHOT_FILENAME_RE.match(path.name))
+# Only shot files (see shot_files) are project files. Anything else (storyboard
+# manifest, future project-level json) must NOT be picked up by the project
+# file machinery — autosave would overwrite it with shot state.
+_is_shot_file = shot_files.is_shot_file
 
 # Will be set by main server
 _project_folder = None
@@ -219,7 +212,7 @@ def ensure_project_loaded():
     # storyboard manifest and any other project-level json must not be
     # loaded as shot state, or its content gets wiped by the next autosave.
     project_files = sorted(
-        (p for p in _project_folder.glob("*.json") if _SHOT_FILENAME_RE.match(p.name)),
+        (p for p in _project_folder.glob("*.json") if _is_shot_file(p)),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
@@ -248,21 +241,23 @@ def get_project_cache_dir() -> Path:
     """
     Get project-specific cache directory
     
-    Format: cache/{projectname}_shot{shot}_{version}/
-    Example: cache/fuktest_shot01_251229/
+    Format: cache/{projectname}_{shot}_{version}/
+    Example: cache/fuktest_01_251229/
+
+    Shots from before the `shot` marker was dropped keep their existing
+    cache/{projectname}_shot{shot}_{version}/ folder.
     """
     if not _cache_root:
         raise RuntimeError("Project system not initialized")
-    
+
     project_info = get_current_project_info()
-    
+
     if project_info:
         # Build project-specific cache dir
-        project_name = project_info["name"]
-        shot = project_info["shot"]
-        version = project_info["version"]
-        
-        cache_dir = _cache_root / f"{project_name}_shot{shot}_{version}"
+        parts = (project_info["name"], project_info["shot"], project_info["version"])
+        cache_dir = _cache_root / shot_files.shot_stem(*parts, legacy=True)
+        if not cache_dir.is_dir():
+            cache_dir = _cache_root / shot_files.shot_stem(*parts)
     else:
         # Fallback to default if no project loaded
         cache_dir = _cache_root / "default"
@@ -661,7 +656,7 @@ async def get_current():
 async def list_files():
     """List project shot files in the current folder.
 
-    Only files matching `{project}_shot{id}_{version}.json` are returned —
+    Only shot files (`{project}_{id}_{version}.json`) are returned —
     project-level files like `{project}_storyboard.json` are intentionally
     excluded so the frontend never tries to load them as shot state.
     """
@@ -780,29 +775,32 @@ async def create_new(data: dict = Body(...)):
             status_code=400,
             detail="Project name: 1-64 chars, alphanumeric/underscore/hyphen, must start alphanumeric.",
         )
-    if not _SHOT_ID_RE.match(shot_number):
-        raise HTTPException(
-            status_code=400,
-            detail="Shot id: 1-32 chars, alphanumeric or hyphen, must start alphanumeric. No underscores (it's the filename separator).",
-        )
+    problem = shot_files.new_shot_id_problem(shot_number)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
 
     # Generate version (YYMMDD format)
     now = datetime.now()
-    version = now.strftime("%y%m%d")
+    base_version = now.strftime("%y%m%d")
 
-    # Build filename
-    filename = f"{project_name}_shot{shot_number}_{version}.json"
+    def taken(v: str) -> bool:
+        # An old-style file for the same shot and version counts too: both
+        # would parse to the same shot/version and share a cache folder.
+        return any(
+            (_project_folder / f"{shot_files.shot_stem(project_name, shot_number, v, legacy)}.json").exists()
+            for legacy in (False, True)
+        )
+
+    # Same day: add a letter suffix (a, b, c, etc.)
+    version = base_version
+    suffix = 'a'
+    while taken(version):
+        version = base_version + suffix
+        suffix = chr(ord(suffix) + 1)
+
+    filename = shot_files.shot_filename(project_name, shot_number, version)
     file_path = _project_folder / filename
-    
-    # Check if exists
-    if file_path.exists():
-        # Add letter suffix (a, b, c, etc.)
-        suffix = 'a'
-        while (_project_folder / f"{project_name}_shot{shot_number}_{version}{suffix}.json").exists():
-            suffix = chr(ord(suffix) + 1)
-        filename = f"{project_name}_shot{shot_number}_{version}{suffix}.json"
-        file_path = _project_folder / filename
-    
+
     DEFAULTS = _load_defaults()
 
     # Create project state populated with defaults from defaults.json

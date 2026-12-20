@@ -20,6 +20,7 @@ import { Plus, Camera, Film, Loader2, AlertCircle, CheckCircle, Image as ImageIc
 import { useStoryboard } from '../hooks/useStoryboard';
 import { sendPanelToImage, sendPanelToVideo, snapshotStoryboard, fetchSnapshots, restoreSnapshot } from '../utils/storyboardApi';
 import MarkerTextarea from '../components/MarkerTextarea';
+import { newShotIdProblem } from '../utils/projectManager';
 import { buildImageUrl, sizedImageUrl, generateRandomSeed } from '../utils/constants';
 
 // Debounce window for autosave. Short enough to feel snappy, long enough to
@@ -897,12 +898,13 @@ function AddPanelCard({ sb, existingShots, project }) {
   const handleAdd = useCallback(async () => {
     const id = shotInput.trim();
     if (!id) return;
-    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/.test(id)) {
-      setErr('Alphanumeric or hyphens only, must start alphanumeric.');
-      return;
-    }
     if (existingShots.includes(id)) {
       setErr(`Shot "${id}" already exists.`);
+      return;
+    }
+    const problem = newShotIdProblem(id);
+    if (problem) {
+      setErr(problem);
       return;
     }
     setBusy(true);

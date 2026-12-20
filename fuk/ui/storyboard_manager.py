@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import shot_files
 import tag_history as th
 
 
@@ -42,9 +43,8 @@ _MARKER_CHAR_RE = re.compile(r"[^A-Za-z0-9_\-]+")
 # in-progress draft, not worth keeping in tag history.
 TAG_HISTORY_COALESCE_SECONDS = 60
 
-# Same shape as project_endpoints._SHOT_ID_RE — shot ids are part of the
-# filename `{project}_shot{id}_{version}.json` so the regex MUST match.
-_SHOT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
+# Shot ids are part of the shot filename, so panels share its id rule.
+_SHOT_ID_RE = shot_files.SHOT_ID_RE
 
 
 def _slug_marker(name: str) -> str:
@@ -72,20 +72,19 @@ def find_manifest(project_folder: Path) -> Optional[Path]:
 def project_name_from_folder(project_folder: Path) -> Optional[str]:
     """Infer the project name from any existing shot file in the folder.
 
-    Shot files follow `{projectname}_shotNN_VERSION.json`. We look for the most
-    recent one and split off the suffix.
+    Shot files follow `{projectname}_{shot}_{version}.json` (see shot_files).
+    We look for the most recent one and take its project name.
     """
     if not project_folder or not project_folder.exists():
         return None
     for f in sorted(
-        project_folder.glob("*_shot*.json"),
+        project_folder.glob("*.json"),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     ):
-        name = f.stem
-        idx = name.find("_shot")
-        if idx > 0:
-            return name[:idx]
+        parsed = shot_files.parse_shot_filename(f.name)
+        if parsed:
+            return parsed.project
     return None
 
 

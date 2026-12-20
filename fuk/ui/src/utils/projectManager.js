@@ -62,50 +62,67 @@ export function getNextSequentialVersion(existingVersions) {
 }
 
 /**
- * Parse a project filename into components.
- *
- * Format: projectname_shot{id}_version.json
+ * Shot file names: `{project}_{id}_{version}.json`.
  *
  * Shot id is alphanumeric + hyphens (`01`, `01a`, `intro`, `Main-2`). No
- * underscores in shot ids — they're the field separator. Old purely-numeric
- * ids parse identically since digits are valid characters.
+ * underscores in shot ids — they're the field separator.
+ *
+ * Older FUK wrote `{project}_shot{id}_{version}.json`. Those still parse, with
+ * the `shot` marker stripped (`proj_shot01_251229.json` is shot `01`), so a
+ * new shot id may not start with "shot". "storyboard" is reserved too:
+ * storyboard snapshots are `{project}_storyboard_{YYMMDD}.json`.
+ *
+ * shot_files.py mirrors these rules; change both together.
  */
 const SHOT_ID_RE_SOURCE = '[A-Za-z0-9][A-Za-z0-9-]*';
 export const SHOT_ID_PATTERN = new RegExp(`^${SHOT_ID_RE_SOURCE}$`);
+const SHOT_FILENAME_RE = new RegExp(`^(.+)_(${SHOT_ID_RE_SOURCE})_(\\d{6}[a-z]*|v\\d+)$`);
+const LEGACY_SEGMENT_RE = new RegExp(`^shot(${SHOT_ID_RE_SOURCE})$`, 'i');
+const LEGACY_LOOSE_RE = new RegExp(`^(.+)_shot(${SHOT_ID_RE_SOURCE})_(.+)$`, 'i');
+const RESERVED_SHOT_IDS = new Set(['storyboard']);
 
 export function isValidShotId(id) {
   return typeof id === 'string' && SHOT_ID_PATTERN.test(id);
 }
 
+/** Why `id` can't name a new shot, or null if it can. */
+export function newShotIdProblem(id) {
+  if (!isValidShotId(id) || id.length > 32) {
+    return 'Shot id: 1-32 chars, alphanumeric or hyphens, must start alphanumeric. No underscores or spaces.';
+  }
+  if (id.toLowerCase().startsWith('shot')) {
+    return 'Shot id can\'t start with "shot": old shot files use that prefix.';
+  }
+  if (RESERVED_SHOT_IDS.has(id.toLowerCase())) {
+    return `"${id}" is reserved; pick another shot id.`;
+  }
+  return null;
+}
+
 export function parseProjectFilename(filename) {
   const base = filename.replace(/\.json$/, '');
 
-  // Project-level manifests (storyboard, etc.) follow `{project}_storyboard.json`
-  // and similar — never shot files. The backend already filters these out of
-  // the list endpoint; this guard is belt-and-suspenders so a stale cache or
-  // direct call never mis-parses them as shots.
-  if (/_storyboard$/i.test(base)) return null;
-
-  // Greedy `.+` finds the LAST `_shot…_…` triple, which is what we want
+  // Greedy `.+` finds the LAST `_{id}_{version}` pair, which is what we want
   // when project names themselves contain underscores.
-  const match = base.match(new RegExp(`^(.+)_shot(${SHOT_ID_RE_SOURCE})_(.+)$`, 'i'));
+  const match = base.match(SHOT_FILENAME_RE);
   if (match) {
+    const legacy = match[2].match(LEGACY_SEGMENT_RE);
+    if (!legacy && RESERVED_SHOT_IDS.has(match[2].toLowerCase())) return null;
     return {
       projectName: match[1],
-      shotNumber: match[2],
+      shotNumber: legacy ? legacy[1] : match[2],
       version: match[3],
       filename: filename,
     };
   }
 
-  // Fallback: any `_` split — assume a default shot id so legacy files
-  // without the `_shot…` segment still load.
-  const simpleMatch = base.match(/^(.+)_(.+)$/);
-  if (simpleMatch) {
+  // Old files with a version outside the shapes above.
+  const loose = base.match(LEGACY_LOOSE_RE);
+  if (loose) {
     return {
-      projectName: simpleMatch[1],
-      shotNumber: '01',
-      version: simpleMatch[2],
+      projectName: loose[1],
+      shotNumber: loose[2],
+      version: loose[3],
       filename: filename,
     };
   }
@@ -115,10 +132,10 @@ export function parseProjectFilename(filename) {
 
 /**
  * Generate a project filename from components. Shot id is written verbatim —
- * no zero-padding, so `1` stays `shot1` and `intro` stays `shotintro`.
+ * no zero-padding and no prefix, so `1` stays `1` and `intro` stays `intro`.
  */
 export function generateProjectFilename(projectName, shotNumber, version) {
-  return `${projectName}_shot${shotNumber}_${version}.json`;
+  return `${projectName}_${shotNumber}_${version}.json`;
 }
 
 /**

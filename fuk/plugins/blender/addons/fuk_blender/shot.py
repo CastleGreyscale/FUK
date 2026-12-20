@@ -246,7 +246,7 @@ def pull(client, filename: str, props) -> dict:
     _pull_video(tabs.get("video", {}) or {}, props)
 
     info = (data.get("project", {}) or {})
-    label = f"{info.get('name','?')} shot{info.get('shot','?')} ({info.get('version','?')})"
+    label = f"{info.get('name','?')} / {info.get('shot','?')} ({info.get('version','?')})"
     props.status = f"Loaded {label}"
     return data
 

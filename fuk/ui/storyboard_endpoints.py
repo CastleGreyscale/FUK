@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException
 
+import shot_files
 import storyboard_manager as sm
 from project_endpoints import get_project_folder
 
@@ -268,14 +269,17 @@ async def put_sequence(payload: Dict[str, Any] = Body(...)):
 # ---------------------------------------------------------------------------
 
 def _latest_shot_file(folder: Path, shot_id: str) -> Optional[Path]:
-    """Return the most-recent `*_shot{NN}_*.json` for this shot, or None.
+    """Return the most-recent shot file for this shot, or None.
 
     Storyboard panels can exist before a shot file does (the user might be
     blocking out the spine of a piece). In that case Send returns 404 and
     the frontend prompts the user to create the shot first.
     """
     candidates = sorted(
-        folder.glob(f"*_shot{shot_id}_*.json"),
+        (
+            p for p in folder.glob("*.json")
+            if (sf := shot_files.parse_shot_filename(p.name)) and sf.shot == shot_id
+        ),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
