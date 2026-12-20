@@ -1,6 +1,9 @@
 /**
  * MaskPainter
- * Modal for painting an inpaint mask over an image.
+ * Modal for painting an inpaint mask over an image, or over a video clip.
+ *
+ * On a video the one mask applies to every frame: a scrub bar under the
+ * picture lets you check it covers the area wherever it appears.
  *
  * The mask is painted at the image's own resolution on a canvas stacked over
  * it, then saved to the project cache as a white-on-black PNG
@@ -19,6 +22,17 @@ import { buildImageUrl, API_URL } from '../utils/constants';
 // overlapping strokes do not build up darker patches.
 const TINT = '#ff3b3b';
 const MIN_BRUSH = 2;
+
+function loadVideo(url) {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.onloadedmetadata = () => resolve(video);
+    video.onerror = () => reject(new Error(`Could not load ${url}`));
+    video.src = url;
+  });
+}
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -71,8 +85,19 @@ function strokeSegment(ctx, op, from, to) {
   ctx.stroke();
 }
 
+// The rectangle between two corners, whichever way it was dragged.
+function cornersToRect(a, b) {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+           w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+}
+
 function applyOp(ctx, op, width, height) {
-  if (op.type === 'stroke') {
+  if (op.type === 'rect') {
+    const r = cornersToRect(op.from, op.to);
+    ctx.globalCompositeOperation = op.erase ? 'destination-out' : 'source-over';
+    ctx.fillStyle = TINT;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  } else if (op.type === 'stroke') {
     const pts = op.points;
     strokeSegment(ctx, op, pts[0], pts[0]);
     for (let i = 1; i < pts.length; i++) strokeSegment(ctx, op, pts[i - 1], pts[i]);
@@ -92,15 +117,20 @@ function applyOp(ctx, op, width, height) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-export default function MaskPainter({ imagePath, maskPath = null, onSave, onClose }) {
+export default function MaskPainter({ imagePath, maskPath = null, video = false, onSave, onClose }) {
   const canvasRef = useRef(null);
+  const videoRef = useRef(null);
   const baseLayerRef = useRef(null);   // mask loaded on open, under all ops
   const opsRef = useRef([]);
-  const strokeRef = useRef(null);      // stroke in progress
+  const strokeRef = useRef(null);      // stroke or box in progress
 
   const [size, setSize] = useState(null);       // image dimensions once loaded
   const [brush, setBrush] = useState(64);
   const [erase, setErase] = useState(false);
+  const [boxTool, setBoxTool] = useState(false); // drag a rectangle instead of brushing
+  const [box, setBox] = useState(null);          // box being dragged, CSS px, for the outline
+  const [duration, setDuration] = useState(0);   // video only
+  const [time, setTime] = useState(0);
   const [opCount, setOpCount] = useState(0);
   const [cursor, setCursor] = useState(null);   // {x, y, d} in CSS px within the frame
   const [saving, setSaving] = useState(false);
@@ -114,10 +144,11 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
     let cancelled = false;
     (async () => {
       try {
-        const img = await loadImage(imageUrl);
+        const media = video ? await loadVideo(imageUrl) : await loadImage(imageUrl);
         if (cancelled) return;
-        const width = img.naturalWidth;
-        const height = img.naturalHeight;
+        const width = video ? media.videoWidth : media.naturalWidth;
+        const height = video ? media.videoHeight : media.naturalHeight;
+        if (video) setDuration(Number.isFinite(media.duration) ? media.duration : 0);
         if (maskPath) {
           try {
             const maskImg = await loadImage(buildImageUrl(maskPath));
@@ -130,11 +161,16 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
         setBrush(Math.max(MIN_BRUSH, Math.round(Math.max(width, height) / 20)));
         setSize({ width, height });
       } catch (err) {
-        if (!cancelled) setError('Could not load the image to paint on.');
+        if (!cancelled) setError(`Could not load the ${video ? 'clip' : 'image'} to paint on.`);
       }
     })();
     return () => { cancelled = true; };
-  }, [imageUrl, maskPath]);
+  }, [imageUrl, maskPath, video]);
+
+  const seek = (t) => {
+    setTime(t);
+    if (videoRef.current) videoRef.current.currentTime = t;
+  };
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -187,7 +223,12 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
     e.preventDefault();
     const canvas = canvasRef.current;
     canvas.setPointerCapture(e.pointerId);
-    const { point } = locate(e);
+    const { point, css } = locate(e);
+    if (boxTool) {
+      strokeRef.current = { type: 'rect', erase, from: point, to: point, cssFrom: css };
+      setBox(null);
+      return;
+    }
     const op = { type: 'stroke', erase, size: brush, points: [point] };
     strokeRef.current = op;
     strokeSegment(canvas.getContext('2d'), op, point, point);
@@ -195,9 +236,14 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
 
   const handlePointerMove = (e) => {
     const { point, css } = locate(e);
-    setCursor({ x: css.x, y: css.y, d: brush / css.scale });
+    setCursor(boxTool ? null : { x: css.x, y: css.y, d: brush / css.scale });
     const op = strokeRef.current;
     if (!op) return;
+    if (op.type === 'rect') {
+      op.to = point;
+      setBox(cornersToRect(op.cssFrom, css));
+      return;
+    }
     const last = op.points[op.points.length - 1];
     strokeSegment(canvasRef.current.getContext('2d'), op, last, point);
     op.points.push(point);
@@ -207,7 +253,15 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
     const op = strokeRef.current;
     if (!op) return;
     strokeRef.current = null;
-    canvasRef.current.getContext('2d').globalCompositeOperation = 'source-over';
+    const ctx = canvasRef.current.getContext('2d');
+    if (op.type === 'rect') {
+      setBox(null);
+      const r = cornersToRect(op.from, op.to);
+      if (r.w < 1 || r.h < 1) return;   // a click, not a drag
+      delete op.cssFrom;
+      applyOp(ctx, op, canvasRef.current.width, canvasRef.current.height);
+    }
+    ctx.globalCompositeOperation = 'source-over';
     pushOp(op);
   };
 
@@ -263,7 +317,8 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
       if (e.key === 'Escape') { requestClose(); return; }
       if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
       if (ctrl) return;
-      if (e.key === 'b') setErase(false);
+      if (e.key === 'b') { setErase(false); setBoxTool(false); }
+      else if (e.key === 'r') setBoxTool(true);
       else if (e.key === 'e') setErase(true);
       else if (e.key === 'x') setErase(v => !v);
       else if (e.key === '[') setBrush(b => Math.max(MIN_BRUSH, Math.round(b / 1.25)));
@@ -289,8 +344,8 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
               type="button"
               className={`fuk-btn fuk-btn-sm ${erase ? 'fuk-btn-secondary' : 'fuk-btn-primary'}`}
               onClick={() => setErase(false)}
-              title="Brush (B)"
-            >Brush</button>
+              title="Paint (B)"
+            >Paint</button>
             <button
               type="button"
               className={`fuk-btn fuk-btn-sm ${erase ? 'fuk-btn-primary' : 'fuk-btn-secondary'}`}
@@ -299,7 +354,22 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
             >Eraser</button>
           </div>
 
-          <label className="mask-painter-size" title="Brush size in image pixels ( [ and ] )">
+          <div className="fuk-btn-group">
+            <button
+              type="button"
+              className={`fuk-btn fuk-btn-sm ${boxTool ? 'fuk-btn-secondary' : 'fuk-btn-primary'}`}
+              onClick={() => setBoxTool(false)}
+              title="Brush strokes (B)"
+            >Brush</button>
+            <button
+              type="button"
+              className={`fuk-btn fuk-btn-sm ${boxTool ? 'fuk-btn-primary' : 'fuk-btn-secondary'}`}
+              onClick={() => setBoxTool(true)}
+              title="Drag a rectangle (R) — paints or erases it, with Paint or Eraser"
+            >Box</button>
+          </div>
+
+          <label className={`mask-painter-size ${boxTool ? 'is-disabled' : ''}`} title="Brush size in image pixels ( [ and ] )">
             <span className="fuk-label">Size</span>
             <input
               type="range"
@@ -341,18 +411,29 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
         <div className="mask-painter-stage">
           {size ? (
             <div className="mask-painter-frame">
-              <img src={imageUrl} alt="" className="mask-painter-image" draggable={false} />
+              {video ? (
+                <video ref={videoRef} src={imageUrl} className="mask-painter-image mask-painter-image--video"
+                  muted playsInline preload="auto" />
+              ) : (
+                <img src={imageUrl} alt="" className="mask-painter-image" draggable={false} />
+              )}
               <canvas
                 ref={canvasRef}
                 width={size.width}
                 height={size.height}
-                className="mask-painter-canvas"
+                className={`mask-painter-canvas ${boxTool ? 'mask-painter-canvas--box' : ''}`}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={endStroke}
                 onPointerCancel={endStroke}
                 onPointerLeave={() => setCursor(null)}
               />
+              {box && (
+                <div
+                  className={`mask-painter-box ${erase ? 'mask-painter-box--erase' : ''}`}
+                  style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+                />
+              )}
               {cursor && (
                 <div
                   className={`mask-painter-cursor ${erase ? 'mask-painter-cursor--erase' : ''}`}
@@ -361,15 +442,27 @@ export default function MaskPainter({ imagePath, maskPath = null, onSave, onClos
               )}
             </div>
           ) : (
-            <p className="fuk-help-text">{error ? '' : 'Loading image…'}</p>
+            <p className="fuk-help-text">{error ? '' : `Loading ${video ? 'clip' : 'image'}…`}</p>
           )}
         </div>
+
+        {video && size && duration > 0 && (
+          <label className="mask-painter-scrub" title="Scrub through the clip to check the mask covers the area on every frame">
+            <span className="fuk-label">Frame</span>
+            <input
+              type="range" className="fuk-slider"
+              min={0} max={duration} step={0.01} value={time}
+              onChange={(e) => seek(parseFloat(e.target.value))}
+            />
+            <span className="mask-painter-time">{time.toFixed(2)}s</span>
+          </label>
+        )}
 
         <div className="mask-painter-footer">
           <span className="mask-painter-hint">
             {error
               ? <span className="mask-painter-error">{error}</span>
-              : <>Red is repainted, the rest is kept.{size && ` ${size.width}×${size.height}`}</>}
+              : <>Red is repainted, the rest is kept{video ? ', on every frame' : ''}.{size && ` ${size.width}×${size.height}`}</>}
           </span>
           <div className="fuk-btn-group">
             <button type="button" className="fuk-btn fuk-btn-secondary" onClick={requestClose} disabled={saving}>

@@ -781,6 +781,24 @@ class VideoGenerationRequest(BaseModel):
     extend_seconds: Optional[float] = None
     extend_direction: Literal["after", "before"] = "after"
     extend_context_seconds: Optional[float] = None
+    # Video inpainting (LTX-2.5 with the In/Outpainting IC-LoRA, or Wan VACE).
+    # control_path is then the clip being repainted, at its own size, rate and
+    # length; width/height/video_length are ignored. The mask is a box
+    # (inpaint_rect: x0, y0, x1, y1 as 0-1 fractions of the frame) and/or a
+    # mask image or video (white = repaint). See fuk/core/video_inpaint.py.
+    inpaint: bool = False
+    inpaint_rect: Optional[List[float]] = None
+    inpaint_mask_path: Optional[str] = None
+    inpaint_dilate: Optional[int] = None      # px the mask grows (source px)
+    inpaint_blend: Optional[int] = None       # px of soft blend past it
+    inpaint_crop: bool = True                 # send only the area round the mask
+    inpaint_context: Optional[int] = None     # px of scene kept round the mask
+    inpaint_start_seconds: Optional[float] = None
+    inpaint_seconds: Optional[float] = None   # None = to the end of the clip
+    inpaint_window_frames: Optional[int] = None
+    inpaint_overlap: Optional[int] = None
+    inpaint_codec: Literal["h264", "prores"] = "h264"
+    inpaint_upscale: bool = True              # scale a small crop up to the model's full size
     # Wan Animate inputs (frame folders or video files). The model applies the
     # pose only when it also has the face clip. control_path still reaches the
     # pose slot through the model's parameter_map; an explicit
@@ -1645,6 +1663,27 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
                 control_dir.mkdir(exist_ok=True)
                 shutil.copy(extra["path"], control_dir / f"frame_{extra['frame']:04d}.png")
 
+        inpaint_spec = None
+        if request.inpaint:
+            mask_abs = resolve_input_path(request.inpaint_mask_path)
+            if not request.inpaint_rect and not mask_abs:
+                raise ValueError("Inpaint needs a mask: paint one or choose a mask image/video")
+            inpaint_spec = {
+                "rect": request.inpaint_rect,
+                "mask_path": str(mask_abs) if mask_abs else None,
+                "dilate": request.inpaint_dilate,
+                "blend": request.inpaint_blend,
+                "crop": request.inpaint_crop,
+                "context": request.inpaint_context,
+                "start_seconds": request.inpaint_start_seconds,
+                "seconds": request.inpaint_seconds,
+                "window_frames": request.inpaint_window_frames,
+                "overlap": request.inpaint_overlap,
+                "codec": request.inpaint_codec,
+                "upscale": request.inpaint_upscale,
+            }
+            log.info("VideoGen", f"Inpaint: {inpaint_spec}")
+
         # Create progress callback
         progress_cb = ProgressCallback(generation_id)
         
@@ -1685,6 +1724,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             extend_seconds=request.extend_seconds,
             extend_direction=request.extend_direction,
             extend_context_seconds=request.extend_context_seconds,
+            video_inpaint=inpaint_spec,
             lora=request.lora,
             lora_multiplier=request.lora_multiplier,
             loras=request.loras,
@@ -1721,6 +1761,11 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         wav_path = paths["generated_mp4"].with_suffix(".wav")
         if wav_path.exists():
             outputs["wav"] = get_project_relative_url(wav_path)
+
+        # Inpainting can write a ProRes master next to the mp4.
+        mov_path = paths["generated_mp4"].with_suffix(".mov")
+        if request.inpaint and mov_path.exists():
+            outputs["mov"] = get_project_relative_url(mov_path)
 
         # Export to EXR if requested
         if request.export_exr:
@@ -1795,6 +1840,8 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             outpaint=eff.get("outpaint"),
             # Direction, seconds added and final length, from the runner.
             extend=eff.get("extend"),
+            # Mask, crop, windows and model size the inpaint actually ran with.
+            inpaint=eff.get("inpaint"),
             sigma_shift=eff_shift,
             audio_flow_shift=eff.get("audio_flow_shift"),
             control_scale=eff.get("control_scale"),

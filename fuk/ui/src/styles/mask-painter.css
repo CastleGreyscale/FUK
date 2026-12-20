@@ -84,6 +84,10 @@
   flex: 1;
 }
 
+.mask-painter-size.is-disabled {
+  opacity: 0.5;
+}
+
 /* Stage: the image at whatever size fits, the canvas stretched over it */
 .mask-painter-stage {
   flex: 1;
@@ -119,6 +123,15 @@
   touch-action: none;
 }
 
+.mask-painter-canvas--box {
+  cursor: crosshair;
+}
+
+/* Room for the scrub bar under a clip */
+.mask-painter-image--video {
+  max-height: calc(100vh - 19rem);
+}
+
 .mask-painter-cursor {
   position: absolute;
   border: 1px solid #fff;
@@ -130,6 +143,43 @@
 
 .mask-painter-cursor--erase {
   border-style: dashed;
+}
+
+/* Box tool: outline of the rectangle being dragged */
+.mask-painter-box {
+  position: absolute;
+  border: 1px solid #fff;
+  outline: 1px solid rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.mask-painter-box--erase {
+  border-style: dashed;
+}
+
+/* Video: scrub bar under the picture */
+.mask-painter-scrub {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-lg) var(--spacing-md);
+  flex-shrink: 0;
+}
+
+.mask-painter-scrub .fuk-label {
+  margin: 0;
+}
+
+.mask-painter-scrub .fuk-slider {
+  flex: 1;
+}
+
+.mask-painter-time {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 4rem;
+  text-align: right;
 }
 
 .mask-painter-footer {

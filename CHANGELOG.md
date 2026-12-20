@@ -14,6 +14,17 @@ publishes the section for that version as the GitHub release notes.
   - **Result:** the result lands as a layer. Notices in PhotoCraft report start, finish and failure.
   - **Shot edits from the panel** (and seeds written back after a run) appear in an open Image tab within a few seconds. They are merged with edits made there, and autosave can't overwrite them.
 
+- **Video inpainting.** The Video tab's new **Inpaint** toggle repaints a masked area of a clip across every frame: burned-in subtitles, a logo, a rig. It works with LTX-2.5 and Wan VACE.
+  - **LTX** uses Lightricks' In/Outpainting IC-LoRA, which is added automatically. The LoRA (`Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting`, 1.3 GB) is gated: accept its terms on Hugging Face before the first download. It runs two-stage, as Lightricks do. On a 4090, a 5-second 1080p subtitle fix takes about 7 minutes.
+  - **VACE** works, but at 40 steps it is about 12× slower than LTX on the same clip, and its fills are softer.
+  - **Mask:** paint one over the clip with the Image tab's mask painter, which now has a scrub bar for checking every frame. Or load a mask image, or a mask video for something that moves. White is repainted.
+  - **Box tool:** the mask painter, in both tabs, has a new **Box** tool (R) for dragging a rectangle.
+  - **Detail:** only the area around the mask goes to the model. **Full detail** (on by default) upscales that area to the model's full resolution, so a thin mask gets real texture rather than a guess.
+  - **Long clips** run in overlapping windows, each continuing from the last, with the overlap crossfaded.
+  - **Output:** the repaint is blended back with a Laplacian pyramid. Pixels away from the mask, and the soundtrack, stay the source's own, in the source's colour matrix and range. An optional ProRes 422 HQ `.mov` master is written beside the mp4.
+  - **Testing a range:** Start and Length process just part of a clip.
+  - **Prompt:** describe what belongs in the masked area, not the edit. With "remove subtitles", LTX painted a licence plate full of letters into a grille. Leave Mood off as well.
+
 ### Fixed
 - **Inpaint from a PhotoCraft selection masked the whole canvas** on PhotoCraft 0.24. Duplicated documents no longer keep the selection, so the bridge now loads it into its scratch copy.
 

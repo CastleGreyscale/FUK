@@ -21,6 +21,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Film, CheckCircle, AlertCircle, Info } from '../../src/components/Icons';
 import MediaUploader from '../components/MediaUploader.jsx';
+import MaskPainter from '../components/MaskPainter';
 import SeedControl from '../components/SeedControl';
 import GenerationModal from '../components/GenerationModal';
 import { useGeneration } from '../hooks/useGeneration';
@@ -154,6 +155,18 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     extend_seconds: 3,
     extend_direction: 'after',
     extend_context_seconds: 3,
+    // Video inpainting (video_inpaint.py): control_path is the clip to repaint.
+    inpaint: false,
+    inpaint_mask_path: null,
+    inpaint_dilate: 12,
+    inpaint_blend: 16,
+    inpaint_crop: true,
+    inpaint_context: 128,
+    inpaint_start_seconds: 0,
+    inpaint_seconds: null,
+    inpaint_window_frames: null,
+    inpaint_codec: 'h264',
+    inpaint_upscale: true,
   }), [videoDefaults]);
   
   // Fallback localStorage for when no project is loaded
@@ -336,7 +349,14 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
 
   // Source video metadata (populated when control_path is a video)
   const [sourceVideoInfo, setSourceVideoInfo] = useState(null);
+  const [maskPainterOpen, setMaskPainterOpen] = useState(false);
 
+  // Inpainting repaints a masked region of the control clip at the clip's
+  // own size, rate and length; it excludes outpaint and extend.
+  const supportsInpaint = !!videoModels.find(m => m.key === formData.task)
+    ?.supports?.includes('video_inpaint');
+  const inpaintOn = supportsInpaint && !!formData.inpaint;
+  const maskIsVideo = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(formData.inpaint_mask_path || '');
   // Outpainting turns the control video into the clip being extended, and the
   // output canvas is then derived from it rather than from a start image. A
   // ref as well as a value because the image/video inheritance effects below
@@ -344,14 +364,14 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // were created under.
   const supportsOutpaint = !!videoModels.find(m => m.key === formData.task)
     ?.supports?.includes('vace_video_mask');
-  const outpaintOn = supportsOutpaint && !!formData.outpaint;
+  const outpaintOn = supportsOutpaint && !!formData.outpaint && !inpaintOn;
   const outpaintOnRef = useRef(outpaintOn);
   outpaintOnRef.current = outpaintOn;
   // Shot extension (LTX-2.5): the control video becomes the clip to extend,
   // and the frame count comes from it plus the seconds added.
   const supportsExtend = !!videoModels.find(m => m.key === formData.task)
     ?.supports?.includes('in_context_videos');
-  const extendOn = supportsExtend && !!formData.extend;
+  const extendOn = supportsExtend && !!formData.extend && !inpaintOn;
 
   // Metadata reload from history drag
   const [metaDragOver, setMetaDragOver] = useState(false);
@@ -539,7 +559,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // start image loaded the image stays the authority, as it was before.
   const handleOutpaintToggle = (on) => {
     setFormData(prev => {
-      const next = { ...prev, outpaint: on };
+      const next = { ...prev, outpaint: on, ...(on ? { inpaint: false } : {}) };
       if (!on && !prev.image_path && sourceVideoInfo?.width && sourceVideoInfo?.height) {
         const out = applyResolutionPreset(
           sourceVideoInfo.width, sourceVideoInfo.height, prev.resolution_preset, spatialMultiple);
@@ -667,6 +687,13 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       // the model changes, and a model without mask support rejects it.
       outpaint: outpaintOn,
       extend: extendOn,
+      inpaint: inpaintOn,
+      inpaint_mask_path: inpaintOn && formData.inpaint_mask_path
+        ? formData.inpaint_mask_path.replace(/^\/outputs\//, '')
+        : null,
+      // The tab paints masks now; a box remembered from an older form would
+      // otherwise still be applied, unseen.
+      inpaint_rect: null,
       lora: null,
       lora_multiplier: 1.0,
       lora_bypass: undefined,
@@ -864,7 +891,14 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
 
   // The video slot means something different per family, and only Wan's is
   // actually required, so it is labelled from the model rather than assumed.
-  const videoSlot = extendOn
+  const videoSlot = inpaintOn
+    ? {
+        label: 'Source Clip',
+        required: true,
+        help: 'The clip to repaint. The output keeps its size, frame rate, '
+            + 'length and soundtrack; only the masked area changes.',
+      }
+    : extendOn
     ? {
         label: 'Source Clip',
         required: true,
@@ -943,7 +977,8 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   const imageInputsOptional = modelSupports.includes('keyframes')
     || modelSupports.includes('references')
     || outpaintOn
-    || extendOn;
+    || extendOn
+    || inpaintOn;
   // LTX-2 still needs its first frame, but the last one is a bonus.
   const endImageOptional = imageInputsOptional
     || modelSupports.includes('input_images');
@@ -953,7 +988,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // first frame to give, and the pipeline denoises from noise without one.
   // Either input satisfies Generate; with only the clip, size and length are
   // already inherited from it.
-  const startImageOrVideo = modelSupports.includes('in_context_videos') && !outpaintOn && !extendOn;
+  const startImageOrVideo = modelSupports.includes('in_context_videos') && !outpaintOn && !extendOn && !inpaintOn;
   const hasStartImageOrVideo = !!formData.image_path || !!formData.control_path;
   const startImageReady = imageInputsOptional
     || !requiresStartImage
@@ -970,7 +1005,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // move, and extra keyframes go wherever they are put. Indexes are clamped
   // into the clip the same way the runner clamps them, so a clash shown here
   // is exactly the one the runner would refuse.
-  const supportsFrameIndexes = modelSupports.includes('input_images') && !extendOn;
+  const supportsFrameIndexes = modelSupports.includes('input_images') && !extendOn && !inpaintOn;
   const lastFrameIndex = Math.max(0, (formData.video_length ?? 1) - 1);
   const clampFrame = (f) => Math.min(Math.max(f, 0), lastFrameIndex);
   const placedExtraFrames = (formData.extra_frames || [])
@@ -1399,7 +1434,10 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     className="fuk-checkbox"
                     checked={!!formData.extend}
                     disabled={generating}
-                    onChange={(e) => setFormData(prev => ({ ...prev, extend: e.target.checked }))}
+                    onChange={(e) => setFormData(prev => ({
+                      ...prev, extend: e.target.checked,
+                      ...(e.target.checked ? { inpaint: false } : {}),
+                    }))}
                   />
                   <div>
                     <span className="fuk-label" title="Add seconds after the end of a clip, or before its start. The clip's own frames and sound are held as context and only the new part is generated, so motion and audio carry on across the join. No LoRA needed.">
@@ -1469,6 +1507,179 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                   Describe what happens in the new part only; the clip already
                   carries the scene. Start/end images are not used while extending.
                 </p>
+              </>
+            )}
+
+            {/* Inpaint — repaint a masked region of the source clip */}
+            {supportsInpaint && (
+              <div className="fuk-form-group-compact">
+                <label className="fuk-checkbox-group">
+                  <input
+                    type="checkbox"
+                    className="fuk-checkbox"
+                    checked={!!formData.inpaint}
+                    disabled={generating}
+                    onChange={(e) => setFormData(prev => ({
+                      ...prev, inpaint: e.target.checked,
+                      // Two-stage is how Lightricks run the In/Outpainting LoRA.
+                      ...(e.target.checked ? { outpaint: false, extend: false,
+                        ...(constraints.supports_two_stage ? { use_two_stage_pipeline: true } : {}) } : {}),
+                    }))}
+                  />
+                  <div>
+                    <span className="fuk-label" title={formData.task?.startsWith('ltx')
+                      ? 'Repaint a masked region (subtitles, a logo, an object) across the whole clip. LTX uses the In/Outpainting IC-LoRA, added automatically. Everything outside the mask, and the soundtrack, is the source\'s own.'
+                      : 'Repaint a masked region (subtitles, a logo, an object) across the whole clip with VACE. Everything outside the mask, and the soundtrack, is the source\'s own.'}>
+                      Inpaint <Info className="fuk-label-info" />
+                    </span>
+                  </div>
+                </label>
+              </div>
+            )}
+            {inpaintOn && (
+              <>
+                <div className="fuk-form-group-compact">
+                  <label className="fuk-label" title="White is repainted, black is kept. Paint one over the clip (it applies to every frame), or load a mask image, or a mask video for something that moves (frame for frame, as long as the source).">
+                    Mask <span className="fuk-label-required">(Required)</span> <Info className="fuk-label-info" />
+                  </label>
+                  <MediaUploader
+                    images={formData.inpaint_mask_path ? [formData.inpaint_mask_path] : []}
+                    onImagesChange={(paths) => setFormData(prev => ({ ...prev, inpaint_mask_path: paths[0] || null }))}
+                    disabled={generating}
+                    multiple={false}
+                    accept="all"
+                    detectSequences={false}
+                    label="Drop a mask image or video, or click to browse"
+                  />
+                  <button
+                    type="button"
+                    className="fuk-btn fuk-btn-secondary fuk-btn-full fuk-mt-2"
+                    onClick={() => setMaskPainterOpen(true)}
+                    disabled={generating || !formData.control_path}
+                    title={!formData.control_path ? 'Load the source clip first' : (maskIsVideo
+                      ? 'Paint a still mask over the clip. It replaces the mask video.'
+                      : 'Paint the mask over the clip, scrubbing to check every frame')}
+                  >
+                    {formData.inpaint_mask_path && !maskIsVideo ? 'Edit Mask' : 'Paint Mask'}
+                  </button>
+                </div>
+                <p className="fuk-help-text">
+                  Prompt: describe what belongs in the masked area, as if
+                  the scene never had anything over it, e.g. "dark grey metal
+                  grille of horizontal slats". Don't describe the edit:
+                  "remove subtitles" asks the model for subtitles. Leave
+                  Mood off, since camera-move words fight the real footage.
+                </p>
+                <div className="fuk-form-pair">
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="Grow the mask by this many pixels (at source size), so anti-aliased edges, outlines and drop shadows of the text are inside it.">
+                      Grow Mask (px) <Info className="fuk-label-info" />
+                    </label>
+                    <input
+                      type="number" className="fuk-input" min={0} max={128} step={2}
+                      value={formData.inpaint_dilate ?? 12}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_dilate: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
+                    />
+                  </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="Extra pixels past the mask over which the repaint blends into the original. Raise it if the edge of the patch shows.">
+                      Blend (px) <Info className="fuk-label-info" />
+                    </label>
+                    <input
+                      type="number" className="fuk-input" min={0} max={256} step={4}
+                      value={formData.inpaint_blend ?? 16}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_blend: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
+                    />
+                  </div>
+                </div>
+                <div className="fuk-form-pair">
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-checkbox-group" title="Send the model only the area around the mask, at up to native resolution, instead of the whole frame scaled down. Faster and sharper for small masks like subtitles.">
+                      <input
+                        type="checkbox" className="fuk-checkbox"
+                        checked={formData.inpaint_crop ?? true}
+                        disabled={generating}
+                        onChange={(e) => setFormData(prev => ({ ...prev, inpaint_crop: e.target.checked }))}
+                      />
+                      <span className="fuk-label">Crop to mask <Info className="fuk-label-info" /></span>
+                    </label>
+                    <label className="fuk-checkbox-group" title="Scale a small crop up to the model's full resolution, so a thin area gets real detail. Slower (roughly 2-3x for subtitle-sized masks); turn off for a quick test.">
+                      <input
+                        type="checkbox" className="fuk-checkbox"
+                        checked={formData.inpaint_upscale ?? true}
+                        disabled={generating || !(formData.inpaint_crop ?? true)}
+                        onChange={(e) => setFormData(prev => ({ ...prev, inpaint_upscale: e.target.checked }))}
+                      />
+                      <span className="fuk-label">Full detail <Info className="fuk-label-info" /></span>
+                    </label>
+                  </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="Pixels of scene kept around the mask in the crop, so the model sees what it is continuing.">
+                      Context (px) <Info className="fuk-label-info" />
+                    </label>
+                    <input
+                      type="number" className="fuk-input" min={0} max={1024} step={16}
+                      value={formData.inpaint_context ?? 128}
+                      disabled={generating || !(formData.inpaint_crop ?? true)}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_context: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
+                    />
+                  </div>
+                </div>
+                <div className="fuk-form-pair">
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="Where to start in the clip. With a length set, only that range is processed and written — handy for a test before the whole clip.">
+                      Start (s) <Info className="fuk-label-info" />
+                    </label>
+                    <input
+                      type="number" className="fuk-input" min={0} step={1}
+                      value={formData.inpaint_start_seconds ?? 0}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_start_seconds: e.target.value === '' ? 0 : parseFloat(e.target.value) }))}
+                    />
+                  </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="How many seconds to process. Empty = to the end of the clip.">
+                      Length (s) <Info className="fuk-label-info" />
+                    </label>
+                    <input
+                      type="number" className="fuk-input" min={0} step={1}
+                      placeholder="whole clip"
+                      value={formData.inpaint_seconds ?? ''}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_seconds: e.target.value === '' ? null : parseFloat(e.target.value) }))}
+                    />
+                  </div>
+                </div>
+                <div className="fuk-form-pair">
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="Frames per model window. Empty = as many as fit the model's budget at this crop size. Longer windows mean fewer seams but more VRAM.">
+                      Window (frames) <Info className="fuk-label-info" />
+                    </label>
+                    <input
+                      type="number" className="fuk-input" min={17} max={241} step={8}
+                      placeholder="auto"
+                      value={formData.inpaint_window_frames ?? ''}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_window_frames: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
+                    />
+                  </div>
+                  <div className="fuk-form-group-compact">
+                    <label className="fuk-label" title="H.264 mp4 always. ProRes adds a ProRes 422 HQ .mov master beside it, with the source's audio.">
+                      Output <Info className="fuk-label-info" />
+                    </label>
+                    <select
+                      className="fuk-select"
+                      value={formData.inpaint_codec || 'h264'}
+                      disabled={generating}
+                      onChange={(e) => setFormData(prev => ({ ...prev, inpaint_codec: e.target.value }))}
+                    >
+                      <option value="h264">H.264 mp4</option>
+                      <option value="prores">H.264 + ProRes 422 HQ</option>
+                    </select>
+                  </div>
+                </div>
               </>
             )}
 
@@ -1554,7 +1765,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
 
             {/* Start Image - for I2V modes (optional in Fun Control, required for Animate).
                 Hidden while extending: the source clip is the only input then. */}
-            {extendOn ? null : (requiresStartImage || isFunControl) ? (
+            {(extendOn || inpaintOn) ? null : (requiresStartImage || isFunControl) ? (
               <>
                 <div className={`fuk-form-group-compact ${(requiresControlVideo || requiresAnimatePoseVideo) ? 'fuk-mt-4' : ''}`}>
                   <label className="fuk-label">
@@ -1728,6 +1939,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               </select>
             </div>
             
+            {!inpaintOn && (
             <div className="fuk-form-group-compact">
               <label className="fuk-label">
                 Resolution
@@ -1759,8 +1971,21 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 </p>
               )}
             </div>
+            )}
 
-            {extendOn ? (
+            {inpaintOn ? (
+            <div className="fuk-form-group-compact">
+              <label className="fuk-label">Size &amp; Frames</label>
+              <p className="fuk-help-text">
+                {sourceVideoInfo?.width
+                  ? <>Output matches the source: {sourceVideoInfo.width}×{sourceVideoInfo.height},
+                      {' '}{sourceVideoInfo.frame_count} frames @ {sourceVideoInfo.fps?.toFixed(3)}fps
+                      {formData.inpaint_seconds ? ` (${formData.inpaint_seconds}s from ${formData.inpaint_start_seconds || 0}s)` : ''}.
+                      The model runs on the area around the mask, in overlapping windows.</>
+                  : 'Output matches the source clip: its size, frame rate and length.'}
+              </p>
+            </div>
+            ) : extendOn ? (
             <div className="fuk-form-group-compact">
               <label className="fuk-label">Frames</label>
               <p className="fuk-help-text">
@@ -2185,7 +2410,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
         elapsedSeconds={elapsedSeconds}
         onGenerate={handleGenerate}
         onCancel={cancel}
-        canGenerate={!!formData.prompt
+        canGenerate={(!!formData.prompt || inpaintOn)
           && startImageReady
           && (endImageOptional || !requiresEndImage || !!formData.end_image_path)
           && (!requiresAnimatePoseVideo || !!formData.animate_pose_video)
@@ -2200,6 +2425,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
           && !outpaintNothingToFill
           && !outpaintSourceUnread
           && (!extendOn || (Number(formData.extend_seconds) > 0 && !extendSourceTooShort))
+          && (!inpaintOn || (!!formData.control_path && !!formData.inpaint_mask_path))
           && clashingFrames.length === 0}
         generateLabel={runOnPod && pod.connected ? 'Generate on Pod' : 'Generate Video'}
         podToggle={{ checked: runOnPod, onChange: setRunOnPod, connected: !!pod.connected }}
@@ -2220,6 +2446,18 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
         onCancel={cancel}
         onClose={closeModal}
       />
+      {maskPainterOpen && formData.control_path && (
+        <MaskPainter
+          video
+          imagePath={formData.control_path}
+          maskPath={maskIsVideo ? null : (formData.inpaint_mask_path || null)}
+          onSave={(url) => {
+            setFormData(prev => ({ ...prev, inpaint_mask_path: url }));
+            setMaskPainterOpen(false);
+          }}
+          onClose={() => setMaskPainterOpen(false)}
+        />
+      )}
     </>
   );
 }

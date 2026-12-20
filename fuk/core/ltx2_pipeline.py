@@ -43,6 +43,12 @@ no LoRA: it is DiffSynth's retake on a canvas of source context plus new
 frames, then spliced back onto the source — see ltx_extend.py. First/last/extra
 frames and in-context video are off while extending.
 
+Inpainting (`video_inpaint={...}`) repaints a masked region of
+`control_path`, any length, with Lightricks' In/Outpainting IC-LoRA: the
+hole is painted #66FF00 in the in-context reference and the LoRA fills it.
+The mask, crop, windowing, blend and output are video_inpaint.py's; this
+runner only turns one window into frames (_generate_inpaint).
+
 Three sampling modes, selected per model entry or per call:
   - one-stage (default): plain denoise at the requested size.
   - distilled: few-step, needs the distilled DiT weights.
@@ -59,8 +65,11 @@ from core import device as accel
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
+from PIL import Image
+
 from pipeline_base import PipelineRunner, _log
 import ltx_extend
+import video_inpaint
 
 from perf_monitor import record_timing
 
@@ -104,6 +113,8 @@ class LTX2PipelineRunner(PipelineRunner):
         extend_seconds: Optional[float] = None,
         extend_direction: str = "after",
         extend_context_seconds: Optional[float] = None,
+        # Inpainting: control_path is then the clip to repaint (video_inpaint.py)
+        video_inpaint: Optional[Dict[str, Any]] = None,
         # Sampling mode
         use_two_stage_pipeline: Optional[bool] = None,
         use_distilled_pipeline: Optional[bool] = None,
@@ -156,6 +167,20 @@ class LTX2PipelineRunner(PipelineRunner):
             _log(self.log_prefix,
                  "both two-stage and distilled requested — using two-stage", "warning")
             distilled = False
+
+        if video_inpaint is not None:
+            # Lightricks run this LoRA two-stage; only an explicit False opts out.
+            if use_two_stage_pipeline is None:
+                two_stage, distilled = True, False
+            return self._generate_inpaint(
+                spec=video_inpaint, source=control_path, prompt=prompt,
+                output_path=output_path, model_type=model_type, entry=entry,
+                supports=supports, pipe_defaults=pipe_defaults, seed=seed,
+                num_steps=num_steps, cfg=effective_cfg,
+                negative_prompt=negative_prompt, two_stage=two_stage,
+                distilled=distilled, lora=lora, lora_multiplier=lora_multiplier,
+                loras=loras, progress_callback=progress_callback,
+                vram_preset=vram_preset, start_time=start_time)
 
         # LTX-2's VAE is 8x spatial / 8x temporal with a 32-pixel patch grid, and
         # num_frames must land on 8n+1. Snapping here rather than letting the
@@ -551,10 +576,7 @@ class LTX2PipelineRunner(PipelineRunner):
         ends up the same size either way.
         """
         from diffsynth.utils.data import VideoData
-        stage1_h, stage1_w = (height // 2, width // 2) if two_stage else (height, width)
-        h, w = pipe.check_resize_height_width(
-            max(32, stage1_h // downsample_factor),
-            max(32, stage1_w // downsample_factor), verbose=0)
+        w, h = self._control_size(pipe, width, height, downsample_factor, two_stage)
         try:
             data = VideoData(str(path), height=h, width=w).raw_data()
         except Exception as e:
@@ -565,3 +587,163 @@ class LTX2PipelineRunner(PipelineRunner):
         _log(self.log_prefix,
              f"  In-context video → {len(data)} frames at {w}x{h} (downsample={downsample_factor})")
         return data
+
+    @staticmethod
+    def _control_size(pipe, width, height, downsample_factor, two_stage):
+        """(w, h) the in-context reference is encoded at: the stage-1 size over
+        the LoRA's downsample factor, on the pipeline's /32 grid."""
+        stage1_h, stage1_w = (height // 2, width // 2) if two_stage else (height, width)
+        h, w = pipe.check_resize_height_width(
+            max(32, stage1_h // downsample_factor),
+            max(32, stage1_w // downsample_factor), verbose=0)
+        return w, h
+
+    # ------------------------------------------------------------------
+    # Inpainting
+    # ------------------------------------------------------------------
+
+    # The LoRA the green key belongs to. A 2.3 adapter: it loads on the 2.5 DiT
+    # (same layout) and Lightricks' own 2.5 inpaint workflow uses it.
+    INPAINT_LORA = "IC_In_Outpainting"
+    INPAINT_LORA_FILE = "ltx-2.3-22b-ic-lora-in-outpainting"
+    # Lightricks' workflow: ~1024 on the short side of a 16:9 frame, 121 frames.
+    INPAINT_LIMITS = dict(max_pixels=1792 * 1024, min_pixels=1024 * 576,
+                          token_budget=1792 * 1024 * 121, min_window=17,
+                          max_window=241, overlap=9)
+    INPAINT_NEGATIVE = ("text, subtitles, captions, letters, words, watermark, logo, "
+                        "green, green screen, chroma key, blurry, distorted, ghosting")
+
+    def _inpaint_loras(self, lora, lora_multiplier, loras):
+        """The request's LoRAs with the In/Outpainting IC-LoRA added if missing."""
+        specs = self.backend._resolve_lora_specs(lora, lora_multiplier, loras)
+        if any(self.INPAINT_LORA_FILE in Path(p).name for p, _ in specs):
+            return loras
+        if not self.backend._resolve_lora_path(self.INPAINT_LORA):
+            raise ValueError(
+                f"Inpainting with LTX needs the {self.INPAINT_LORA} LoRA "
+                f"({self.INPAINT_LORA_FILE}-0.9.safetensors from the gated HuggingFace repo "
+                f"Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting) in the LoRA folder, and an "
+                f"entry for it in defaults_loras.json")
+        return list(loras or []) + [{"name": self.INPAINT_LORA, "alpha": 1.0}]
+
+    def _generate_inpaint(self, spec, source, prompt, output_path, model_type, entry,
+                          supports, pipe_defaults, seed, num_steps, cfg, negative_prompt,
+                          two_stage, distilled, lora, lora_multiplier, loras,
+                          progress_callback, vram_preset, start_time):
+        """Repaint the masked region of `source`, window by window."""
+        if not source or not Path(source).exists():
+            raise ValueError("Inpainting needs the source clip (control_path)")
+        source = Path(source)
+        settings = video_inpaint.settings_from(spec)
+        constraints = self.get_constraints(entry)
+        grid = (constraints.get("spatial_multiple_two_stage", 64) if two_stage
+                else constraints.get("spatial_multiple", 32))
+        limits = video_inpaint.ModelLimits(
+            grid=grid, frame_factor=int(constraints.get("frame_factor", 8)),
+            frame_remainder=int(constraints.get("frame_remainder", 1)),
+            **self.INPAINT_LIMITS)
+        plan, masks = video_inpaint.make_plan(source, settings, limits)
+        width, height = plan.size
+        fps = max(1, round(plan.info.fps))
+        # The fill must not bring text back, whatever else the negative says.
+        negative_prompt = ", ".join(filter(None, [self.INPAINT_NEGATIVE,
+                                                  (negative_prompt or "").strip()]))
+        loras = self._inpaint_loras(lora, lora_multiplier, loras)
+
+        self.log_generation_header("LTX-2 INPAINT", model_type, entry, {
+            "prompt": prompt or "(none — fill to match the scene)",
+            "negative_prompt": negative_prompt,
+            "source": str(source),
+            "mask": " + ".join(filter(None, [
+                f"box {settings.rect}" if settings.rect else None,
+                str(settings.mask_path) if settings.mask_path else None])),
+            "plan": plan.describe(),
+            "dilate/blend/context": f"{settings.dilate}/{settings.blend}/{settings.context}px",
+            "steps": num_steps, "cfg_scale": cfg, "seed": seed,
+            "mode": "two-stage" if two_stage else "distilled" if distilled else "one-stage",
+            "loras": [f"{l.get('name', '?')} (α={l.get('alpha', 1.0)})" for l in loras],
+            "codec": settings.codec,
+        })
+
+        pipe = self.get_pipeline(model_type, vram_preset=vram_preset)
+        cache_key = self._cache_key(model_type, vram_preset)
+        if two_stage:
+            self._preload_stage2_lora_to_cpu(pipe)
+        factor = self._reference_downscale_factor(lora, lora_multiplier, loras)
+        ref_size = self._control_size(pipe, width, height, factor, two_stage)
+        timings = []
+
+        def window(w: video_inpaint.ModelWindow):
+            if progress_callback:
+                progress_callback(f"inpainting window {w.index + 1}/{w.count}", w.index, w.count)
+            # The green key goes only where the hole is; carried frames are
+            # finished output and go in as they are, so the LoRA copies them.
+            reference = [video_inpaint.fill_hole(f, m, video_inpaint.LTX_GREEN)
+                         for f, m in zip(w.frames, w.masks)]
+            reference = [r.resize(ref_size, Image.LANCZOS) if r.size != ref_size else r
+                         for r in reference]
+            kwargs = dict(prompt=prompt or "", seed=seed, num_inference_steps=num_steps,
+                          height=height, width=width, num_frames=len(w.frames),
+                          frame_rate=fps, cfg_scale=cfg, denoising_strength=1.0,
+                          in_context_videos=[reference],
+                          in_context_downsample_factor=factor)
+            if "negative_prompt" in supports and negative_prompt:
+                kwargs["negative_prompt"] = negative_prompt
+            if w.carry:
+                # Pin the first frame to the previous window's output as well.
+                kwargs.update(input_images=[w.frames[0]], input_images_indexes=[0],
+                              input_images_strength=1.0)
+            if two_stage:
+                kwargs.update(use_two_stage_pipeline=True, clear_lora_before_state_two=True)
+            if distilled:
+                kwargs["use_distilled_pipeline"] = True
+            kwargs.update(pipe_defaults)
+
+            self.apply_loras(pipe, cache_key, lora, lora_multiplier, loras)
+            t0 = time.perf_counter()
+            try:
+                with torch.inference_mode():
+                    video, _audio = pipe(**kwargs)
+            finally:
+                if two_stage:
+                    self.backend.invalidate_lora_stack(
+                        pipe, cache_key, reason="LTX-2 stage-2 refine LoRA")
+            timings.append(time.perf_counter() - t0)
+            _log(self.log_prefix, f"  [timing] window {w.index + 1}: {timings[-1]:.1f}s")
+            return video
+
+        try:
+            stats = video_inpaint.run(
+                source, output_path, settings, plan, masks, window,
+                log=lambda m: _log(self.log_prefix, m))
+        except Exception as e:
+            _log(self.log_prefix, f"Inpaint failed: {e}", "error")
+            self.release_pipeline_vram(pipe)
+            raise
+        if timings:
+            record_timing(f"inpaint_window:{model_type}:{width}x{height}x{plan.windows[0].length}",
+                          sum(timings) / len(timings))
+
+        elapsed = time.time() - start_time
+        _log(self.log_prefix, f"Inpainted video saved: {output_path} ({elapsed:.1f}s)", "success")
+        if progress_callback:
+            progress_callback("complete", 1, 1)
+        x0, y0, x1, y1 = plan.box
+        return self.success_result(
+            output_path=output_path, latent_path=None, seed=seed, elapsed=elapsed,
+            params={
+                "prompt": prompt, "seed": seed, "steps": num_steps,
+                "size": f"{plan.info.width}x{plan.info.height}", "frames": plan.count,
+                "fps": round(plan.info.fps, 3), "cfg_scale": cfg,
+                "mode": "two-stage" if two_stage else "distilled" if distilled else "one-stage",
+                "inpaint": {
+                    "source": str(source), "rect": list(settings.rect) if settings.rect else None,
+                    "mask": str(settings.mask_path) if settings.mask_path else None,
+                    "start_frame": plan.start, "crop": [x0, y0, x1, y1],
+                    "model_size": list(plan.size), "window": plan.windows[0].length,
+                    "dilate": settings.dilate, "blend": settings.blend,
+                    "context": settings.context, **stats,
+                },
+            },
+            has_audio=plan.info.audio_codec is not None,
+        )

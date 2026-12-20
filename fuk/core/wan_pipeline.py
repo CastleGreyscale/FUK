@@ -3,7 +3,7 @@ Wan Pipeline Runner for FUK
 
 Handles all Wan-family video generation:
   - wan_i2v_a14b (dual DiT image-to-video)
-  - wan_vace_a14b (VACE control video + reference, or outpainting)
+  - wan_vace_a14b (VACE control video + reference, outpainting, or inpainting)
   - (future Wan variants go here)
 
 Wan-specific features: sigma_shift, sliding window,
@@ -21,6 +21,7 @@ from typing import Optional, Dict, Any, List, Union
 from pipeline_base import PipelineRunner, _log, _lora_label
 from perf_monitor import record_timing
 import outpaint as _outpaint
+import video_inpaint
 
 # Wan Animate's face clip: what its motion encoder was built for.
 ANIMATE_FACE_SIZE = 512
@@ -130,6 +131,8 @@ class WanPipelineRunner(PipelineRunner):
         outpaint_align_x: Optional[float] = None,
         outpaint_align_y: Optional[float] = None,
         outpaint_feather: Optional[int] = None,
+        # Inpainting (VACE): control_path is the clip to repaint (video_inpaint.py)
+        video_inpaint: Optional[Dict[str, Any]] = None,
         # LoRA
         lora: Optional[str] = None,
         lora_multiplier: float = 1.0,
@@ -200,6 +203,23 @@ class WanPipelineRunner(PipelineRunner):
         tea_cache_model_id = kwargs.get("tea_cache_model_id") or defaults.get("tea_cache_model_id")
         if tea_cache_thresh is not None and not tea_cache_model_id:
             tea_cache_model_id = self._tea_cache_model_id(model_type, height)
+
+        if video_inpaint is not None:
+            if "vace_video_mask" not in supports:
+                raise ValueError(
+                    f"{model_type} cannot inpaint: its models.json entry does not "
+                    f"list 'vace_video_mask' under supports.")
+            apply_attention_override()
+            return self._generate_inpaint(
+                spec=video_inpaint, source=control_path, prompt=prompt,
+                output_path=output_path, model_type=model_type, entry=entry,
+                supports=supports, pipe_defaults=pipe_defaults, seed=seed,
+                num_steps=num_steps, cfg=effective_cfg, negative_prompt=negative_prompt,
+                sigma_shift=sigma_shift, switch_dit_boundary=switch_dit_boundary,
+                tea_cache_thresh=tea_cache_thresh, tea_cache_model_id=tea_cache_model_id,
+                lora=lora, lora_multiplier=lora_multiplier, loras=loras,
+                progress_callback=progress_callback, vram_preset=vram_preset,
+                start_time=start_time)
 
         # --- Outpaint canvas ---
         # Built before the header is logged because a short source clip
@@ -441,6 +461,132 @@ class WanPipelineRunner(PipelineRunner):
         canvases, masks = _outpaint.build_canvas(frames, width, height, rect)
         return {"canvases": canvases, "masks": masks, "rect": rect,
                 "source_size": (src_w, src_h), "feather": int(feather)}
+
+    # ------------------------------------------------------------------
+    # Inpainting
+    # ------------------------------------------------------------------
+
+    # Wan's native 720p budget, 81-frame windows (what it was trained on).
+    INPAINT_LIMITS = dict(max_pixels=1280 * 720, min_pixels=832 * 480,
+                          token_budget=1280 * 720 * 81, min_window=17,
+                          max_window=81, overlap=5)
+    INPAINT_NEGATIVE = ("text, subtitles, captions, letters, words, watermark, logo, "
+                        "blurry, distorted, ghosting, flicker, low quality")
+
+    def _generate_inpaint(self, spec, source, prompt, output_path, model_type, entry,
+                          supports, pipe_defaults, seed, num_steps, cfg, negative_prompt,
+                          sigma_shift, switch_dit_boundary, tea_cache_thresh,
+                          tea_cache_model_id, lora, lora_multiplier, loras,
+                          progress_callback, vram_preset, start_time):
+        """Repaint the masked region of `source` with VACE, window by window.
+
+        The hole goes to VACE as grey in `vace_video` and white in
+        `vace_video_mask`. The grey matters: VACE splits its video into
+        `inactive` (outside the mask) and `reactive` (inside it), and a hole
+        left holding the original pixels hands the very thing being removed
+        to the reactive branch. Carried frames from the previous window go
+        in unmasked, so VACE continues from them.
+        """
+        from PIL import Image
+
+        if not source or not Path(source).exists():
+            raise ValueError("Inpainting needs the source clip (control_path)")
+        source = Path(source)
+        settings = video_inpaint.settings_from(spec)
+        c = self.get_constraints(entry)
+        limits = video_inpaint.ModelLimits(
+            grid=int(c.get("spatial_multiple", 16)),
+            frame_factor=int(c.get("frame_factor", 4)),
+            frame_remainder=int(c.get("frame_remainder", 1)),
+            **self.INPAINT_LIMITS)
+        plan, masks = video_inpaint.make_plan(source, settings, limits)
+        width, height = plan.size
+        # The fill must not bring text back, whatever else the negative says.
+        negative_prompt = ", ".join(filter(None, [self.INPAINT_NEGATIVE,
+                                                  (negative_prompt or "").strip()]))
+
+        self.log_generation_header("VACE INPAINT", model_type, entry, {
+            "prompt": prompt or "(none — fill to match the scene)",
+            "negative_prompt": negative_prompt,
+            "source": str(source),
+            "mask": " + ".join(filter(None, [
+                f"box {settings.rect}" if settings.rect else None,
+                str(settings.mask_path) if settings.mask_path else None])),
+            "plan": plan.describe(),
+            "dilate/blend/context": f"{settings.dilate}/{settings.blend}/{settings.context}px",
+            "steps": num_steps, "cfg_scale": cfg, "seed": seed,
+            "sigma_shift": sigma_shift, "switch_dit_boundary": switch_dit_boundary,
+            "attention": attention_backend(),
+            "lora": f"{lora} (α={lora_multiplier})" if lora else None,
+            "loras": [_lora_label(l) for l in (loras or [])],
+            "codec": settings.codec,
+        })
+
+        pipe = self.get_pipeline(model_type, vram_preset=vram_preset)
+        cache_key = self._cache_key(model_type, vram_preset)
+        self.apply_loras(pipe, cache_key, lora, lora_multiplier, loras)
+        timings = []
+
+        def window(w: video_inpaint.ModelWindow):
+            if progress_callback:
+                progress_callback(f"inpainting window {w.index + 1}/{w.count}", w.index, w.count)
+            kwargs = dict(prompt=prompt or "", seed=seed, num_inference_steps=num_steps,
+                          height=height, width=width, num_frames=len(w.frames),
+                          cfg_scale=cfg, denoising_strength=1.0, sigma_shift=sigma_shift,
+                          switch_DiT_boundary=switch_dit_boundary,
+                          vace_video=[video_inpaint.fill_hole(f, m, video_inpaint.VACE_GREY)
+                                      for f, m in zip(w.frames, w.masks)],
+                          vace_video_mask=[Image.fromarray(m).convert("RGB") for m in w.masks])
+            if "negative_prompt" in supports and negative_prompt:
+                kwargs["negative_prompt"] = negative_prompt
+            if tea_cache_thresh is not None:
+                kwargs["tea_cache_l1_thresh"] = tea_cache_thresh
+                kwargs["tea_cache_model_id"] = tea_cache_model_id
+            if "tiled" in supports and "tiled" not in pipe_defaults:
+                kwargs["tiled"] = True
+            kwargs.update(pipe_defaults)
+            t0 = time.perf_counter()
+            with torch.inference_mode():
+                video = pipe(**kwargs)
+            timings.append(time.perf_counter() - t0)
+            _log(self.log_prefix, f"  [timing] window {w.index + 1}: {timings[-1]:.1f}s")
+            return video
+
+        try:
+            stats = video_inpaint.run(
+                source, output_path, settings, plan, masks, window,
+                log=lambda m: _log(self.log_prefix, m))
+        except Exception as e:
+            _log(self.log_prefix, f"Inpaint failed: {e}", "error")
+            self.release_pipeline_vram(pipe)
+            raise
+        if timings:
+            record_timing(f"inpaint_window:{model_type}:{width}x{height}x{plan.windows[0].length}",
+                          sum(timings) / len(timings))
+
+        elapsed = time.time() - start_time
+        _log(self.log_prefix, f"Inpainted video saved: {output_path} ({elapsed:.1f}s)", "success")
+        if progress_callback:
+            progress_callback("complete", 1, 1)
+        x0, y0, x1, y1 = plan.box
+        return self.success_result(
+            output_path=output_path, latent_path=None, seed=seed, elapsed=elapsed,
+            params={
+                "prompt": prompt, "seed": seed, "steps": num_steps,
+                "size": f"{plan.info.width}x{plan.info.height}", "frames": plan.count,
+                "fps": round(plan.info.fps, 3), "cfg_scale": cfg,
+                "sigma_shift": sigma_shift, "switch_dit_boundary": switch_dit_boundary,
+                "inpaint": {
+                    "source": str(source), "rect": list(settings.rect) if settings.rect else None,
+                    "mask": str(settings.mask_path) if settings.mask_path else None,
+                    "start_frame": plan.start, "crop": [x0, y0, x1, y1],
+                    "model_size": list(plan.size), "window": plan.windows[0].length,
+                    "dilate": settings.dilate, "blend": settings.blend,
+                    "context": settings.context, **stats,
+                },
+            },
+            has_audio=plan.info.audio_codec is not None,
+        )
 
     # ------------------------------------------------------------------
     # TeaCache
