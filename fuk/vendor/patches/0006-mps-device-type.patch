@@ -1,5 +1,5 @@
 diff --git a/diffsynth/core/device/npu_compatible_device.py b/diffsynth/core/device/npu_compatible_device.py
-index b672f9c..bcc2fa5 100644
+index 74623dc9..53c96c70 100644
 --- a/diffsynth/core/device/npu_compatible_device.py
 +++ b/diffsynth/core/device/npu_compatible_device.py
 @@ -9,6 +9,9 @@ def is_torch_npu_available():

@@ -1,8 +1,8 @@
 diff --git a/diffsynth/pipelines/ltx2_audio_video.py b/diffsynth/pipelines/ltx2_audio_video.py
-index 61f24dc..3fec259 100644
+index bde99b51..91156a4c 100644
 --- a/diffsynth/pipelines/ltx2_audio_video.py
 +++ b/diffsynth/pipelines/ltx2_audio_video.py
-@@ -760,8 +760,13 @@ def model_fn_ltx2(
+@@ -761,8 +761,13 @@ def model_fn_ltx2(
          video_timesteps = denoise_mask_video * video_timesteps
  
      # Reference conditioning by appending the reference video or frame latents

@@ -357,7 +357,17 @@ class DiffSynthBackend:
         # warning on startup, which is cosmetic.
         for _var in ALLOC_CONF_VARS:
             os.environ.setdefault(_var, "expandable_segments:True")
-        
+
+        # One storage per tensor when DiffSynth's safetensors reader loads a
+        # checkpoint. Its default packs up to 1 GB of tensors into one slab and
+        # hands out views; copy.deepcopy of any one of them clones the whole slab.
+        # VRAM management deep-copies an offloaded layer for every forward that
+        # cannot be prepared on the GPU (AutoWrappedQuantizedModule.computation,
+        # the non-recurse cast_to), so on the low preset MiniMax-H3 Control (NF4)
+        # went from 3.9 to 13.1 s/step on DiffSynth 2.2.5. With 0: 3.9 s/step,
+        # warm loads unchanged, cold Wan 2.2 load 26 → 30 s (2.1.9: 40 s).
+        os.environ.setdefault("DIFFSYNTH_SAFETENSORS_IO_SEGMENT", "0")
+
         _log("BACKEND", f"Models base path: {models_root}")
         
         # Import DiffSynth pipelines (must happen after env setup)
@@ -374,6 +384,12 @@ class DiffSynthBackend:
         from diffsynth.pipelines.minimax_h3_audio_video import MiniMaxH3Pipeline, ModelConfig as MiniMaxH3ModelConfig
         from diffsynth.pipelines.krea2 import Krea2Pipeline, ModelConfig as Krea2ModelConfig
         from diffsynth.pipelines.qwen_video_edit import QwenVideoEditPipeline
+
+        # The reader reads its segment size once, at import. If anything
+        # imported diffsynth before the env var above was set, apply it here
+        # (materialize() looks the module global up on every call).
+        from diffsynth.core.vram import safetensors_io as _st_io
+        _st_io._MATERIALIZE_SEGMENT_BYTES = int(os.environ["DIFFSYNTH_SAFETENSORS_IO_SEGMENT"])
 
         # Store ModelConfig classes as instance attributes for use in other methods
         self.ModelConfig = ModelConfig
@@ -1281,6 +1297,11 @@ class DiffSynthBackend:
         import inspect as _inspect
         valid_params = _inspect.signature(PipelineCls.from_pretrained).parameters
         filtered_kwargs = {k: v for k, v in kwargs.items() if k in valid_params}
+        # Attention kernel for every DiffSynth pipeline (sage by default since
+        # upstream 2.2 dropped it from its automatic choice; see attention_impl).
+        from attention_impl import apply_attention_default, attention_backend
+        apply_attention_default()
+        _log("BACKEND", f"attention: {attention_backend(pipeline_name)}", "info")
         _t0 = time.perf_counter()
         pipeline = PipelineCls.from_pretrained(**filtered_kwargs)
         _load_s = time.perf_counter() - _t0

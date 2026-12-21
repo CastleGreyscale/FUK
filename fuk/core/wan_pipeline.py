@@ -12,13 +12,13 @@ VACE video data loading, tiled inference, dual-DiT boundary switching.
 
 from __future__ import annotations
 
-import os
 import time
 import torch
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Union
 
 from pipeline_base import PipelineRunner, _log, _lora_label
+from attention_impl import apply_attention_default, attention_backend
 from perf_monitor import record_timing
 import outpaint as _outpaint
 import video_inpaint
@@ -27,60 +27,15 @@ import video_inpaint
 ANIMATE_FACE_SIZE = 512
 
 
-def attention_backend() -> str:
-    """Report which attention kernel the Wan DiT blocks will actually use.
-
-    The Wan DiT's `flash_attention()` picks a backend purely from which
-    modules imported successfully, with no env override and no runtime log —
-    so a `pip install` alone is not evidence the new kernel is in play. This
-    reads the vendored module's own availability flags and mirrors its
-    priority chain (see `diffsynth/models/wan_video_dit.py`); if a vendor
-    bump reorders that chain, this needs to follow.
-
-    Read live rather than cached: `flash_attention()` re-reads these globals
-    on every call, so a benchmark that flips one to force an A/B must see
-    the change reflected here too.
-    """
-    try:
-        from diffsynth.models import wan_video_dit as _dit
-        if _dit.FLASH_ATTN_3_AVAILABLE:
-            return "flash-attn-3"
-        if _dit.FLASH_ATTN_2_AVAILABLE:
-            return "flash-attn-2"
-        if _dit.SAGE_ATTN_AVAILABLE:
-            return "sage-attn"
-        return "sdpa"
-    except Exception as e:  # noqa: BLE001 - diagnostics must never break generation
-        return f"unknown ({e})"
-
-
 def apply_attention_override() -> None:
-    """Make DIFFSYNTH_ATTENTION_IMPLEMENTATION reach the Wan DiT.
+    """Apply FUK's attention choice before a Wan run (see attention_impl).
 
-    The Wan DiT has its own availability flags and its own priority chain,
-    separate from `diffsynth/core/attention/attention.py` — and unlike that
-    module it reads no env var, so `--no-sage` alone leaves sage-attn running
-    here. Forcing the chain means clearing the flags for every kernel that
-    outranks the requested one; `flash_attention()` re-reads them per call, so
-    this takes effect on the next denoise regardless of import order.
-
-    Only the kernels FUK actually ships are honoured: 'torch'/'sdpa' clears
-    all three. A value naming a kernel that is not installed is left alone —
-    the chain falls through to whatever is available, and
-    `attention_backend()` reports what really ran.
+    Wan used to keep its own availability flags and kernel chain in
+    `wan_video_dit`; since DiffSynth 2.2 it goes through the same
+    `core.attention` dispatcher as every other pipeline, so this is now just
+    the shared default.
     """
-    impl = os.environ.get("DIFFSYNTH_ATTENTION_IMPLEMENTATION", "").lower()
-    if impl not in ("torch", "sdpa", "sage_attention"):
-        return
-    try:
-        from diffsynth.models import wan_video_dit as _dit
-        # Both flash-attn tiers outrank sage, so they clear either way.
-        _dit.FLASH_ATTN_3_AVAILABLE = False
-        _dit.FLASH_ATTN_2_AVAILABLE = False
-        if impl in ("torch", "sdpa"):
-            _dit.SAGE_ATTN_AVAILABLE = False
-    except Exception as e:  # noqa: BLE001 - never break generation over a perf knob
-        _log("wan", f"Could not apply attention override: {e}", "warning")
+    apply_attention_default()
 
 
 class WanPipelineRunner(PipelineRunner):

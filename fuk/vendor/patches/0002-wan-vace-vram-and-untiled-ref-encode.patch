@@ -1,8 +1,8 @@
 diff --git a/diffsynth/pipelines/wan_video.py b/diffsynth/pipelines/wan_video.py
-index e2ab76f..c5c09b2 100644
+index 9efff0d9..32c9ee4c 100644
 --- a/diffsynth/pipelines/wan_video.py
 +++ b/diffsynth/pipelines/wan_video.py
-@@ -700,13 +700,24 @@ class WanVideoUnit_VACE(PipelineUnit):
+@@ -710,13 +710,24 @@ class WanVideoUnit_VACE(PipelineUnit):
              
              inactive = vace_video * (1 - vace_video_mask) + 0 * vace_video_mask
              reactive = vace_video * vace_video_mask + 0 * (1 - vace_video_mask)
@@ -32,7 +32,7 @@ index e2ab76f..c5c09b2 100644
              if vace_reference_image is None:
                  pass
              else:
-@@ -719,13 +730,23 @@ class WanVideoUnit_VACE(PipelineUnit):
+@@ -729,13 +740,23 @@ class WanVideoUnit_VACE(PipelineUnit):
                  new_vace_ref_images = []
                  for j in range(f):
                      new_vace_ref_images.append(vace_reference_image[0, :, j:j+1])

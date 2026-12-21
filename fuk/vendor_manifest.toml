@@ -16,7 +16,7 @@
 
 [DiffSynth-Studio]
 url = "https://github.com/modelscope/DiffSynth-Studio.git"
-sha = "acf2ad29c65f436633f57beec1caaa1296760331"  # 2.1.9, 2026-10-09
+sha = "7388cfb3e3e097fad41a4c657b0c6774fad8d980"  # 2.2.5, 2026-12-17
 patches = "."
 package = true
 

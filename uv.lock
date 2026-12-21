@@ -559,6 +559,15 @@ wheels = [
 ]
 
 [[package]]
+name = "dahuffman"
+version = "0.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8b/71/a0733bd3a40213f42005bdc60a4fe066bb790100b89c56f47aadf74dc88c/dahuffman-0.4.2.tar.gz", hash = "sha256:e260e5279e4e4989bab325cc073db1810e914453e61d9210906fee57373e0130", size = 17183, upload-time = "2024-09-09T07:52:42.868Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/e7/b0beac9a3655219574d2b59cf71346f44d2d5064d9a2ab228ecb256d3069/dahuffman-0.4.2-py3-none-any.whl", hash = "sha256:37968b2102402206367298f62f5b11aa588d3d827ccdf52f475bfccaea2a1732", size = 18184, upload-time = "2024-09-09T07:52:40.098Z" },
+]
+
+[[package]]
 name = "dash"
 version = "4.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -663,6 +672,7 @@ source = { editable = "fuk/vendor/DiffSynth-Studio" }
 dependencies = [
     { name = "accelerate" },
     { name = "einops" },
+    { name = "entropack" },
     { name = "ftfy" },
     { name = "imageio", extra = ["ffmpeg"] },
     { name = "modelscope" },
@@ -691,8 +701,7 @@ requires-dist = [
     { name = "deepspeed", marker = "extra == 'all'" },
     { name = "deepspeed", marker = "extra == 'training'" },
     { name = "einops" },
-    { name = "entropack", extras = ["cuda13"], marker = "extra == 'all'" },
-    { name = "entropack", extras = ["cuda13"], marker = "extra == 'quant'" },
+    { name = "entropack", specifier = ">=0.1.7" },
     { name = "facexlib", marker = "extra == 'infiniteyou'" },
     { name = "ftfy" },
     { name = "imageio", extras = ["ffmpeg"] },
@@ -702,7 +711,7 @@ requires-dist = [
     { name = "modelscope" },
     { name = "pandas" },
     { name = "peft" },
-    { name = "pywt", marker = "extra == 'ses'" },
+    { name = "pywavelets", marker = "extra == 'ses'" },
     { name = "qwen-vl-utils", marker = "extra == 'nexusgen'" },
     { name = "safetensors" },
     { name = "swanlab", marker = "extra == 'all'" },
@@ -711,7 +720,7 @@ requires-dist = [
     { name = "tensorboard", marker = "extra == 'logger'" },
     { name = "tiktoken", marker = "extra == 'yue2'" },
     { name = "torch", specifier = ">=2.0.0" },
-    { name = "torch", marker = "extra == 'npu'", specifier = "==2.7.1+cpu" },
+    { name = "torch", marker = "extra == 'npu'", specifier = "==2.7.1+cpu", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "diffsynth", extra = "npu" } },
     { name = "torch", marker = "extra == 'npu-aarch64'", specifier = "==2.7.1" },
     { name = "torch-npu", marker = "extra == 'npu'", specifier = "==2.7.1" },
     { name = "torch-npu", marker = "extra == 'npu-aarch64'", specifier = "==2.7.1" },
@@ -722,7 +731,7 @@ requires-dist = [
     { name = "torchcodec", marker = "extra == 'all'" },
     { name = "torchcodec", marker = "extra == 'audio'" },
     { name = "torchvision" },
-    { name = "torchvision", marker = "extra == 'npu'", specifier = "==0.22.1+cpu" },
+    { name = "torchvision", marker = "extra == 'npu'", specifier = "==0.22.1+cpu", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "diffsynth", extra = "npu" } },
     { name = "torchvision", marker = "extra == 'npu-aarch64'", specifier = "==0.22.1" },
     { name = "transformers" },
     { name = "transformers", marker = "extra == 'nexusgen'", specifier = "==4.49.0" },
@@ -783,6 +792,22 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/2c/77/850bef8d72ffb9219f0b1aac23fbc1bf7d038ee6ea666f331fa273031aa2/einops-0.8.2.tar.gz", hash = "sha256:609da665570e5e265e27283aab09e7f279ade90c4f01bcfca111f3d3e13f2827", size = 56261, upload-time = "2026-01-26T04:13:17.638Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl", hash = "sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193", size = 65638, upload-time = "2026-01-26T04:13:18.546Z" },
+]
+
+[[package]]
+name = "entropack"
+version = "0.1.10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "dahuffman" },
+    { name = "numpy" },
+    { name = "torch", version = "2.13.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-3-fuk-cu126' and extra != 'extra-3-fuk-cu132') or (extra == 'extra-3-fuk-cu126' and extra == 'extra-3-fuk-cu132')" },
+    { name = "torch", version = "2.13.0+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "extra == 'extra-3-fuk-cu126'" },
+    { name = "torch", version = "2.13.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "extra == 'extra-3-fuk-cu132'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/04/65/d2ff2832c4debcc075bc7d368887e82778368bc9aa0fa0e4b585c9c3d8e3/entropack-0.1.10.tar.gz", hash = "sha256:4d0a182e5e90bac9ee433391b3f10376aeb6182c5545254dc27015531fe2fda9", size = 97698, upload-time = "2026-12-15T06:42:49.495Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6e/8e/9954540d299be19a3fc4265dad23a15013d57ef392d6b92856475daa6cb2/entropack-0.1.10-py3-none-any.whl", hash = "sha256:4b2e75358a8f63daae1202cd68c5e49768fed93bd41d53de977ae24e74ea9e11", size = 108176, upload-time = "2026-12-15T06:42:47.766Z" },
 ]
 
 [[package]]

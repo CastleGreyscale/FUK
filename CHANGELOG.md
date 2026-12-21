@@ -36,6 +36,14 @@ publishes the section for that version as the GitHub release notes.
   - **Video** runs Lotus frame by frame, then the same motion-aware temporal filter as before (the Temporal Smoothing setting).
   - **Weights** (about 4.1 GB) download on first use, or from the Models panel's new Lotus-D card, so a pod can prefetch them with `tool:lotus_normals`. Lotus runs in fp16 on the GPU: 3–5 GB of VRAM, under a second a frame on a 4090. fp16 matched fp32 to within 0.05° on average.
   - **Licence:** Apache-2.0 weights and code, on Stable Diffusion 2 (CreativeML Open RAIL++-M: commercial use allowed, with its use restrictions).
+- **DiffSynth-Studio 2.2.5** (was 2.1.9). Models load faster from disk and use less RAM.
+  - **Loading:** a first load from disk is about 1.3–1.4× faster (Wan 2.2 I2V 40 → 30 s, Qwen-Image-2.1 12 → 9 s on a 980 Pro). A reload of a model still in the OS file cache can take a few seconds longer (Wan 8 → 11 s).
+  - **RAM:** Wan with FP8 weights peaks about 18 GB lower while loading and generating.
+  - **Qwen fixes from upstream:** Qwen-Image-Edit results no longer depend on what ran before in the session, and Qwen-Image-2.1 no longer slows down over a long session.
+  - **Same output:** with the same seed, Qwen-Image-2.1, Qwen-Image-Edit, LTX-2.5 and Wan I2V render identically. Wan VACE with a control clip longer than the shot differs slightly, because the clip is now trimmed to the shot length.
+  - **Attention:** SageAttention stays the default. Upstream dropped it from its automatic choice, which would have quietly moved every model to slower PyTorch attention. Qwen-Image (including Edit, Control-Union and EliGen) and Krea 2 keep PyTorch attention, as before: Qwen-Image on SageAttention renders black frames. `fuk run --no-sage` and `--attention` work as before, and Wan's log now reports the kernel that really ran.
+  - **LoRA training** now ramps the learning rate up over the first 5 steps, so a new LoRA differs slightly from one trained on the same data before.
+  - **Installs** gain one small dependency, `entropack`.
 
 ## [0.1.6] - 2026-12-12
 
