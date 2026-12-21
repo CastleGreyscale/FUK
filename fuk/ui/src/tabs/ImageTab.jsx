@@ -227,7 +227,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     closeModal,
     reset: resetGeneration,
     setKeepModalOpen,
-  } = useGeneration();
+  } = useGeneration('image');
 
   // Saved seeds hook
   const savedSeedsHook = useSavedSeeds();

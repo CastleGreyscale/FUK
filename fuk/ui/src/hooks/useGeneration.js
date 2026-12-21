@@ -7,7 +7,27 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createProgressStream, cancelGeneration, getGenerationStatus } from '../utils/api';
 
-export function useGeneration() {
+// Tabs unmount when you switch away, taking this hook's state with them.
+// With a persistKey, the run a tab started is remembered in sessionStorage
+// and picked up again (modal, progress stream, result) when the tab remounts.
+function readStoredRun(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeStoredRun(key, run) {
+  try {
+    if (run) sessionStorage.setItem(key, JSON.stringify(run));
+    else sessionStorage.removeItem(key);
+  } catch (_) { /* storage unavailable: no reattach, nothing else lost */ }
+}
+
+export function useGeneration(persistKey = null) {
+  const storageKey = persistKey ? `fuk_generation_${persistKey}` : null;
   const [generating, setGenerating] = useState(false);
   const [generationId, setGenerationId] = useState(null);
   const [progress, setProgress] = useState(null);
@@ -32,6 +52,42 @@ export function useGeneration() {
   const [stopping, setStopping] = useState(null);
   // Generation ids whose completion the SSE stream already delivered
   const deliveredRef = useRef(new Set());
+  // Mirrors generationId for the async reattach check
+  const generationIdRef = useRef(null);
+  generationIdRef.current = generationId;
+
+  const forgetRun = useCallback((id) => {
+    if (!storageKey) return;
+    const stored = readStoredRun(storageKey);
+    if (stored && (!id || stored.id === id)) writeStoredRun(storageKey, null);
+  }, [storageKey]);
+
+  // Reattach to the run this tab started before it was unmounted. The SSE
+  // stream's first message is the run's current state, so a run that ended
+  // while the tab was away is delivered (result / error) as if it just did.
+  useEffect(() => {
+    if (!storageKey) return;
+    const stored = readStoredRun(storageKey);
+    if (!stored?.id) return;
+    let alive = true;
+    getGenerationStatus(stored.id)
+      .then(() => {
+        // Still mounted, and no new run started while we asked
+        if (!alive || !mountedRef.current || generationIdRef.current) return;
+        console.log('[useGeneration] Reattaching to', stored.id);
+        startTimeRef.current = stored.startedAt || Date.now();
+        lastLogLengthRef.current = 0;
+        setElapsedSeconds(Math.floor((Date.now() - startTimeRef.current) / 1000));
+        setGenerating(true);
+        setShowModal(true);
+        setGenerationId(stored.id);
+      })
+      .catch(() => {
+        // Server no longer knows it (restarted, or long gone)
+        if (alive) forgetRun(stored.id);
+      });
+    return () => { alive = false; };
+  }, [storageKey, forgetRun]);
   
   useEffect(() => {
     mountedRef.current = true;
@@ -99,6 +155,7 @@ export function useGeneration() {
             : 0;
           console.log('[useGeneration] Complete:', data, `(${finalElapsed}s)`);
           deliveredRef.current.add(generationId);
+          forgetRun(generationId);
           setElapsedSeconds(finalElapsed);  // Set final elapsed time
           setResult(data);
           setGenerating(false);
@@ -126,6 +183,8 @@ export function useGeneration() {
           // stop() owns the outcome of a run it is tearing down.
           if (stopModeRef.current && errorMsg === 'Generation cancelled') return;
           console.log('[useGeneration] Error:', errorMsg);
+          // A dropped stream doesn't mean the run ended: keep it to reattach
+          if (errorMsg !== 'Connection lost') forgetRun(generationId);
           setError(errorMsg);
           setGenerating(false);
           // Keep modal open on error
@@ -143,12 +202,13 @@ export function useGeneration() {
         eventSource.close();
       }
     };
-  }, [generationId]);
+  }, [generationId, forgetRun]);
 
   const startGeneration = useCallback((id) => {
     console.log('[useGeneration] Starting generation:', id);
     startTimeRef.current = Date.now();  // Set start time using ref
     lastLogLengthRef.current = 0;  // Reset log length tracker
+    if (storageKey) writeStoredRun(storageKey, { id, startedAt: startTimeRef.current });
     setGenerating(true);
     setProgress(null);
     setResult(null);
@@ -157,7 +217,7 @@ export function useGeneration() {
     setConsoleLog([]);
     setShowModal(true);  // Open modal when generation starts
     setGenerationId(id);
-  }, []);
+  }, [storageKey]);
 
   const cancel = useCallback(async () => {
     if (!generationId) return;
@@ -165,6 +225,7 @@ export function useGeneration() {
     console.log('[useGeneration] Cancelling:', generationId);
     try {
       await cancelGeneration(generationId);
+      forgetRun(generationId);
       setGenerating(false);
       setProgress(null);
       setGenerationId(null);
@@ -173,7 +234,7 @@ export function useGeneration() {
     } catch (err) {
       console.error('Cancel failed:', err);
     }
-  }, [generationId]);
+  }, [generationId, forgetRun]);
 
   /**
    * Stop the current run and wait until the server has fully torn it down
@@ -208,6 +269,7 @@ export function useGeneration() {
     }
 
     stopModeRef.current = null;
+    if (final) forgetRun(id);
     if (!mountedRef.current) return;
     setStopping(null);
     if (startTimeRef.current) {
@@ -237,7 +299,7 @@ export function useGeneration() {
     } else {
       setError('Generation cancelled');
     }
-  }, [generationId]);
+  }, [generationId, forgetRun]);
 
   const closeModal = useCallback(() => {
     setShowModal(false);

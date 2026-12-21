@@ -397,7 +397,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     closeModal,
     reset: resetGeneration,
     setKeepModalOpen,
-  } = useGeneration();
+  } = useGeneration('video');
 
   // Saved seeds hook
   const savedSeedsHook = useSavedSeeds();
