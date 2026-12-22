@@ -26,6 +26,9 @@ _MAX_SAMPLES = 40      # rolling window per metric
 _MIN_BASELINE = 3      # prior samples needed before judging
 _WARN_RATIO = 1.5      # slower than 1.5x the median -> warn
 _WARN_FLOOR_S = 1.0    # ...and at least 1s over the median (kills noise)
+# No real load or denoise step is this fast. Anything under it came from a
+# stand-in model (tests, dev scripts) and would drag the median towards zero.
+_MIN_SAMPLE_S = 0.01
 
 _lock = threading.Lock()
 
@@ -56,10 +59,13 @@ def _median(values):
 def record_timing(metric: str, seconds: float, context: str = "") -> None:
     """Record one timing sample and warn if it's far off the recent median."""
     try:
+        if not float(seconds) >= _MIN_SAMPLE_S:  # also drops NaN
+            return
         with _lock:
             data = _load()
             samples = data.get(metric, [])
-            prior = [s["v"] for s in samples]
+            # Older files can hold stand-in samples from before the floor.
+            prior = [s["v"] for s in samples if s["v"] >= _MIN_SAMPLE_S]
             entry = {"t": datetime.now().isoformat(timespec="seconds"),
                      "v": round(float(seconds), 3)}
             if context:
@@ -70,7 +76,7 @@ def record_timing(metric: str, seconds: float, context: str = "") -> None:
 
         if len(prior) >= _MIN_BASELINE:
             base = _median(prior)
-            if seconds > base * _WARN_RATIO and seconds > base + _WARN_FLOOR_S:
+            if base > 0 and seconds > base * _WARN_RATIO and seconds > base + _WARN_FLOOR_S:
                 print(
                     f"\033[93m⚠ [PERF] {metric}: {seconds:.1f}s — {seconds / base:.1f}x "
                     f"slower than typical ({base:.1f}s median of last {len(prior)}). "
