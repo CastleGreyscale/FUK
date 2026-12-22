@@ -26,6 +26,7 @@ publishes the section for that version as the GitHub release notes.
   - **Prompt:** describe what belongs in the masked area, not the edit. With "remove subtitles", LTX painted a licence plate full of letters into a grille. Leave Mood off as well.
 
 ### Fixed
+- **MiniMax-H3 crashed at FP8 precision**, the video default, with "mat2 is on cpu". H3's NF4 checkpoints wrap each block layer in DiffSynth's quantized offload wrapper, and FP8 compute was replacing the wrapper's forward, which is what moves the layer to the GPU. FP8 now hooks the 4-bit layer inside instead: it dequantizes the weight and runs the FP8 matmul. H3 Control at FP8 runs about 5% faster than bf16 (3.65 vs 3.85 s/step on a 4090) and looks the same (36.9 dB). Any other linear with a forward of its own is now left in bf16 rather than hooked.
 - **Inpaint from a PhotoCraft selection masked the whole canvas** on PhotoCraft 0.24. Duplicated documents no longer keep the selection, so the bridge now loads it into its scratch copy.
 
 ### Changed
