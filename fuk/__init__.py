@@ -1,6 +1,6 @@
 """FUK: Framework for Unified Kreation"""
 
-__version__ = "0.1.7"
+__version__ = "0.1.8"
 
 
 def _vendored_cuss_on_path() -> None:

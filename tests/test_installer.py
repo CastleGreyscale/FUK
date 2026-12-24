@@ -307,3 +307,26 @@ def test_opened_projects_are_shared_with_dammit(iso):
     for i in range(MAX_PROJECTS + 3):
         publish_project_cache(iso / f"p{i}" / "cache")
     assert len(config.get("apps.fuk.project_cache_dirs")) == MAX_PROJECTS
+
+
+def test_update_reads_a_record_with_a_bom(tmp_path, monkeypatch):
+    """install.ps1 up to 0.1.7 wrote .cuss-install.json with Windows
+    PowerShell 5.1's `Set-Content -Encoding UTF8`, which starts it with a BOM;
+    `fuk update` must still read those installs' records."""
+    import argparse
+    import json as _json
+
+    from fuk.cli import update
+
+    marker = tmp_path / ".cuss-install.json"
+    marker.write_bytes(b"\xef\xbb\xbf" + _json.dumps({
+        "app": "fuk", "version": "0.0.1", "install_root": str(tmp_path),
+        "cuda_extra": "cu132", "installer_url": "https://example.invalid/install.sh",
+    }).encode())
+    monkeypatch.setattr(update, "MARKER", marker)
+    calls = []
+    monkeypatch.setattr(update.sys, "platform", "linux")
+    monkeypatch.setattr(update.subprocess, "call", lambda cmd, env: calls.append(env) or 0)
+    assert update.cmd_update(argparse.Namespace(target=None)) == 0
+    assert calls and calls[0]["CUSS_INSTALL_ROOT"] == str(tmp_path)
+    assert calls[0]["FUK_CUDA"] == "cu132"

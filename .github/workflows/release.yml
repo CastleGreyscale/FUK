@@ -73,6 +73,10 @@ jobs:
           $env:FUK_ARCHIVE_URL = "$PWD\release\fuk.zip"
           ./release/install.ps1
           "$env:LOCALAPPDATA\cuss\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          # The install record must have no BOM: `update` in older releases can't read one.
+          $rec = Get-ChildItem "$env:LOCALAPPDATA\cuss\apps\fuk\versions\*\.cuss-install.json" | Select-Object -First 1
+          $b = [IO.File]::ReadAllBytes($rec.FullName)
+          if ($b[0] -eq 0xEF) { throw "$($rec.FullName) starts with a BOM" }
 
       - name: Setup + doctor
         # pwsh on both: Git Bash can't run the Windows launcher (fuk.cmd) as `fuk`.

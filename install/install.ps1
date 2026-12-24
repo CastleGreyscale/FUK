@@ -124,7 +124,11 @@ try {
 Ok 'Environment ready'
 
 @{ app = 'fuk'; version = $Version; install_root = $Root; cuda_extra = $Cuda; installer_url = $InstallerUrl } |
-    ConvertTo-Json -Compress | Set-Content -Encoding UTF8 (Join-Path $Dest '.cuss-install.json')
+    ConvertTo-Json -Compress | ForEach-Object {
+        # No BOM (Set-Content -Encoding UTF8 adds one in Windows PowerShell 5.1,
+        # and older `update` commands can't read it). WriteAllText's default is BOM-less.
+        [IO.File]::WriteAllText((Join-Path $Dest '.cuss-install.json'), $_)
+    }
 
 # -- Launcher, PATH, Start Menu -----------------------------------------------
 New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
