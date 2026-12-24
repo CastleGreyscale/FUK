@@ -5,6 +5,8 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-24
+
 ### Added
 - **Generate from inside PhotoCraft.** A Blender-style loop for the PhotoCraft bridge: you can stay in PhotoCraft from prompt to result.
   - **Pop-out panel:** a narrow FUK window beside PhotoCraft, opened from the PhotoCraft card. It has the prompt, negative, model, seed, steps/CFG, input mode, Generate, Quick Preview, Cancel and Save to History. The settings are the open shot's, in the same per-model slot the Image tab uses, and the Image tab's active model isn't changed.
