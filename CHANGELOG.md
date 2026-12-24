@@ -5,6 +5,9 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+- **`fuk update` failed on Windows** with "Unexpected UTF-8 BOM". The Windows installer saved the install record with a byte-order mark, which `update` couldn't read. The installer now saves it without one, and `update` reads either. Installs from earlier releases: run the installer one-liner again instead of `fuk update`.
+
 ## [0.1.7] - 2026-12-24
 
 ### Added

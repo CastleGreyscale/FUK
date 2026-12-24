@@ -41,7 +41,9 @@ def cmd_update(args) -> int:
                  "https://fuk-ai.io")
         return 1
 
-    info = json.loads(MARKER.read_text(encoding="utf-8"))
+    # utf-8-sig: install.ps1 up to FUK 0.1.7 / DAMMIT 0.1.4 wrote the record with
+    # Windows PowerShell 5.1's `Set-Content -Encoding UTF8`, which adds a BOM.
+    info = json.loads(MARKER.read_text(encoding="utf-8-sig"))
     env = os.environ.copy()
     env["CUSS_INSTALL_ROOT"] = info["install_root"]
     if info.get("cuda_extra"):
