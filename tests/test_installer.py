@@ -180,6 +180,19 @@ def test_install_ps1_is_ascii():
     assert not bad, f"non-ASCII bytes in install.ps1 at offsets {bad[:5]}"
 
 
+def test_windows_launcher_template():
+    """install.ps1 fills install/launcher.cmd in from the release; both it and
+    check_python.ps1 run under cp1252 Windows tools, and the app has to run on
+    the last line so the launcher's exit code is the app's."""
+    for name in ("launcher.cmd", "check_python.ps1"):
+        data = (REPO / "install" / name).read_bytes()
+        assert all(b < 128 for b in data), f"non-ASCII bytes in install/{name}"
+    lines = (REPO / "install" / "launcher.cmd").read_text().strip().splitlines()
+    assert lines[-1] == '"@DEST@\\.venv\\Scripts\\python.exe" -m @MODULE@.cli %*'
+    assert "check_python.ps1" in lines[-2] and "exit /b 1" in lines[-2]
+    assert "'install\\launcher.cmd'" in (REPO / "install" / "install.ps1").read_text()
+
+
 def test_shipped_templates_are_clean():
     """Templates ship to every user: no personal paths, and every model starts
     disabled (users enable what they download). install/sync_templates.py

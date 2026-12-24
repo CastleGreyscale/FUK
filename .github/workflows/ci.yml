@@ -58,6 +58,34 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then extras="$extras --extra sage"; fi
           uv sync --frozen $extras
 
+      - name: "Windows launcher: exit codes, Python repair, broken-Python message"
+        # The launcher the installer writes (install/launcher.cmd), pointed at
+        # this checkout's .venv. Runners have no Smart App Control, so the
+        # repair is exercised with -Force and the failure path with a missing
+        # python.exe; 'x' on stdin answers the launcher's pause.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cmd = Join-Path $env:RUNNER_TEMP 'fuk.cmd'
+          $t = (Get-Content -Raw install/launcher.cmd).Replace('@DEST@', $PWD.Path).Replace('@APP@', 'FUK').Replace('@MODULE@', 'fuk')
+          Set-Content -Encoding ASCII -NoNewline -Path $cmd -Value ($t -replace "`r?`n", "`r`n")
+          & $cmd --version
+          if ($LASTEXITCODE -ne 0) { throw "launcher --version: exit $LASTEXITCODE" }
+          & $cmd no-such-command 2>$null
+          if ($LASTEXITCODE -ne 2) { throw "launcher must pass the app's exit code through (want 2, got $LASTEXITCODE)" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File install/check_python.ps1 -Venv .venv -App FUK -Force
+          if ($LASTEXITCODE -ne 0) { throw "check_python -Force: exit $LASTEXITCODE" }
+          & $cmd --version
+          if ($LASTEXITCODE -ne 0) { throw "launcher after the rewrite: exit $LASTEXITCODE" }
+          Move-Item .venv/Scripts/python.exe .venv/Scripts/python.exe.away
+          try {
+            $out = 'x' | & $cmd --version 2>&1 | Out-String
+            $rc = $LASTEXITCODE
+          } finally { Move-Item .venv/Scripts/python.exe.away .venv/Scripts/python.exe }
+          Write-Host $out
+          if ($rc -ne 1) { throw "launcher with no Python: want exit 1, got $rc" }
+          if ($out -notmatch "still won't start") { throw 'launcher with no Python: no explanation printed' }
+
       - name: Lint (installer code)
         # BLE001/S110: broad catches in doctor/setup are deliberate — a check or
         # an optional download must never take the installer down.
