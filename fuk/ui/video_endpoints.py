@@ -208,6 +208,14 @@ def setup_video_routes(
     
     video_processor = VideoProcessor()
 
+    def _cancel_check(generation_id):
+        """A task's cancel flag, for backends that run a subprocess: POST
+        /api/cancel only marks the job record."""
+        def cancelled() -> bool:
+            gen = (active_generations or {}).get(generation_id or "")
+            return bool(gen) and gen.get("status") == "cancelled"
+        return cancelled
+
     def _record_gen_dir(generation_id, gen_dir) -> None:
         """Publish a task's output directory on its job record (pod runs pull it)."""
         gen = (active_generations or {}).get(generation_id or "")
@@ -358,6 +366,7 @@ def setup_video_routes(
             memory_mode=request.memory_mode,
             temporal_overlap=request.temporal_overlap,
             motion_protection=request.motion_protection,
+            cancelled=_cancel_check(request.generation_id),
         )
         elapsed = time.time() - start_time
 
@@ -928,6 +937,7 @@ def setup_video_routes(
                 high_quality=request.high_quality,
                 memory_mode=request.memory_mode,
                 progress_callback=progress_callback,
+                cancelled=_cancel_check(request.generation_id),
             )
             elapsed = time.time() - start_time
 
