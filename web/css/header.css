@@ -33,12 +33,13 @@
     transition: color .15s ease, background-color .15s ease;
 }
 .site-header .nav-links a:hover { color: #f4f4f6; background: rgba(255, 255, 255, .05); }
-.site-header .nav-links a[aria-current="page"] { color: #f4f4f6; background: rgba(129, 32, 214, .16); }
+.site-header .nav-links a[aria-current="page"] { color: #f4f4f6; background: rgba(119, 51, 150, .24); }
 
 /* ---------------------------------------------------------------- Sisters
-   Same component as dammit-ai.io's header, with the colours swapped: the dot,
-   logo tile and hover text are the sister's teal, not FUK's purple. */
-.site-header .sisters { position: relative; }
+   Same component as dammit-ai.io's and wtf-ai.io's headers: each sister's
+   dot, tile glow and hover text are its own brand colour (cuss
+   docs/cuss_colors.md), not FUK's purple. */
+.site-header .sisters { position: relative; flex-shrink: 0; }
 .site-header .sisters-btn {
     display: inline-flex; align-items: center; gap: .35rem;
     font: inherit; font-size: .9rem; line-height: 1.6; color: #a1a1ab; cursor: pointer;
@@ -47,8 +48,8 @@
     transition: color .15s ease, border-color .15s ease, background-color .15s ease;
 }
 .site-header .sisters-btn::before {          /* one dot per sibling, in its own colour */
-    content: ""; width: 7px; height: 7px; border-radius: 50%;
-    background: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, .2);
+    content: ""; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; margin-right: 10px;
+    background: #27bca8; box-shadow: 10px 0 0 #f7772b;
 }
 .site-header .sisters-btn svg { width: 14px; height: 14px; transition: transform .2s ease; }
 .site-header .sisters-btn:hover,
@@ -58,7 +59,7 @@
 .site-header .sisters-menu {
     display: none;
     position: absolute; top: 100%; right: 0; padding-top: 10px;   /* hover bridge */
-    width: min(340px, calc(100vw - 2rem));
+    width: min(360px, calc(100vw - 2rem));
 }
 .site-header .sisters.open .sisters-menu { display: block; }
 @media (hover: hover) { .site-header .sisters:hover .sisters-menu { display: block; } }
@@ -78,20 +79,23 @@
     padding: .9rem; text-decoration: none; color: #a1a1ab;
     transition: background-color .15s ease;
 }
+.site-header .sister + .sister { border-top: 1px solid #1c1c22; }
 .site-header .sister:hover { background: rgba(255, 255, 255, .035); }
 .site-header .sister-logo {
     width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center;
-    background: #0f172a; box-shadow: 0 8px 24px -8px rgba(45, 212, 191, .45);
 }
+.site-header .sister.dammit .sister-logo { box-shadow: 0 8px 24px -8px rgba(39, 188, 168, .5); }
+.site-header .sister.wtf .sister-logo { box-shadow: 0 8px 24px -8px rgba(247, 119, 43, .45); }
 .site-header .sister-logo img { width: 44px; height: 44px; border-radius: 10px; }
 .site-header .sister b { display: block; color: #f4f4f6; font-size: .95rem; line-height: 1.3; }
-.site-header .sister small { display: block; font-size: .75rem; color: #5eead4; line-height: 1.4; }
+.site-header .sister small { display: block; font-size: .75rem; line-height: 1.4; }
+.site-header .sister.dammit small, .site-header .sister.dammit:hover .sister-url { color: #2dd4bf; }
+.site-header .sister.wtf small, .site-header .sister.wtf:hover .sister-url { color: #fb923c; }
 .site-header .sister em { display: block; margin-top: .35rem; font-style: normal; font-size: .82rem; line-height: 1.5; }
 .site-header .sister-url {
     font: 500 .72rem/1 ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace; color: #6c6c77;
     white-space: nowrap; padding-top: .2rem;
 }
-.site-header .sister:hover .sister-url { color: #5eead4; }
 
 .site-header .nav-icons { display: flex; gap: .25rem; align-items: center; }
 .site-header .nav-icons a {
@@ -106,13 +110,13 @@
     display: inline-flex; align-items: center;
     padding: .55rem .9rem; border-radius: 8px;
     font-size: .85rem; font-weight: 600; line-height: 1; color: #fff; text-decoration: none; white-space: nowrap;
-    background: #8120d6;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .08) inset, 0 8px 30px -8px rgba(129, 32, 214, .35);
+    background: #773396;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .08) inset, 0 8px 30px -8px rgba(119, 51, 150, .45);
 }
-.site-header .nav-icons a.nav-cta:hover { background: #9a3cf0; }
+.site-header .nav-icons a.nav-cta:hover { background: #8b3fae; }
 
 .site-header a:focus-visible,
-.site-header button:focus-visible { outline: 2px solid #b98bff; outline-offset: 2px; }
+.site-header button:focus-visible { outline: 2px solid #c084fc; outline-offset: 2px; }
 
 @media (max-width: 860px) {
     .site-header .nav-links { display: none; }
