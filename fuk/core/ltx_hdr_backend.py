@@ -73,7 +73,13 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .seedvr2_backend import ALLOC_CONF_VARS, _free_vram_for_seedvr2, _models_root
+from .seedvr2_backend import (
+    ALLOC_CONF_VARS,
+    Cancelled,
+    _free_vram_for_seedvr2,
+    _models_root,
+    watch_cancel,
+)
 from core import device as accel
 
 _CORE_DIR = Path(__file__).resolve().parent
@@ -360,9 +366,10 @@ def _build_command(input_path: Path, keep_frames: int, output_path: Path, rung: 
 
 
 def _run_once(cmd: List[str], rung_label: str, progress_callback: Optional[Callable],
-              progress_base: float, progress_span: float, timeout: int) -> Dict[str, Any]:
+              progress_base: float, progress_span: float, timeout: int,
+              cancelled: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
     """
-    Run one attempt. Returns {"code", "tail", "timed_out", "result"}.
+    Run one attempt. Returns {"code", "tail", "timed_out", "result", "cancelled"}.
 
     Never raises on a failed run; the caller decides whether a non-zero exit is
     an OOM worth escalating or a real error worth reporting.
@@ -373,6 +380,7 @@ def _run_once(cmd: List[str], rung_label: str, progress_callback: Optional[Calla
     process = None
     code = 1
     phase = None
+    cancel = {"hit": False}
 
     # Upstream logs one line per phase; the denoise loop is a tqdm bar, which
     # text-mode pipes split on its carriage returns into one line per step.
@@ -441,6 +449,7 @@ def _run_once(cmd: List[str], rung_label: str, progress_callback: Optional[Calla
         watchdog.daemon = True
         watchdog.start()
         threading.Thread(target=_heartbeat, daemon=True, name="ltx-hdr-heartbeat").start()
+        cancel = watch_cancel(process, cancelled, stop_heartbeat, "LTX-HDR")
 
         try:
             for line in process.stdout:
@@ -484,7 +493,7 @@ def _run_once(cmd: List[str], rung_label: str, progress_callback: Optional[Calla
             process.kill()
 
     return {"code": code, "tail": tail, "timed_out": timed_out, "result": result,
-            "phase": phase}
+            "phase": phase, "cancelled": cancel["hit"]}
 
 
 def _is_oom(tail: List[str]) -> bool:
@@ -554,6 +563,7 @@ def convert_to_hdr(
     memory_mode: str = "auto",
     progress_callback: Optional[Callable] = None,
     timeout: int = 7200,
+    cancelled: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
     Convert an SDR video or still to HDR with the LTX-2.5 SDR-To-HDR IC-LoRA.
@@ -671,10 +681,14 @@ def convert_to_hdr(
             cmd = _build_command(padded, frames, output_path, rung, exr_colorspace, seed,
                                  keyframes, keyframe_strength, high_quality, still_outputs)
             span = 0.87 / len(rungs)
+            if cancelled is not None and cancelled():
+                raise Cancelled("Cancelled")
             last = _run_once(cmd, label, progress_callback,
                              progress_base=0.08 + span * index, progress_span=span,
-                             timeout=timeout)
+                             timeout=timeout, cancelled=cancelled)
 
+            if last["cancelled"]:
+                raise Cancelled("Cancelled")
             if last["timed_out"]:
                 raise RuntimeError(
                     f"SDR -> HDR timed out after {timeout}s. Long or large plates "

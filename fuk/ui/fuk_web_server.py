@@ -34,6 +34,7 @@ if str(ROOT_DIR.parent) not in sys.path:
 
 # Config, UI data, outputs and cache resolve through fuk.paths (env →
 # cuss.toml → legacy in-repo folder → platform default). See cuss/paths.py.
+from fuk import __version__ as FUK_VERSION
 from fuk.paths import CONFIG_DIR, DATA_DIR, OUTPUTS_DIR, CACHE_DIR as _CACHE_DIR, ensure_dirs
 ensure_dirs()
 
@@ -501,6 +502,7 @@ app.add_middleware(
 # load models onto it: either side would run out of memory, usually the
 # training run, hours in.
 import gpu_lease
+from task_runner import run_tracked
 from fastapi.responses import JSONResponse
 
 
@@ -874,6 +876,9 @@ class GenerationStatus(BaseModel):
     outputs: Dict[str, str]
     error: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
+    # A /api/task/start task's answer once complete (output paths and all),
+    # so another app can poll this instead of reading the progress stream.
+    result: Optional[Dict[str, Any]] = None
 
 # ============================================================================
 # Progress Tracking
@@ -2026,7 +2031,8 @@ async def get_status(generation_id: str):
         phase=gen.get("phase", "unknown"),
         outputs=gen.get("outputs", {}),
         error=gen.get("error"),
-        metadata=gen.get("request")
+        metadata=gen.get("request"),
+        result=gen.get("result"),
     )
 
 @app.get("/api/status")
@@ -2331,9 +2337,12 @@ async def get_models():
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint"""
+    """Health check endpoint. `app` and `fuk_version` tell another CUSS app
+    (WTF, DAMMIT) what answered on this port; `version` is the old API mark."""
     return {
         "status": "healthy",
+        "app": "fuk",
+        "fuk_version": FUK_VERSION,
         "version": "1.3",
         "features": [
             "verbose_logging",
@@ -4435,44 +4444,14 @@ async def start_task(request: TaskRequest, background_tasks: BackgroundTasks):
 # ---------------------------------------------------------------------------
 
 async def _run_generic_task(generation_id: str, task_type: str, payload: dict):
-    """Execute any task with full stdout/stderr capture."""
-
+    """Execute any task with full stdout/stderr capture. The record's end
+    state, cancel included, is task_runner's."""
     set_current_generation(generation_id)
     capture = _OutputCapture()
     capture.start()
-
     try:
-        active_generations[generation_id].update({
-            "status": "running",
-            "phase": "processing",
-            "updated_at": datetime.now().isoformat(),
-        })
-
-        result = await _dispatch_task(task_type, payload, generation_id)
-
-        active_generations[generation_id].update({
-            "status": "complete",
-            "phase": "complete",
-            "progress": 1.0,
-            "result": result,
-            "updated_at": datetime.now().isoformat(),
-            "completed_at": datetime.now().isoformat(),
-        })
-
-    except HTTPException as exc:
-        active_generations[generation_id].update({
-            "status": "failed",
-            "error": exc.detail,
-            "updated_at": datetime.now().isoformat(),
-        })
-    except Exception as exc:
-        import traceback
-        traceback.print_exc()
-        active_generations[generation_id].update({
-            "status": "failed",
-            "error": str(exc),
-            "updated_at": datetime.now().isoformat(),
-        })
+        await run_tracked(active_generations[generation_id],
+                          lambda: _dispatch_task(task_type, payload, generation_id))
     finally:
         capture.stop()
         clear_current_generation()

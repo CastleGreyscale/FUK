@@ -627,6 +627,41 @@ def _build_command(
     return cmd
 
 
+class Cancelled(RuntimeError):
+    """The job was cancelled, and its subprocess killed."""
+
+
+def watch_cancel(process, cancelled: Optional[Callable[[], bool]],
+                 stop: threading.Event, label: str) -> Dict[str, bool]:
+    """Kill `process` once `cancelled()` says so (checked twice a second until
+    `stop` is set). The returned dict's "hit" says whether it did.
+
+    The job record's cancel flag is all a cancel sets (POST /api/cancel); the
+    diffusion loops poll it per step, but a subprocess never sees it, so a
+    cancelled conversion used to run to the end."""
+    flag = {"hit": False}
+    if cancelled is None:
+        return flag
+
+    def _watch() -> None:
+        while not stop.wait(0.5):
+            try:
+                hit = bool(cancelled())
+            except Exception:
+                hit = False
+            if hit:
+                flag["hit"] = True
+                print(f"[{label}] cancelled — terminating", flush=True)
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                return
+
+    threading.Thread(target=_watch, daemon=True, name=f"{label}-cancel").start()
+    return flag
+
+
 def _run_once(
     cmd: List[str],
     rung_label: str,
@@ -634,9 +669,11 @@ def _run_once(
     progress_base: float,
     progress_span: float,
     timeout: int,
+    cancelled: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
-    Run one attempt. Returns {"code", "tail", "timed_out", "peak_vram_gb"}.
+    Run one attempt. Returns {"code", "tail", "timed_out", "peak_vram_gb",
+    "cancelled"}.
 
     Never raises on a failed run — the caller decides whether a non-zero exit is
     an OOM worth escalating or a real error worth reporting.
@@ -699,6 +736,8 @@ def _run_once(
         watchdog = threading.Timer(timeout, _kill_on_timeout)
         watchdog.daemon = True
         watchdog.start()
+        stop_watch = threading.Event()
+        cancel = watch_cancel(process, cancelled, stop_watch, "SeedVR2")
 
         try:
             for line in process.stdout:
@@ -753,11 +792,13 @@ def _run_once(
             code = process.wait()
         finally:
             watchdog.cancel()
+            stop_watch.set()
     finally:
         if process and process.poll() is None:
             process.kill()
 
-    return {"code": code, "tail": tail, "timed_out": timed_out, "peak_vram_gb": peak_vram}
+    return {"code": code, "tail": tail, "timed_out": timed_out, "peak_vram_gb": peak_vram,
+            "cancelled": cancel["hit"]}
 
 
 # Markers the engine/torch actually emit on exhaustion. `torch.OutOfMemoryError`
@@ -796,6 +837,7 @@ def upscale_video(
     motion_protection: float = 0.7,
     progress_callback: Optional[Callable] = None,
     timeout: int = 7200,
+    cancelled: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
     Restore and upscale a video with SeedVR2.
@@ -957,12 +999,16 @@ def upscale_video(
         # Give each attempt a slice of the bar so an escalation doesn't appear
         # to run the progress backwards.
         span = 0.94 / len(rungs)
+        if cancelled is not None and cancelled():
+            raise Cancelled("Cancelled")
         last = _run_once(
             cmd, label, progress_callback,
             progress_base=0.03 + span * index, progress_span=span,
-            timeout=timeout,
+            timeout=timeout, cancelled=cancelled,
         )
 
+        if last["cancelled"]:
+            raise Cancelled("Cancelled")
         if last["timed_out"]:
             raise RuntimeError(
                 f"SeedVR2 timed out after {timeout}s.\n"

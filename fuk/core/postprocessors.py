@@ -1026,6 +1026,7 @@ class PostProcessorManager:
         temporal_overlap: int = -1,
         motion_protection: float = 0.7,
         progress_callback: Optional[Callable] = None,
+        cancelled: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, Any]:
         """
         Restore and upscale a whole video sequence.
@@ -1059,6 +1060,7 @@ class PostProcessorManager:
             temporal_overlap=temporal_overlap,
             motion_protection=motion_protection,
             progress_callback=progress_callback,
+            cancelled=cancelled,
         )
     
     def get_capabilities(self) -> Dict[str, Any]:
