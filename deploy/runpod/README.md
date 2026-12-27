@@ -61,7 +61,7 @@ who has a proxy URL can reach it. That matters for client footage.
    | Setting | Value |
    |---|---|
    | Image | `ghcr.io/castlegreyscale/fuk-runpod:latest` |
-   | Container disk | 40 GB *(the image unpacks to ~21GB)* |
+   | Container disk | 40 GB *(the image unpacks to ~16GB)* |
    | Volume mount path | `/workspace` |
    | Expose TCP ports | `22` |
    | Expose HTTP ports | *(none)* |
