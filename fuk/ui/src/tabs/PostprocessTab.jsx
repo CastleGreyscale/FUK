@@ -14,8 +14,7 @@ import { Enhance, Loader2, CheckCircle, Camera, Film, AlertCircle } from '../com
 import MediaUploader, { isVideoFile } from '../components/MediaUploader';
 import HdrStats from '../components/HdrStats';
 import ZoomableImage from '../components/ZoomableImage';
-import GenerationModal from '../components/GenerationModal';
-import { useGeneration } from '../hooks/useGeneration';
+import { useRuns, useRunResult } from '../hooks/useRuns';
 import { startTask } from '../utils/api';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePod } from '../hooks/usePod';
@@ -103,22 +102,24 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
   const [capabilities, setCapabilities] = useState(null);
   const [localError, setLocalError] = useState(null);
 
-  const {
-    generating,
-    progress,
-    result: genResult,
-    error: genError,
-    elapsedSeconds,
-    consoleLog,
-    showModal,
-    startGeneration,
-    cancel,
-    closeModal,
-    reset: resetGeneration,
-  } = useGeneration();
+  // One run per slot (useRuns); this tab drives the one its next job would use.
+  // Only videos and SDR -> HDR can go to the pod (see podCapable below).
+  const { postprocess: runs } = useRuns();
+  const podJob = runOnPod && !!pod.connected
+    && (activeProcess === 'hdr' || (activeProcess === 'upscale' && isVideoFile(sourceInput)));
+  const run = podJob ? runs.pod : runs.local;
+  // This tab's picture shows a run only while its source is still loaded.
+  const generating = run.generating && run.meta?.source === sourceInput;
+  const { progress, elapsedSeconds } = run;
 
-  const error = genError || localError;
-  
+  const error = (run.meta?.source === sourceInput && run.error) || localError;
+
+  const startRun = (taskType, payload) => run.start({
+    payloads: [payload],
+    submit: (body) => startTask(taskType, body, { remote: podJob }),
+    meta: { type: taskType, source: sourceInput, shot: project?.currentFilename || null },
+  });
+
   // Track input dimensions for proper aspect ratio
   const [inputDimensions, setInputDimensions] = useState({ width: 16, height: 9 });
   const [outputDimensions, setOutputDimensions] = useState({ width: 16, height: 9 });
@@ -381,10 +382,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
         };
       }
 
-      // Only video upscales go to the pod; still images stay local.
-      const remote = isVideo && runOnPod && !!pod.connected;
-      const data = await startTask(taskType, payload, { remote });
-      startGeneration(data.generation_id);
+      await startRun(taskType, payload);
     } catch (err) {
       console.error('[PostProcess] Upscale error:', err);
       setLocalError(err.message);
@@ -401,13 +399,12 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
     setResult(null);
 
     try {
-      const data = await startTask('interpolate', {
+      await startRun('interpolate', {
         source_path: sourceInput,
         source_fps: settings.sourceFramerate,
         target_fps: settings.targetFramerate,
         model: settings.interpolationMethod,
       });
-      startGeneration(data.generation_id);
     } catch (err) {
       console.error('[PostProcess] Interpolate error:', err);
       setLocalError(err.message);
@@ -425,15 +422,14 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
 
     try {
       // Stills go through the same task; the backend tells them apart.
-      const data = await startTask('hdr_video', {
+      await startRun('hdr_video', {
         source_path: sourceInput,
         exr_colorspace: settings.hdrExrColorspace,
         keyframes: settings.hdrKeyframes,
         high_quality: settings.hdrHighQuality,
         memory_mode: settings.hdrMemoryMode,
         seed: settings.hdrSeed,
-      }, { remote: runOnPod && !!pod.connected });
-      startGeneration(data.generation_id);
+      });
     } catch (err) {
       console.error('[PostProcess] HDR error:', err);
       setLocalError(err.message);
@@ -450,13 +446,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
     }
   };
 
-  const handleCancel = () => {
-    cancel();
-  };
-
   // Bridge: extract tab-specific result from task completion
-  useEffect(() => {
-    if (!genResult || genResult.status !== 'complete' || !genResult.result) return;
+  const onRunResult = (genResult) => {
+    if (genResult.status !== 'complete' || !genResult.result) return;
 
     const data = genResult.result;
     console.log('[PostProcess] Task complete:', data);
@@ -519,17 +511,13 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
 
     setResult(newResult);
     saveResultToLastState(newResult);
+  };
+  // Held back while another source is loaded: the comparison would be wrong.
+  const sameSource = (meta) => meta.source === sourceInput;
+  useRunResult(runs.local, project?.currentFilename, onRunResult, sameSource);
+  useRunResult(runs.pod, project?.currentFilename, onRunResult, sameSource);
 
-    window.dispatchEvent(new CustomEvent('fuk-generation-complete', {
-      detail: {
-        type: activeProcess,
-        result: data,
-        elapsed: elapsedSeconds,
-      }
-    }));
-  }, [genResult]);
-
-  const canProcess = sourceInput && !generating && (activeProcess !== 'hdr'
+  const canProcess = sourceInput && !run.generating && (activeProcess !== 'hdr'
     || (!isFloatSource && (hdrAvailable || (runOnPod && !!pod.connected))));
   // Jobs that can run on the pod: SDR→HDR (video or still) and video upscales
   // (SeedVR2 above all). hdrAvailable reflects *this* machine; the pod fetches
@@ -734,7 +722,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
             <MediaUploader
               media={sourceInput ? [{ path: sourceInput }] : []}
               onMediaChange={handleSourceChange}
-              disabled={generating}
               accept={activeProcess === 'upscale' || activeProcess === 'hdr' ? 'all' : 'videos'}
               initialDir={project?.projectState?.lastState?.lastUploadDir}
               onDirectorySelected={(dir) => project?.updateLastState?.({ lastUploadDir: dir })}
@@ -768,7 +755,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.videoOutputMode}
                   onChange={(e) => updateSettings({ videoOutputMode: e.target.value })}
-                  disabled={generating}
                 >
                   <option value="mp4">MP4 Video</option>
                   <option value="sequence">Image Sequence</option>
@@ -879,7 +865,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.videoUpscaleMethod}
                   onChange={(e) => updateSettings({ videoUpscaleMethod: e.target.value })}
-                  disabled={generating}
                 >
                   <option value="seedvr2" disabled={!seedvr2Available}>
                     SeedVR2 — temporal{seedvr2Available ? ' (Recommended)' : ' (unavailable)'}
@@ -915,7 +900,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                         className="fuk-radio"
                         checked={settings.videoUpscaleFactor === factor}
                         onChange={() => updateSettings({ videoUpscaleFactor: factor })}
-                        disabled={generating}
                       />
                       <span className="fuk-radio-label">{factor}x</span>
                     </label>
@@ -931,7 +915,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                       className="fuk-select"
                       value={settings.seedvr2Variant}
                       onChange={(e) => updateSettings({ seedvr2Variant: e.target.value })}
-                      disabled={generating}
                     >
                       <option value="seedvr2_7b_fp8">7B fp8 — best quality, slowest</option>
                       <option value="seedvr2_7b_sharp_fp8">7B Sharp fp8 — more detail</option>
@@ -947,7 +930,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                       className="fuk-select"
                       value={settings.seedvr2FrameWindow}
                       onChange={(e) => updateSettings({ seedvr2FrameWindow: Number(e.target.value) })}
-                      disabled={generating}
                     >
                       {/* 4n+1 only — the VAE compresses time 4x plus a key frame */}
                       {[5, 9, 13, 17, 21].map(n => (
@@ -969,7 +951,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                       className="fuk-select"
                       value={settings.seedvr2TemporalOverlap}
                       onChange={(e) => updateSettings({ seedvr2TemporalOverlap: Number(e.target.value) })}
-                      disabled={generating}
                     >
                       <option value={-1}>Auto — scale to frame window</option>
                       <option value={0}>Off — fastest, visible seams</option>
@@ -992,7 +973,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                       className="fuk-select"
                       value={settings.seedvr2ResolutionCap}
                       onChange={(e) => updateSettings({ seedvr2ResolutionCap: Number(e.target.value) })}
-                      disabled={generating}
                     >
                       <option value={1280}>1280px</option>
                       <option value={1920}>1920px (HD)</option>
@@ -1008,7 +988,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                       className="fuk-select"
                       value={settings.seedvr2MotionProtection}
                       onChange={(e) => updateSettings({ seedvr2MotionProtection: Number(e.target.value) })}
-                      disabled={generating}
                     >
                       <option value={0}>Off — full restoration</option>
                       <option value={0.4}>0.4 — light</option>
@@ -1030,7 +1009,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                       className="fuk-select"
                       value={settings.seedvr2MemoryMode}
                       onChange={(e) => updateSettings({ seedvr2MemoryMode: e.target.value })}
-                      disabled={generating}
                     >
                       <option value="auto">Auto — retry lower on OOM</option>
                       <option value="0">Balanced</option>
@@ -1060,7 +1038,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.upscaleMethod}
                   onChange={(e) => updateSettings({ upscaleMethod: e.target.value })}
-                  disabled={generating}
                 >
                   <option value="realesrgan">Real-ESRGAN (Recommended)</option>
                   <option value="lanczos">Lanczos (Fast, No AI)</option>
@@ -1077,7 +1054,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                         className="fuk-radio"
                         checked={settings.upscaleFactor === factor}
                         onChange={() => updateSettings({ upscaleFactor: factor })}
-                        disabled={generating}
                       />
                       <span className="fuk-radio-label">{factor}x</span>
                     </label>
@@ -1102,7 +1078,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.interpolationMethod}
                   onChange={(e) => updateSettings({ interpolationMethod: e.target.value })}
-                  disabled={generating}
                 >
                   <option value="film">FILM (Recommended)</option>
                 </select>
@@ -1114,7 +1089,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.sourceFramerate}
                   onChange={(e) => updateSettings({ sourceFramerate: parseInt(e.target.value) })}
-                  disabled={generating}
                 >
                   <option value="8">8 fps</option>
                   <option value="12">12 fps</option>
@@ -1129,7 +1103,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.targetFramerate}
                   onChange={(e) => updateSettings({ targetFramerate: parseInt(e.target.value) })}
-                  disabled={generating}
                 >
                   <option value="24">24 fps (Film)</option>
                   <option value="30">30 fps (Video)</option>
@@ -1179,7 +1152,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.hdrExrColorspace}
                   onChange={(e) => updateSettings({ hdrExrColorspace: e.target.value })}
-                  disabled={generating}
                 >
                   <option value="acescg">ACEScg — scene-linear (Recommended)</option>
                   <option value="srgb_linear">Linear Rec.709 / sRGB</option>
@@ -1207,7 +1179,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.hdrKeyframes ? 'on' : 'off'}
                   onChange={(e) => updateSettings({ hdrKeyframes: e.target.value === 'on' })}
-                  disabled={generating}
                 >
                   <option value="on">On — 0.95 (trained default)</option>
                   <option value="off">Off — plain IC-LoRA</option>
@@ -1225,7 +1196,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.hdrHighQuality ? 'high' : 'standard'}
                   onChange={(e) => updateSettings({ hdrHighQuality: e.target.value === 'high' })}
-                  disabled={generating}
                 >
                   <option value="standard">Standard</option>
                   <option value="high">High — 2x frames internally, ~2x time</option>
@@ -1244,7 +1214,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
                   className="fuk-select"
                   value={settings.hdrMemoryMode}
                   onChange={(e) => updateSettings({ hdrMemoryMode: e.target.value })}
-                  disabled={generating}
                 >
                   <option value="auto">Auto — resident if it fits, else offload</option>
                   <option value="resident">Resident FP8 — needs a 32GB+ card</option>
@@ -1273,11 +1242,9 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
       <Footer
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        generating={generating}
-        progress={progress}
-        elapsedSeconds={elapsedSeconds}
+        generating={run.generating}
         onGenerate={handleProcess}
-        onCancel={cancel}
+        onCancel={run.cancel}
         canGenerate={canProcess}
         podToggle={podCapable
           ? { checked: runOnPod, onChange: setRunOnPod, connected: !!pod.connected }
@@ -1286,17 +1253,6 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
           : activeProcess === 'hdr' ? 'Convert to HDR' : 'Interpolate'}
         generatingLabel={activeProcess === 'upscale' ? (isVideo ? 'Upscaling Video...' : 'Upscaling...')
           : activeProcess === 'hdr' ? 'Converting to HDR...' : 'Interpolating...'}
-      />
-      <GenerationModal
-        isOpen={showModal}
-        type={activeProcess}
-        generating={generating}
-        progress={progress}
-        elapsedSeconds={elapsedSeconds}
-        consoleLog={consoleLog}
-        error={genError}
-        onCancel={cancel}
-        onClose={closeModal}
       />
     </>
   );

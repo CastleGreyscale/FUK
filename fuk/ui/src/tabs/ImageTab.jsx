@@ -10,12 +10,11 @@ import { Camera, CheckCircle, X, Pipeline, FolderOpen } from '../../src/componen
 import MediaUploader from '../components/MediaUploader';
 import ZoomableImage from '../components/ZoomableImage';
 import SeedControl from '../components/SeedControl';
-import GenerationModal from '../components/GenerationModal';
 import MaskPainter from '../components/MaskPainter';
 import PhotoCraftButton from '../components/PhotoCraftButton';
 import PhotoCraftCard from '../components/PhotoCraftCard';
 import { pullEligenFromPhotoCraft, sendToPhotoCraft } from '../utils/photocraftApi';
-import { useGeneration } from '../hooks/useGeneration';
+import { useRuns, useRunResult } from '../hooks/useRuns';
 // [LAYER STACK DISABLED]
 // import LayerStackPanel from '../components/LayerStackPanel';
 // import { initStack } from '../utils/layerStackApi';
@@ -211,33 +210,17 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     }
   }, [project?.isProjectLoaded, project?.updateTabState, setFormData, setLocalFormData]);
 
-  // Generation state
-  const {
-    generating,
-    generationId,
-    progress,
-    result,
-    error,
-    elapsedSeconds,
-    consoleLog,
-    showModal,
-    startGeneration,
-    stop,
-    stopping,
-    closeModal,
-    reset: resetGeneration,
-    setKeepModalOpen,
-  } = useGeneration('image');
+  // The run lives above the tabs (useRuns): it goes on when you switch away.
+  const { image: { local: run }, popup } = useRuns();
+  const [result, setResult] = useState(null);     // the last one, with its elapsed time
 
   // Saved seeds hook
   const savedSeedsHook = useSavedSeeds();
 
-  // Reset generation result when switching project files
+  // A result belongs to its shot
   useEffect(() => {
-    if (project?.currentFilename) {
-      resetGeneration();
-    }
-  }, [project?.currentFilename, resetGeneration]);
+    setResult(null);
+  }, [project?.currentFilename]);
 
   // Get saved preview from project or use generation result
   const previewImage = useMemo(() => {
@@ -274,8 +257,9 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
   }, [formData.aspectRatio, formData.width, formData.height, aspectRatios, setFormData]);
 
   // Update last state and seed when generation completes
-  useEffect(() => {
-    if (result?.outputs?.png) {
+  useRunResult(run, project?.currentFilename, (result, meta) => {
+    if (result.outputs?.png) {
+      setResult({ ...result, elapsed: meta.elapsed });
       // Clear any metadata-dropped preview so the new result is shown
       setDroppedPreview(null);
       setMetaLoadedFrom(null);
@@ -297,7 +281,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
         setStackData(result.stack);
       }
     }
-  }, [result, project?.updateLastState, setFormData]);
+  });
 
   // Determine the seed to use based on mode
   const getEffectiveSeed = useCallback(() => {
@@ -319,12 +303,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
   }, [formData.seedMode, formData.seed, formData.lastUsedSeed]);
 
   // --- Batch generation ---
-  const batchQueueRef = useRef(null);
-  const [batchProgress, setBatchProgress] = useState(null); // { current, total }
-  // Snapshot of the run the modal is showing (outlives the queue, so the
-  // finished batch stays on screen), and each finished item in order.
-  const [batchRun, setBatchRun] = useState({ total: 1, livePreview: false });
-  const [batchResults, setBatchResults] = useState([]); // [{ url, seed }]
   // Live diffusion preview — a per-browser preference, off by default.
   const [livePreview, setLivePreview] = useLocalStorage('fuk_image_live_preview', false);
 
@@ -352,60 +330,10 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
     return Array.from({ length: count }, () => startSeed);
   }, []);
 
-  // Image-tab cancel waits for the server to finish tearing the run down, so a
-  // new Generate can't overlap it on the shared pipeline.
-  const cancel = useCallback(() => stop('cancel'), [stop]);
-  const skip = useCallback(() => stop('skip'), [stop]);
-
-  // Chain next generation when previous completes (or is skipped)
-  useEffect(() => {
-    if (!result || result.error) return;
-    if (result.skipped) {
-      // Holds its slot so later items keep their positions.
-      setBatchResults(prev => [...prev, { skipped: true }]);
-    } else if (result.outputs?.png) {
-      setBatchResults(prev => [...prev, { url: result.outputs.png, seed: result.seed_used ?? null }]);
-    }
-    if (!batchQueueRef.current) return;
-
-    const queue = batchQueueRef.current;
-    queue.index += 1;
-
-    if (queue.index >= queue.seeds.length) {
-      batchQueueRef.current = null;
-      setBatchProgress(null);
-      // Leave the modal open (keepModalOpen stays true) so the finished batch
-      // can be reviewed; the next single run resets it.
-      return;
-    }
-
-    const nextSeed = queue.seeds[queue.index];
-    setBatchProgress({ current: queue.index + 1, total: queue.seeds.length });
-    setKeepModalOpen(true); // keep modal open between items
-
-    startImageGeneration({ ...queue.basePayload, seed: nextSeed })
-      .then(data => startGeneration(data.generation_id))
-      .catch(err => {
-        console.error('Batch generation failed:', err);
-        batchQueueRef.current = null;
-        setBatchProgress(null);
-        setKeepModalOpen(false);
-      });
-  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // A failed or cancelled item ends the batch; what finished stays visible.
-  useEffect(() => {
-    if (!error || !batchQueueRef.current) return;
-    batchQueueRef.current = null;
-    setBatchProgress(null);
-  }, [error]);
-
   const handleGenerate = async () => {
     const dims = calculateDimensions(formData.aspectRatio, formData.width, aspectRatios);
     const effectiveSeed = getEffectiveSeed();
     const count = formData.batchCount || 1;
-    setBatchResults([]);
-    setBatchRun({ total: count, livePreview: !!livePreview });
     
     const basePayload = {
       ...formData,
@@ -440,42 +368,33 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
       // layer_name: stackId ? (formData.prompt?.slice(0, 40) || 'edit') : null,
     };
 
-    // Build seed queue for batch
-    if (count > 1) {
-      const seeds = buildBatchSeeds(formData.seedMode, effectiveSeed, count);
-      batchQueueRef.current = { seeds, index: 0, basePayload };
-      setBatchProgress({ current: 1, total: count });
-      setKeepModalOpen(true);
-      basePayload.seed = seeds[0];
-    } else {
-      batchQueueRef.current = null;
-      setBatchProgress(null);
-      setKeepModalOpen(false);
-      basePayload.seed = effectiveSeed;
+    const seeds = count > 1
+      ? buildBatchSeeds(formData.seedMode, effectiveSeed, count)
+      : [effectiveSeed];
+
+    try {
+      await run.start({
+        payloads: seeds.map(seed => ({ ...basePayload, seed })),
+        submit: startImageGeneration,
+        meta: { type: 'image', shot: project?.currentFilename || null, livePreview: !!livePreview },
+      });
+    } catch (err) {
+      console.error('Generation failed:', err);
+      alert(err.message || 'Failed to start generation');
+      return;
     }
-    
-    console.log('Generation payload:', basePayload);
-    console.log(`Seed mode: ${formData.seedMode}, batch: ${count}, using seed: ${basePayload.seed}`);
-    
+
     setFormData(prev => ({
       ...prev,
       lastUsedSeed: effectiveSeed,
       seed: prev.seedMode === SEED_MODES.INCREMENT ? effectiveSeed : prev.seed,
     }));
-    
-    try {
-      const data = await startImageGeneration(basePayload);
-      startGeneration(data.generation_id);
-    } catch (err) {
-      console.error('Generation failed:', err);
-      batchQueueRef.current = null;
-      setBatchProgress(null);
-      alert('Failed to start generation');
-    }
   };
 
   // Keyboard shortcut event listeners (dispatched by useKeyboardShortcuts in App)
   const generateRef = useRef(handleGenerate);
+  // The popup on screen takes Shift+Esc for its own job (JobPopup).
+  const cancel = () => { if (!popup) run.cancel(); };
   const cancelRef = useRef(cancel);
   const seedModeRef = useRef(formData.seedMode);
   useEffect(() => { generateRef.current = handleGenerate; }, [handleGenerate]);
@@ -784,7 +703,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                       <span>Complete</span>
                       <span className="fuk-status-complete">
                         <CheckCircle className="fuk-icon--sm" />
-                        {formatTime(elapsedSeconds)}
+                        {formatTime(result.elapsed ?? 0)}
                       </span>
                     </>
                   )}
@@ -826,7 +745,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
               ? { ...prev, ...keyOrPatch }
               : { ...prev, [keyOrPatch]: value }
           ))}
-          disabled={generating}
           model={formData.model}
           modelPipeline={getSelectedModel(formData.model)?.pipeline}
           loras={effectiveLoras}
@@ -840,7 +758,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
         <div className="fuk-settings-grid">
           <PhotoCraftCard
             active={activeTab === 'image'}
-            disabled={generating}
             onEligen={handlePhotoCraftEligen}
           />
 
@@ -878,7 +795,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                         }));
                       }
                     }}
-                    disabled={generating}
                   >
                     <Pipeline className="fuk-icon--md" />
                     Use as Control Image
@@ -904,13 +820,11 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                   <MediaUploader
                     images={formData.control_image_paths}
                     onImagesChange={handleImagesChange}
-                    disabled={generating}
                     initialDir={project?.projectState?.lastState?.lastUploadDir}
                     onDirectorySelected={(dir) => project?.updateLastState?.({ lastUploadDir: dir })}
                   />
                   <PhotoCraftButton
                     mode="image"
-                    disabled={generating}
                     onPulled={(url) => setFormData(prev => (
                       prev.control_image_paths.includes(url)
                         ? prev
@@ -952,7 +866,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                         type="checkbox"
                         className="fuk-checkbox"
                         checked={formData.control_refine_drop_lora ?? true}
-                        disabled={generating}
                         onChange={(e) => setFormData({...formData, control_refine_drop_lora: e.target.checked})}
                       />
                       <div>
@@ -967,7 +880,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                         type="checkbox"
                         className="fuk-checkbox"
                         checked={formData.control_defer_loras ?? false}
-                        disabled={generating}
                         onChange={(e) => setFormData({...formData, control_defer_loras: e.target.checked})}
                       />
                       <div>
@@ -1064,13 +976,11 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                       value={formData.eligen_source || ''}
                       onChange={(e) => setFormData({...formData, eligen_source: e.target.value})}
                       placeholder="/path/to/masks/ or .psd / .ora file"
-                      disabled={generating}
                     />
                   </div>
                   <div className="fuk-input-inline fuk-mt-2">
                     <button
                       className="fuk-btn fuk-btn-secondary fuk-btn-full"
-                      disabled={generating}
                       onClick={async () => {
                         try {
                           const data = await browseDirectory({ title: 'Select EliGen Masks Folder' });
@@ -1084,7 +994,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                     </button>
                     <button
                       className="fuk-btn fuk-btn-secondary fuk-btn-full"
-                      disabled={generating}
                       onClick={async () => {
                         try {
                           const data = await browseFiles({
@@ -1105,7 +1014,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                   <button
                     type="button"
                     className="fuk-btn fuk-btn-secondary fuk-btn-full fuk-mt-2"
-                    disabled={generating || eligenPullState === 'Pulling…'}
+                    disabled={eligenPullState === 'Pulling…'}
                     onClick={pullEligenHere}
                     title="Layers named @<prompt> in the active PhotoCraft document become entities"
                   >
@@ -1169,7 +1078,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                   <MediaUploader
                     images={formData.inpaint_image_path ? [formData.inpaint_image_path] : []}
                     onImagesChange={handleInpaintImageChange}
-                    disabled={generating}
                     multiple={false}
                     accept="images"
                     detectSequences={false}
@@ -1177,7 +1085,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                     initialDir={project?.projectState?.lastState?.lastUploadDir}
                     onDirectorySelected={(dir) => project?.updateLastState?.({ lastUploadDir: dir })}
                   />
-                  <PhotoCraftButton mode="inpaint" disabled={generating} onPulled={handlePhotoCraftInpaint} />
+                  <PhotoCraftButton mode="inpaint" onPulled={handlePhotoCraftInpaint} />
                 </div>
 
                 {formData.inpaint_image_path && (
@@ -1187,7 +1095,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                       <MediaUploader
                         images={formData.inpaint_mask_path ? [formData.inpaint_mask_path] : []}
                         onImagesChange={handleInpaintMaskChange}
-                        disabled={generating}
                         multiple={false}
                         accept="images"
                         detectSequences={false}
@@ -1199,11 +1106,10 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                         type="button"
                         className="fuk-btn fuk-btn-secondary fuk-btn-full fuk-mt-2"
                         onClick={() => setMaskPainterOpen(true)}
-                        disabled={generating}
                       >
                         {formData.inpaint_mask_path ? 'Edit Mask' : 'Paint Mask'}
                       </button>
-                      <PhotoCraftButton mode="mask" disabled={generating} onPulled={handlePhotoCraftMask} />
+                      <PhotoCraftButton mode="mask" onPulled={handlePhotoCraftMask} />
                     </div>
 
                     <div className="fuk-form-group-compact fuk-mt-2">
@@ -1238,7 +1144,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                           type="checkbox"
                           className="fuk-checkbox"
                           checked={formData.inpaint_preserve ?? true}
-                          disabled={generating}
                           onChange={(e) => setFormData({...formData, inpaint_preserve: e.target.checked})}
                         />
                         <div>
@@ -1505,7 +1410,6 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
               onSaveSeed={(seed, note, prompt) => savedSeedsHook.saveSeed(formData.model, seed, note, prompt)}
               onRemoveSeed={savedSeedsHook.removeSeed}
               onSelectSavedSeed={(seed) => setFormData({...formData, seed})}
-              disabled={generating}
             />
           </div>
 
@@ -1583,7 +1487,7 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
                           <button
                             className="fuk-btn fuk-btn-secondary"
                             onClick={handleApplyAlign16}
-                            disabled={alignLoading || generating}
+                            disabled={alignLoading}
                           >
                             {alignLoading ? 'Padding...' : `Pad to ${roundUp16(sourceImageDims.w)}×${roundUp16(sourceImageDims.h)}`}
                           </button>
@@ -1618,35 +1522,15 @@ export default function ImageTab({ config, activeTab, setActiveTab, project }) {
       <Footer
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        generating={generating}
-        progress={progress}
-        elapsedSeconds={elapsedSeconds}
+        generating={run.generating}
         onGenerate={handleGenerate}
-        onCancel={cancel}
+        onCancel={run.cancel}
         canGenerate={!!formData.prompt}
         generateLabel="Generate Image"
-        generatingLabel={batchProgress ? `Generating ${batchProgress.current}/${batchProgress.total}...` : 'Generating...'}
+        generatingLabel={run.batch.total > 1 ? `Generating ${run.batch.index + 1}/${run.batch.total}...` : 'Generating...'}
         batchCount={formData.batchCount}
         onBatchCountChange={(val) => setFormData(prev => ({ ...prev, batchCount: val }))}
         previewToggle={{ checked: livePreview, onChange: setLivePreview }}
-      />
-
-      {/* Generation Modal */}
-      <GenerationModal
-        isOpen={showModal}
-        type="image"
-        generating={generating}
-        progress={progress}
-        elapsedSeconds={elapsedSeconds}
-        consoleLog={consoleLog}
-        error={error}
-        onCancel={cancel}
-        onSkip={skip}
-        stopping={stopping}
-        onClose={closeModal}
-        batchTotal={batchRun.total}
-        results={batchResults}
-        livePreview={batchRun.livePreview}
       />
 
       {maskPainterOpen && formData.inpaint_image_path && (

@@ -3,6 +3,22 @@
  */
 
 import { API_URL } from './constants';
+import { noteStarted } from './jobRegistry';
+
+/**
+ * Reply to a job start. A refusal keeps the server's reason ("The pod is busy:
+ * ...") and its status, 409 meaning the slot is taken.
+ */
+async function readJobStart(res, what) {
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const detail = typeof body.detail === 'string' ? body.detail : `${what} failed: ${res.statusText}`;
+    throw Object.assign(new Error(detail), { status: res.status });
+  }
+  const data = await res.json();
+  noteStarted(data.generation_id);
+  return data;
+}
 
 /**
  * Fetch config from backend
@@ -33,11 +49,7 @@ export async function startImageGeneration(payload) {
     body: JSON.stringify(payload)
   });
   
-  if (!res.ok) {
-    throw new Error(`Generation failed: ${res.statusText}`);
-  }
-  
-  return res.json();
+  return readJobStart(res, 'Generation');
 }
 
 /**
@@ -50,11 +62,7 @@ export async function startVideoGeneration(payload) {
     body: JSON.stringify(payload)
   });
   
-  if (!res.ok) {
-    throw new Error(`Generation failed: ${res.statusText}`);
-  }
-  
-  return res.json();
+  return readJobStart(res, 'Generation');
 }
 
 /**
@@ -73,12 +81,7 @@ export async function startTask(taskType, payload, { remote = false } = {}) {
     body: JSON.stringify({ task_type: taskType, payload, remote })
   });
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || `Task start failed: ${res.statusText}`);
-  }
-
-  return res.json();
+  return readJobStart(res, 'Task start');
 }
 
 /**

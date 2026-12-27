@@ -62,6 +62,7 @@ export default function PreprocessTab({ config, activeTab, setActiveTab, project
     elapsedSeconds,
     consoleLog,
     showModal,
+    generationId,
     startGeneration,
     cancel,
     closeModal,
@@ -831,6 +832,7 @@ export default function PreprocessTab({ config, activeTab, setActiveTab, project
       {/* Generation Modal with console output */}
       <GenerationModal
         isOpen={showModal}
+        jobId={generationId}
         type="preprocess"
         generating={generating}
         progress={progress}

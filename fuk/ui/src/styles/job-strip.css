@@ -1,0 +1,170 @@
+/* Running jobs above the footer, and the messages when they end. */
+
+.fuk-job-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-lg);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: var(--font-size-sm);
+}
+
+.fuk-job-list {
+  flex: 1;
+  min-width: 0;
+}
+
+.fuk-job {
+  display: flex;
+  align-items: center;
+}
+
+.fuk-job.is-stopping {
+  opacity: 0.55;
+}
+
+/* Fixed columns, so the two rows line up and nothing jumps as numbers change. */
+.fuk-job-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 3.2rem minmax(7rem, 14rem) minmax(4rem, 1fr) 4.5rem minmax(6rem, 2fr) 2.6rem 4rem;
+  align-items: center;
+  gap: var(--spacing-md);
+  height: 22px;
+  padding: 0 var(--spacing-sm);
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fuk-job-open:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.fuk-job-open:disabled {
+  cursor: default;
+}
+
+.fuk-job-slot--pod {
+  color: var(--color-info-400);
+}
+
+.fuk-job-slot--local {
+  color: var(--color-accent-light);
+}
+
+.fuk-job-label,
+.fuk-job-phase {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fuk-job-phase {
+  color: var(--color-text-secondary);
+}
+
+.fuk-job-steps,
+.fuk-job-percent,
+.fuk-job-time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.fuk-job-bar {
+  height: 4px;
+  background: var(--color-well);
+  overflow: hidden;
+}
+
+.fuk-job-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 0.3s linear;
+}
+
+.fuk-job-x,
+.fuk-job-sound {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.fuk-job-x:hover:not(:disabled),
+.fuk-job-sound:hover {
+  color: var(--color-text);
+}
+
+.fuk-job-x svg,
+.fuk-job-sound svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Above the generation popup (1000): the other job can end while one is open. */
+.fuk-job-alerts {
+  position: fixed;
+  top: var(--spacing-lg);
+  right: var(--spacing-lg);
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  width: 320px;
+}
+
+.fuk-job-alert {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-border-light);
+  border-left: 3px solid var(--color-success-500);
+  background: var(--color-surface-2);
+  font-size: var(--font-size-sm);
+}
+
+.fuk-job-alert.is-failed {
+  border-left-color: var(--color-error-500);
+}
+
+.fuk-job-alert-head,
+.fuk-job-alert-foot {
+  display: flex;
+  align-items: center;
+}
+
+.fuk-job-alert-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.fuk-job-alert-detail {
+  max-height: 6rem;
+  overflow-y: auto;
+  margin: var(--spacing-xs) 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fuk-job-alert-shot {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}

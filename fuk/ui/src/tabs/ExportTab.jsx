@@ -212,6 +212,7 @@ const {
     elapsedSeconds: elapsedTime,
     consoleLog,
     showModal,
+    generationId,
     startGeneration,
     cancel,
     closeModal,
@@ -919,6 +920,7 @@ const {
       />
       <GenerationModal
         isOpen={showModal}
+        jobId={generationId}
         type="export"
         generating={exporting}
         progress={progress}

@@ -174,6 +174,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
     elapsedSeconds: elapsedTime,
     consoleLog,
     showModal,
+    generationId,
     startGeneration,
     cancel,
     closeModal,
@@ -1069,6 +1070,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
       />
       <GenerationModal
         isOpen={showModal}
+        jobId={generationId}
         type="layers"
         generating={processing}
         progress={progress}
