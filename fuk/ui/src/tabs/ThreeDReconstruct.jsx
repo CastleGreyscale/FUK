@@ -152,7 +152,7 @@ export default function ThreeDReconstruct({ config, project }) {
 
   const {
     generating, progress, result: genResult, error: genError,
-    elapsedSeconds, consoleLog, showModal, startGeneration, cancel, closeModal,
+    elapsedSeconds, consoleLog, showModal, generationId, startGeneration, cancel, closeModal,
   } = useGeneration();
 
   const error = genError || localError;
@@ -1022,6 +1022,7 @@ export default function ThreeDReconstruct({ config, project }) {
 
       <GenerationModal
         isOpen={showModal}
+        jobId={generationId}
         type="threed_reconstruct"
         generating={generating}
         progress={progress}

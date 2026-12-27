@@ -10,8 +10,10 @@ from fastapi import APIRouter, HTTPException, Body, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pathlib import Path, PurePosixPath
+from contextvars import ContextVar
 from typing import Optional, Dict, Any, List
 from pydantic import BaseModel
+import copy
 import json
 import mimetypes
 import io
@@ -176,12 +178,36 @@ def initialize_project_system(cache_root: Path):
     _cache_root.mkdir(exist_ok=True, parents=True)
     print(f"[PROJECT] Initialized cache root: {_cache_root}", flush=True)
 
+# A running job keeps the shot it was started from, whatever the user opens
+# meanwhile. The pin lives in the job's context: tasks and asyncio.to_thread
+# calls started from it inherit the pin, nothing else sees it.
+_pinned: ContextVar[Optional[Dict[str, Any]]] = ContextVar("fuk_pinned_shot", default=None)
+
+
+def pin_shot(filename: Optional[str] = None) -> bool:
+    """Fix the project functions below, for this context, to `filename` (None =
+    the open shot). False when the open project has no such shot."""
+    state = _project_state
+    if filename and filename != _current_filename:
+        path = _project_folder / Path(filename).name if _project_folder else None
+        if path is None or not _is_shot_file(path):
+            return False
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+    _pinned.set({"state": copy.deepcopy(state), "folder": _project_folder,
+                 "cache_root": _cache_root})
+    return True
+
+
 def get_current_project_info() -> Optional[Dict[str, str]]:
     """Get current project name, shot, and version from loaded state"""
-    if not _project_state:
+    state = get_project_state()
+    if not state:
         return None
     
-    project_info = _project_state.get("project", {})
+    project_info = state.get("project", {})
     return {
         "name": project_info.get("name", "default"),
         "shot": project_info.get("shot", "01"),
@@ -247,7 +273,9 @@ def get_project_cache_dir() -> Path:
     Shots from before the `shot` marker was dropped keep their existing
     cache/{projectname}_shot{shot}_{version}/ folder.
     """
-    if not _cache_root:
+    pin = _pinned.get()
+    cache_root = pin["cache_root"] if pin else _cache_root
+    if not cache_root:
         raise RuntimeError("Project system not initialized")
 
     project_info = get_current_project_info()
@@ -255,12 +283,12 @@ def get_project_cache_dir() -> Path:
     if project_info:
         # Build project-specific cache dir
         parts = (project_info["name"], project_info["shot"], project_info["version"])
-        cache_dir = _cache_root / shot_files.shot_stem(*parts, legacy=True)
+        cache_dir = cache_root / shot_files.shot_stem(*parts, legacy=True)
         if not cache_dir.is_dir():
-            cache_dir = _cache_root / shot_files.shot_stem(*parts)
+            cache_dir = cache_root / shot_files.shot_stem(*parts)
     else:
         # Fallback to default if no project loaded
-        cache_dir = _cache_root / "default"
+        cache_dir = cache_root / "default"
     
     cache_dir.mkdir(exist_ok=True, parents=True)
     return cache_dir
@@ -2064,11 +2092,13 @@ def get_default_cache_root() -> Optional[Path]:
 
 def get_project_folder() -> Optional[Path]:
     """Get the active project folder (for external use, e.g. storyboard manifest)."""
-    return _project_folder
+    pin = _pinned.get()
+    return pin["folder"] if pin else _project_folder
 
 def get_project_state() -> Optional[Dict[str, Any]]:
     """Get the currently loaded project (shot) state."""
-    return _project_state
+    pin = _pinned.get()
+    return pin["state"] if pin else _project_state
 
 
 def get_current_filename() -> Optional[str]:

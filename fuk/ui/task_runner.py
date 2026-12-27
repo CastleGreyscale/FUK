@@ -31,7 +31,8 @@ async def run_tracked(gen: dict, work: Callable[[], Awaitable[dict]]) -> None:
             gen.update({**fields, "updated_at": now})
 
     if cancelled():
-        return  # cancelled while queued
+        end()  # cancelled while queued
+        return
     gen.update({"status": "running", "phase": "processing",
                 "updated_at": datetime.now().isoformat()})
     try:

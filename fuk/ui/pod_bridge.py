@@ -32,6 +32,7 @@ Everything server-side arrives through configure().
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import os
@@ -44,6 +45,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import httpx
+
+import job_slots
 
 STATE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "fukpod"
 POD_FILE = STATE / "pod"
@@ -94,10 +97,11 @@ def configure(*, repo_root: Path, config_dir: Path, data_dir: Path,
 
 def _log(msg: str, level: str = "info") -> None:
     log = _ctx.get("log")
-    if log is not None:
-        getattr(log, "warning" if level == "warning" else "info")("Pod", msg)
-    else:
-        print(f"[Pod] {msg}", flush=True)
+    with job_slots.uncaptured():        # a local job may be running beside this one
+        if log is not None:
+            getattr(log, "warning" if level == "warning" else "info")("Pod", msg)
+        else:
+            print(f"[Pod] {msg}", flush=True)
 
 
 def _models_root() -> Path:
@@ -844,15 +848,18 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
     pod_id = None
     local_dir: Optional[Path] = None
     try:
-        await _to_thread(ensure_tunnel)
-        synced = await _to_thread(sync_config)
-        if synced == "synced":
-            job.say("pushed your updated configs to the pod")
-
+        # Before connecting, which can take a while: the user may move on to
+        # another shot as soon as the job is sent.
         folder = projects.get_project_folder()
         if not folder:
             raise PodError("Open a project first: pod results land in the project's cache.")
         cache_dir = projects.get_project_cache_dir()
+        shot_state = copy.deepcopy(projects.get_project_state())
+
+        await _to_thread(ensure_tunnel)
+        synced = await _to_thread(sync_config)
+        if synced == "synced":
+            job.say("pushed your updated configs to the pod")
 
         async with httpx.AsyncClient(base_url=_api_url(""), timeout=30) as client:
             # Project: shot files + storyboard (it carries the mood), then the
@@ -862,7 +869,7 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
             await _to_thread(_rsync, ["--include=*.json", "--exclude=*", f"{folder}/",
                                       f":{to_pod_path(folder)}/"])
             r = await client.post("/api/project/adopt",
-                                  json={"folder": str(folder), "state": projects.get_project_state()})
+                                  json={"folder": str(folder), "state": shot_state})
             if r.status_code != 200:
                 raise PodError(f"pod couldn't open the project: {r.text[:300]}")
 
@@ -908,6 +915,9 @@ async def run_remote(gen_id: str, api_path: str, body: dict, task_type: str) -> 
             await _to_thread(pull, local_dir)
             await _to_thread(_collected, to_pod_path(local_dir))
             job.say(f"results in {local_dir}")
+
+            from blender_endpoints import bump_version
+            bump_version()                  # History refetches, whichever tab is open
 
         done = {k: final[k] for k in ("outputs", "result", "seed_used", "gen_dir") if k in final}
         job._publish(**done, status="complete", phase="complete", progress=1.0,

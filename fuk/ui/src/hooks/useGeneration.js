@@ -7,9 +7,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createProgressStream, cancelGeneration, getGenerationStatus } from '../utils/api';
 
-// Tabs unmount when you switch away, taking this hook's state with them.
-// With a persistKey, the run a tab started is remembered in sessionStorage
-// and picked up again (modal, progress stream, result) when the tab remounts.
+// With a persistKey, the run is remembered in sessionStorage and picked up
+// again (progress stream, result) after a page reload. Switching tabs doesn't
+// need it: the runs live above the tabs (useRuns).
 function readStoredRun(key) {
   try {
     const raw = sessionStorage.getItem(key);
@@ -33,6 +33,11 @@ export function useGeneration(persistKey = null) {
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  // Whatever the caller keeps with a run (its shot, its type), and the same for
+  // the finished run `result` came from.
+  const [meta, setMeta] = useState(null);
+  const metaRef = useRef(null);
+  const [resultMeta, setResultMeta] = useState(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [consoleLog, setConsoleLog] = useState([]);
   const [showModal, setShowModal] = useState(false);
@@ -62,9 +67,9 @@ export function useGeneration(persistKey = null) {
     if (stored && (!id || stored.id === id)) writeStoredRun(storageKey, null);
   }, [storageKey]);
 
-  // Reattach to the run this tab started before it was unmounted. The SSE
+  // Reattach to the run going on before the page was reloaded. The SSE
   // stream's first message is the run's current state, so a run that ended
-  // while the tab was away is delivered (result / error) as if it just did.
+  // meanwhile is delivered (result / error) as if it just did.
   useEffect(() => {
     if (!storageKey) return;
     const stored = readStoredRun(storageKey);
@@ -77,6 +82,8 @@ export function useGeneration(persistKey = null) {
         console.log('[useGeneration] Reattaching to', stored.id);
         startTimeRef.current = stored.startedAt || Date.now();
         lastLogLengthRef.current = 0;
+        metaRef.current = stored.meta || null;
+        setMeta(metaRef.current);
         setElapsedSeconds(Math.floor((Date.now() - startTimeRef.current) / 1000));
         setGenerating(true);
         setShowModal(true);
@@ -150,6 +157,8 @@ export function useGeneration(persistKey = null) {
         // onComplete
         (data) => {
           if (!mountedRef.current) return;
+          // stop() may have delivered it first, when a cancel came too late
+          if (deliveredRef.current.has(generationId)) return;
           const finalElapsed = startTimeRef.current 
             ? Math.floor((Date.now() - startTimeRef.current) / 1000)
             : 0;
@@ -158,6 +167,7 @@ export function useGeneration(persistKey = null) {
           forgetRun(generationId);
           setElapsedSeconds(finalElapsed);  // Set final elapsed time
           setResult(data);
+          setResultMeta({ ...metaRef.current, elapsed: finalElapsed });
           setGenerating(false);
           
           // Update final console log
@@ -204,11 +214,14 @@ export function useGeneration(persistKey = null) {
     };
   }, [generationId, forgetRun]);
 
-  const startGeneration = useCallback((id) => {
+  // since: when it started (ms), for a run that was already going
+  const startGeneration = useCallback((id, runMeta = null, since = null) => {
     console.log('[useGeneration] Starting generation:', id);
-    startTimeRef.current = Date.now();  // Set start time using ref
+    startTimeRef.current = since || Date.now();  // Set start time using ref
+    metaRef.current = runMeta;
+    setMeta(runMeta);
     lastLogLengthRef.current = 0;  // Reset log length tracker
-    if (storageKey) writeStoredRun(storageKey, { id, startedAt: startTimeRef.current });
+    if (storageKey) writeStoredRun(storageKey, { id, startedAt: startTimeRef.current, meta: runMeta });
     setGenerating(true);
     setProgress(null);
     setResult(null);
@@ -241,7 +254,6 @@ export function useGeneration(persistKey = null) {
    * (phase 'cancelled'), so the next run can't overlap it on the pipeline.
    * mode 'skip' reports { skipped: true } as the result (a batch moves on);
    * mode 'cancel' reports the usual 'Generation cancelled' error.
-   * Image runs only — other task types never post the teardown phase.
    */
   const stop = useCallback(async (mode = 'cancel') => {
     const id = generationId;
@@ -283,6 +295,7 @@ export function useGeneration(persistKey = null) {
         const data = { ...final, seed_used: final.metadata?.seed ?? null };
         deliveredRef.current.add(id);
         setResult(data);
+        setResultMeta({ ...metaRef.current });
         setGenerating(false);
         window.dispatchEvent(new CustomEvent('fuk-generation-complete', {
           detail: { generationId: id, result: data },
@@ -328,6 +341,8 @@ export function useGeneration(persistKey = null) {
     consoleLog,
     showModal,
     stopping,
+    meta,
+    resultMeta,
     startGeneration,
     cancel,
     stop,

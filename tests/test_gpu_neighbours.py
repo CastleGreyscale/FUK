@@ -4,6 +4,7 @@ when it's using it. No GPU: stubs stand in for them."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sys
 import threading
@@ -164,3 +165,15 @@ def test_ollamas_address(monkeypatch, host, want):
     else:
         monkeypatch.setenv("OLLAMA_HOST", host)
     assert gpu_neighbours.ollama_url() == want
+
+
+def test_local_dataset_jobs_make_room(wtf, monkeypatch):
+    # Their routes can also start pod jobs, so they aren't in GPU_ROUTES.
+    import lora_dataset_manager as datasets
+
+    monkeypatch.setattr(datasets, "dataset_jobs", {})
+    for job in (datasets.run_dataset_job("gone", None),
+                datasets.rerun_single_variation("gone", "v", None)):
+        with contextlib.suppress(Exception):
+            asyncio.run(job)
+    assert [a[0] for a in wtf] == ["/unload", "/unload"]

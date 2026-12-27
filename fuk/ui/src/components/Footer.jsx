@@ -5,7 +5,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import TabButton from './TabButton';
-import ProgressBar from './ProgressBar';
+import JobStrip, { SLOT_NAMES } from './JobStrip';
+import { useJobs, refreshJobs } from '../hooks/useJobs';
 import { Camera, Film, Pipeline, Enhance, Save, FukMonogram, Loader2, X, Layers, Wrench, Trash2, RefreshCw, SequenceIcon } from './Icons';
 
 export default function Footer({
@@ -35,16 +36,28 @@ export default function Footer({
   const [evicting, setEvicting] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
+  // The slot this tab's next job would use, and what is in it already. A job
+  // that is over or cancelled is on its way out: the server waits for it.
+  const jobs = useJobs();
+  const slot = podToggle?.checked && podToggle?.connected ? 'pod' : 'local';
+  const holder = jobs.slots[slot];
+  const blocker = !generating && holder && ['queued', 'running', null].includes(holder.status) ? holder : null;
+
   const handleEvict = useCallback(async () => {
     setEvicting(true);
     try {
       await fetch('/api/system/evict', { method: 'POST' });
+      refreshJobs();
     } finally {
       setEvicting(false);
     }
   }, []);
 
   const handleRestart = useCallback(async () => {
+    const lost = ['pod', 'local'].map(s => jobs.slots[s]).filter(Boolean)
+      .map(j => `${SLOT_NAMES[j.slot]}: ${j.label}`);
+    if (lost.length && !window.confirm(
+      `Restarting the server ends what is running here:\n\n${lost.join('\n')}\n\nRestart anyway?`)) return;
     setRestarting(true);
     try {
       await fetch('/api/system/restart', { method: 'POST' });
@@ -58,7 +71,7 @@ export default function Footer({
       setTimeout(poll, 1000);
     };
     setTimeout(poll, 1500);
-  }, []);
+  }, [jobs]);
 
   const commitBatch = (raw) => {
     const parsed = Math.max(1, Math.min(50, parseInt(raw) || 1));
@@ -67,15 +80,17 @@ export default function Footer({
   };
 
   return (
+    <>
+    <JobStrip setActiveTab={setActiveTab} />
     <div className="fuk-footer">
 
       {/* System buttons - Left */}
       <div className="fuk-footer-system">
         <button
           onClick={handleEvict}
-          disabled={evicting || restarting}
+          disabled={evicting || restarting || !!jobs.slots.local}
           className="fuk-btn fuk-btn-secondary fuk-btn-compact"
-          title="Evict all models from VRAM"
+          title={jobs.slots.local ? 'A local job is using the models' : 'Evict all models from VRAM'}
         >
           {evicting
             ? <Loader2 className="animate-spin" />
@@ -123,7 +138,6 @@ export default function Footer({
               onChange={e => setBatchInput(e.target.value)}
               onBlur={e => commitBatch(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && commitBatch(e.target.value)}
-              disabled={generating}
               className="fuk-input fuk-batch-input"
               title="Batch count"
             />
@@ -137,7 +151,6 @@ export default function Footer({
             <input
               type="checkbox"
               checked={!!previewToggle.checked}
-              disabled={generating}
               onChange={e => previewToggle.onChange(e.target.checked)}
             />
             Diffusion preview
@@ -153,7 +166,7 @@ export default function Footer({
             <input
               type="checkbox"
               checked={!!podToggle.checked && !!podToggle.connected}
-              disabled={generating || !podToggle.connected}
+              disabled={!podToggle.connected}
               onChange={e => podToggle.onChange(e.target.checked)}
             />
             Run on pod
@@ -161,7 +174,8 @@ export default function Footer({
         )}
         <button
           onClick={onGenerate}
-          disabled={generating || !canGenerate}
+          disabled={generating || !canGenerate || !!blocker}
+          title={blocker ? `${slot === 'pod' ? 'The pod' : 'This machine'} is busy: ${blocker.label}` : undefined}
           className={`fuk-btn fuk-btn-primary ${generating ? 'fuk-btn-generating' : ''}`}
         >
           {generating ? (
@@ -185,5 +199,6 @@ export default function Footer({
         )}
       </div>
     </div>
+    </>
   );
 }

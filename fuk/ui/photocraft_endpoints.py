@@ -26,11 +26,13 @@ import os
 import shutil
 import subprocess
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import cv2
+import job_slots
 import numpy as np
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -465,10 +467,9 @@ async def depth_to_layer(req: DepthRequest):
             f"{sorted(COMMERCIAL_DEPTH_MODELS)}"))
     if req.open_as not in ("none", "png16", "exr"):
         raise HTTPException(status_code=400, detail="open_as must be none, png16 or exr")
-    busy = [g for g in (_ctx.get("active_generations") or {}).values()
-            if g.get("status") in ("queued", "running")]
-    if busy:
-        raise HTTPException(status_code=409, detail="A generation is running; depth would compete for VRAM")
+    job_id = f"photocraft-depth:{uuid.uuid4()}"
+    state = {"status": "running", "phase": "depth", "progress": 0.0}
+    await job_slots.claim("local", job_id, "photocraft_depth", view=lambda: state)
 
     def run():
         ex = _exchange()
@@ -536,7 +537,15 @@ async def depth_to_layer(req: DepthRequest):
                 "depth16_path": str(depth16), "exr_path": str(exr),
                 "opened": opened, "doc_bits": export.doc.get("depth"), "warnings": warnings}
 
-    return await _locked(run)
+    try:
+        result = await _locked(run)
+        state.update(status="complete", progress=1.0)
+        return result
+    except Exception as e:
+        state.update(status="failed", error=str(getattr(e, "detail", None) or e))
+        raise
+    finally:
+        job_slots.release(job_id)
 
 
 def _layer_name_for(path: Path) -> str:

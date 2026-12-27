@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
+import gpu_neighbours
+
 # ============================================================================
 # Variation Presets — derived from defaults.json at runtime
 # ============================================================================
@@ -305,6 +307,7 @@ def adopt_dataset_job(job_id: str, job_dir: Path, status: str = "queued") -> Dic
 # Runner
 # ============================================================================
 
+@gpu_neighbours.local_gpu_job
 async def run_dataset_job(job_id: str, generation_backend):
     """
     Sequentially generate all variations for the job.
@@ -375,6 +378,7 @@ async def run_dataset_job(job_id: str, generation_backend):
 # Rerun a single variation
 # ============================================================================
 
+@gpu_neighbours.local_gpu_job
 async def rerun_single_variation(job_id: str, variation_id: str, generation_backend):
     """Re-generate one variation in place, replacing its previous output."""
     job = dataset_jobs.get(job_id)

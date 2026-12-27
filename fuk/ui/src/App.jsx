@@ -15,6 +15,8 @@ import UtilitiesTab from './tabs/UtilitiesTab';
 import StoryboardTab from './tabs/StoryboardTab';
 import TagManagerModal from './components/TagManagerModal';
 import FileBrowserHost from './components/FileBrowser';
+import JobPopup from './components/JobPopup';
+import JobAlerts from './components/JobAlerts';
 import TabErrorBoundary from './components/TabErrorBoundary';
 import { fetchConfig } from './utils/api';
 import { setUiDefaults } from './utils/uiDefaults';
@@ -286,6 +288,9 @@ export default function App() {
           onClose={() => setTagModal(null)}
         />
       )}
+
+      <JobPopup />
+      <JobAlerts setActiveTab={setActiveTab} />
 
       <FileBrowserHost projectFolder={project.projectFolder} />
     </div>

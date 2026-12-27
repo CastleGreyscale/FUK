@@ -482,6 +482,17 @@
   cursor: default;
 }
 
+.gen-modal-btn--background {
+  margin-right: auto;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.gen-modal-btn--background:hover {
+  background: var(--surface-3);
+}
+
 .gen-modal-btn--skip {
   background: transparent;
   border: 1px solid var(--border-color);

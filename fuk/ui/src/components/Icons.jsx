@@ -248,6 +248,19 @@ export const SequenceIcon = ({ className, style }) => (
 
 // Add these icons to your Icons.jsx file
 
+// Speaker icons: the sound a finished job makes, on and off
+export const SpeakerOn = ({ className, style }) => (
+  <svg className={className} style={style} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" />
+  </svg>
+);
+
+export const SpeakerOff = ({ className, style }) => (
+  <svg className={className} style={style} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 9v6h4l5 4V5L8 9H4zM17 9.5l5 5M22 9.5l-5 5" />
+  </svg>
+);
+
 // Play icon (for video controls)
 export const Play = ({ className, style }) => (
   <svg className={className} style={style} fill="none" stroke="currentColor" viewBox="0 0 24 24">

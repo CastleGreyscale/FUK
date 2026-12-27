@@ -22,16 +22,16 @@ _lock = threading.Lock()
 _holder: Optional[str] = None
 
 # POST routes that load models onto the GPU. Matched against the request path.
+# Not /api/generate/video, /api/task/start or the dataset routes: those can run
+# on the pod, which training here doesn't touch. When they run locally they
+# claim the local slot, and job_slots refuses that while the lease is held.
 GPU_ROUTES = [re.compile(p) for p in (
-    r"^/api/generate/",
-    r"^/api/task/start$",
+    r"^/api/generate/image$",
     r"^/api/preprocess(/video)?$",
     r"^/api/postprocess/(upscale|interpolate|hdr)",
     r"^/api/layers/(video/)?generate$",
     r"^/api/export/exr",
     r"^/api/image/mask$",
-    r"^/api/dataset/create$",
-    r"^/api/dataset/[^/]+/rerun/",
     r"^/api/threed/reconstruct$",
     r"^/api/photocraft/depth-to-layer$",
     # Ollama runs on the same GPU. Expand is let through when its text model

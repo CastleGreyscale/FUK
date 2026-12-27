@@ -23,8 +23,7 @@ import { Film, CheckCircle, AlertCircle, Info } from '../../src/components/Icons
 import MediaUploader from '../components/MediaUploader.jsx';
 import MaskPainter from '../components/MaskPainter';
 import SeedControl from '../components/SeedControl';
-import GenerationModal from '../components/GenerationModal';
-import { useGeneration } from '../hooks/useGeneration';
+import { useRuns, useRunResult } from '../hooks/useRuns';
 import { useLocalStorage } from '../../src/hooks/useLocalStorage';
 import { usePod } from '../../src/hooks/usePod';
 import { useSavedSeeds } from '../hooks/useSavedSeeds';
@@ -383,31 +382,20 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     setFrameInput(String(formData.video_length || 81));
   }, [formData.video_length]);
 
-  // Generation state
-  const {
-    generating,
-    progress,
-    result,
-    error,
-    elapsedSeconds,
-    consoleLog,
-    showModal,
-    startGeneration,
-    cancel,
-    closeModal,
-    reset: resetGeneration,
-    setKeepModalOpen,
-  } = useGeneration('video');
+  // One run per slot, so a pod job and a local one can go side by side. They
+  // live above the tabs (useRuns) and go on when you switch away. This tab
+  // drives the one its next job would use.
+  const { video: runs, popup } = useRuns();
+  const run = runOnPod && pod.connected ? runs.pod : runs.local;
+  const [result, setResult] = useState(null);     // the last one, with its elapsed time
 
   // Saved seeds hook
   const savedSeedsHook = useSavedSeeds();
 
-  // Reset generation result when switching project files
+  // A result belongs to its shot
   useEffect(() => {
-    if (project?.currentFilename) {
-      resetGeneration();
-    }
-  }, [project?.currentFilename, resetGeneration]);
+    setResult(null);
+  }, [project?.currentFilename]);
 
   // Get saved preview from project or use generation result
   const previewVideo = useMemo(() => {
@@ -421,8 +409,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   }, [result, project?.projectState?.lastState?.lastVideoPreview]);
 
   // Update last state when generation completes
-  useEffect(() => {
-    if (result?.outputs?.mp4) {
+  const onRunResult = (result, meta) => {
+    if (result.outputs?.mp4) {
+      setResult({ ...result, elapsed: meta.elapsed });
       if (project?.updateLastState) {
         project.updateLastState({
           lastVideoPreview: result.outputs.mp4,
@@ -437,7 +426,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
         }));
       }
     }
-  }, [result, project?.updateLastState, setFormData]);
+  };
+  useRunResult(runs.local, project?.currentFilename, onRunResult);
+  useRunResult(runs.pod, project?.currentFilename, onRunResult);
 
   // Load image dimensions when image_path changes
   useEffect(() => {
@@ -625,9 +616,6 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   }, [formData.seedMode, formData.seed, formData.lastUsedSeed]);
 
   // --- Batch generation ---
-  const batchQueueRef = useRef(null);
-  const [batchProgress, setBatchProgress] = useState(null); // { current, total }
-
   const buildBatchSeeds = useCallback((seedMode, startSeed, count) => {
     if (seedMode === SEED_MODES.RANDOM) {
       return Array.from({ length: count }, () => generateRandomSeed());
@@ -639,35 +627,6 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     // FIXED — same seed every time
     return Array.from({ length: count }, () => startSeed);
   }, []);
-
-  // Chain next generation when previous completes
-  useEffect(() => {
-    if (!result || result.error) return;
-    if (!batchQueueRef.current) return;
-
-    const queue = batchQueueRef.current;
-    queue.index += 1;
-
-    if (queue.index >= queue.seeds.length) {
-      batchQueueRef.current = null;
-      setBatchProgress(null);
-      setKeepModalOpen(false);
-      return;
-    }
-
-    const nextSeed = queue.seeds[queue.index];
-    setBatchProgress({ current: queue.index + 1, total: queue.seeds.length });
-    setKeepModalOpen(true);
-
-    startVideoGeneration({ ...queue.basePayload, seed: nextSeed })
-      .then(data => startGeneration(data.generation_id))
-      .catch(err => {
-        console.error('Batch video generation failed:', err);
-        batchQueueRef.current = null;
-        setBatchProgress(null);
-        setKeepModalOpen(false);
-      });
-  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleGenerate = async () => {
     const effectiveSeed = getEffectiveSeed();
@@ -722,42 +681,33 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       remote: !!(runOnPod && pod.connected),
     };
 
-    // Build seed queue for batch
-    if (count > 1) {
-      const seeds = buildBatchSeeds(formData.seedMode, effectiveSeed, count);
-      batchQueueRef.current = { seeds, index: 0, basePayload };
-      setBatchProgress({ current: 1, total: count });
-      setKeepModalOpen(true);
-      basePayload.seed = seeds[0];
-    } else {
-      batchQueueRef.current = null;
-      setBatchProgress(null);
-      setKeepModalOpen(false);
-      basePayload.seed = effectiveSeed;
+    const seeds = count > 1
+      ? buildBatchSeeds(formData.seedMode, effectiveSeed, count)
+      : [effectiveSeed];
+
+    try {
+      await run.start({
+        payloads: seeds.map(seed => ({ ...basePayload, seed })),
+        submit: startVideoGeneration,
+        meta: { type: 'video', shot: project?.currentFilename || null },
+      });
+    } catch (err) {
+      console.error('Generation failed:', err);
+      alert(err.message || 'Failed to start generation');
+      return;
     }
-    
-    console.log('Video generation payload:', basePayload);
-    console.log(`Seed mode: ${formData.seedMode}, batch: ${count}, using seed: ${basePayload.seed}`);
-    
+
     setFormData(prev => ({
       ...prev,
       lastUsedSeed: effectiveSeed,
       seed: prev.seedMode === SEED_MODES.INCREMENT ? effectiveSeed : prev.seed,
     }));
-    
-    try {
-      const data = await startVideoGeneration(basePayload);
-      startGeneration(data.generation_id);
-    } catch (err) {
-      console.error('Video generation failed:', err);
-      batchQueueRef.current = null;
-      setBatchProgress(null);
-      alert('Failed to start video generation');
-    }
   };
 
   // Keyboard shortcut event listeners (dispatched by useKeyboardShortcuts in App)
   const generateRef = useRef(handleGenerate);
+  // The popup on screen takes Shift+Esc for its own job (JobPopup).
+  const cancel = () => { if (!popup) run.cancel(); };
   const cancelRef = useRef(cancel);
   const seedModeRef = useRef(formData.seedMode);
   useEffect(() => { generateRef.current = handleGenerate; }, [handleGenerate]);
@@ -1213,7 +1163,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       <span>•</span>
                       <span className="fuk-status-complete">
                         <CheckCircle className="fuk-icon--sm" />
-                        {formatTime(elapsedSeconds)}
+                        {formatTime(result.elapsed ?? 0)}
                       </span>
                     </>
                   )}
@@ -1260,7 +1210,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               ? { ...prev, ...keyOrPatch }
               : { ...prev, [keyOrPatch]: value }
           ))}
-          disabled={generating}
           model={formData.task}
           modelPipeline={selectedModel?.pipeline}
           loras={effectiveLoras}
@@ -1292,7 +1241,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 <MediaUploader
                   images={formData.control_path ? [formData.control_path] : []}
                   onImagesChange={handleControlPathChange}
-                  disabled={generating}
                   multiple={false}
                   accept="all"
                   label="Drop video or click to browse"
@@ -1309,7 +1257,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     type="checkbox"
                     className="fuk-checkbox"
                     checked={!!formData.outpaint}
-                    disabled={generating}
                     onChange={(e) => handleOutpaintToggle(e.target.checked)}
                   />
                   <div>
@@ -1433,7 +1380,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     type="checkbox"
                     className="fuk-checkbox"
                     checked={!!formData.extend}
-                    disabled={generating}
                     onChange={(e) => setFormData(prev => ({
                       ...prev, extend: e.target.checked,
                       ...(e.target.checked ? { inpaint: false } : {}),
@@ -1455,7 +1401,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <select
                       className="fuk-select"
                       value={formData.extend_direction || 'after'}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, extend_direction: e.target.value }))}
                     >
                       <option value="after">After the end</option>
@@ -1468,7 +1413,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       type="number"
                       className="fuk-input"
                       value={formData.extend_seconds ?? ''}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({
                         ...prev,
                         extend_seconds: e.target.value === '' ? null : parseFloat(e.target.value),
@@ -1487,7 +1431,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     type="number"
                     className="fuk-input"
                     value={formData.extend_context_seconds ?? ''}
-                    disabled={generating}
                     onChange={(e) => setFormData(prev => ({
                       ...prev,
                       extend_context_seconds: e.target.value === '' ? null : parseFloat(e.target.value),
@@ -1518,7 +1461,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     type="checkbox"
                     className="fuk-checkbox"
                     checked={!!formData.inpaint}
-                    disabled={generating}
                     onChange={(e) => setFormData(prev => ({
                       ...prev, inpaint: e.target.checked,
                       // Two-stage is how Lightricks run the In/Outpainting LoRA.
@@ -1545,7 +1487,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                   <MediaUploader
                     images={formData.inpaint_mask_path ? [formData.inpaint_mask_path] : []}
                     onImagesChange={(paths) => setFormData(prev => ({ ...prev, inpaint_mask_path: paths[0] || null }))}
-                    disabled={generating}
                     multiple={false}
                     accept="all"
                     detectSequences={false}
@@ -1555,7 +1496,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     type="button"
                     className="fuk-btn fuk-btn-secondary fuk-btn-full fuk-mt-2"
                     onClick={() => setMaskPainterOpen(true)}
-                    disabled={generating || !formData.control_path}
+                    disabled={!formData.control_path}
                     title={!formData.control_path ? 'Load the source clip first' : (maskIsVideo
                       ? 'Paint a still mask over the clip. It replaces the mask video.'
                       : 'Paint the mask over the clip, scrubbing to check every frame')}
@@ -1578,7 +1519,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <input
                       type="number" className="fuk-input" min={0} max={128} step={2}
                       value={formData.inpaint_dilate ?? 12}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_dilate: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
                     />
                   </div>
@@ -1589,7 +1529,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <input
                       type="number" className="fuk-input" min={0} max={256} step={4}
                       value={formData.inpaint_blend ?? 16}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_blend: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
                     />
                   </div>
@@ -1600,7 +1539,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       <input
                         type="checkbox" className="fuk-checkbox"
                         checked={formData.inpaint_crop ?? true}
-                        disabled={generating}
                         onChange={(e) => setFormData(prev => ({ ...prev, inpaint_crop: e.target.checked }))}
                       />
                       <span className="fuk-label">Crop to mask <Info className="fuk-label-info" /></span>
@@ -1609,7 +1547,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       <input
                         type="checkbox" className="fuk-checkbox"
                         checked={formData.inpaint_upscale ?? true}
-                        disabled={generating || !(formData.inpaint_crop ?? true)}
+                        disabled={!(formData.inpaint_crop ?? true)}
                         onChange={(e) => setFormData(prev => ({ ...prev, inpaint_upscale: e.target.checked }))}
                       />
                       <span className="fuk-label">Full detail <Info className="fuk-label-info" /></span>
@@ -1622,7 +1560,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <input
                       type="number" className="fuk-input" min={0} max={1024} step={16}
                       value={formData.inpaint_context ?? 128}
-                      disabled={generating || !(formData.inpaint_crop ?? true)}
+                      disabled={!(formData.inpaint_crop ?? true)}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_context: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
                     />
                   </div>
@@ -1635,7 +1573,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <input
                       type="number" className="fuk-input" min={0} step={1}
                       value={formData.inpaint_start_seconds ?? 0}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_start_seconds: e.target.value === '' ? 0 : parseFloat(e.target.value) }))}
                     />
                   </div>
@@ -1647,7 +1584,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       type="number" className="fuk-input" min={0} step={1}
                       placeholder="whole clip"
                       value={formData.inpaint_seconds ?? ''}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_seconds: e.target.value === '' ? null : parseFloat(e.target.value) }))}
                     />
                   </div>
@@ -1661,7 +1597,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       type="number" className="fuk-input" min={17} max={241} step={8}
                       placeholder="auto"
                       value={formData.inpaint_window_frames ?? ''}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_window_frames: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
                     />
                   </div>
@@ -1672,7 +1607,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <select
                       className="fuk-select"
                       value={formData.inpaint_codec || 'h264'}
-                      disabled={generating}
                       onChange={(e) => setFormData(prev => ({ ...prev, inpaint_codec: e.target.value }))}
                     >
                       <option value="h264">H.264 mp4</option>
@@ -1692,7 +1626,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 <MediaUploader
                   images={formData.animate_pose_video ? [formData.animate_pose_video] : []}
                   onImagesChange={handleAnimatePoseVideoChange}
-                  disabled={generating}
                   multiple={false}
                   accept="all"
                   label="Drop video or click to browse"
@@ -1712,7 +1645,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 <MediaUploader
                   images={formData.animate_face_video ? [formData.animate_face_video] : []}
                   onImagesChange={handleAnimateFaceVideoChange}
-                  disabled={generating}
                   multiple={false}
                   accept="all"
                   label="Drop video or click to browse"
@@ -1732,7 +1664,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 <MediaUploader
                   images={formData.animate_inpaint_video ? [formData.animate_inpaint_video] : []}
                   onImagesChange={handleAnimateInpaintVideoChange}
-                  disabled={generating}
                   multiple={false}
                   accept="all"
                   label="Drop video or click to browse"
@@ -1752,7 +1683,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 <MediaUploader
                   images={formData.animate_mask_video ? [formData.animate_mask_video] : []}
                   onImagesChange={handleAnimateMaskVideoChange}
-                  disabled={generating}
                   multiple={false}
                   accept="all"
                   label="Drop video or click to browse"
@@ -1779,7 +1709,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                   <MediaUploader
                     images={formData.image_path ? [formData.image_path] : []}
                     onImagesChange={handleStartImageChange}
-                    disabled={generating}
                     multiple={false}
                     accept="all"
                   />
@@ -1801,7 +1730,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <MediaUploader
                       images={formData.end_image_path ? [formData.end_image_path] : []}
                       onImagesChange={handleEndImageChange}
-                      disabled={generating}
                       multiple={false}
                       accept="all"
                     />
@@ -1822,7 +1750,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                           step={1}
                           min={0}
                           max={lastFrameIndex}
-                          disabled={generating}
                         />
                         <p className="fuk-help-text">
                           {frameTime(clampFrame(formData.end_image_frame ?? lastFrameIndex))} into the clip
@@ -1854,7 +1781,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                               step={1}
                               min={0}
                               max={lastFrameIndex}
-                              disabled={generating}
                             />
                           </div>
                           <div className="fuk-form-group-compact">
@@ -1863,7 +1789,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                               type="button"
                               className="fuk-btn fuk-btn-secondary fuk-btn-sm"
                               onClick={() => removeExtraFrame(i)}
-                              disabled={generating}
                             >
                               Remove
                             </button>
@@ -1872,7 +1797,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                         <MediaUploader
                           images={f.path ? [f.path] : []}
                           onImagesChange={(paths) => updateExtraFrame(i, { path: paths[0] || null })}
-                          disabled={generating}
                           multiple={false}
                           accept="all"
                         />
@@ -1889,7 +1813,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       type="button"
                       className="fuk-btn fuk-btn-secondary fuk-btn-sm fuk-mt-2"
                       onClick={addExtraFrame}
-                      disabled={generating}
                     >
                       Add Keyframe
                     </button>
@@ -2395,7 +2318,6 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               onSaveSeed={(seed, note) => savedSeedsHook.saveSeed(formData.task, seed, note)}
               onRemoveSeed={savedSeedsHook.removeSeed}
               onSelectSavedSeed={(seed) => setFormData({...formData, seed})}
-              disabled={generating}
             />
           </div>
 
@@ -2405,11 +2327,9 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
       <Footer
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        generating={generating}
-        progress={progress}
-        elapsedSeconds={elapsedSeconds}
+        generating={run.generating}
         onGenerate={handleGenerate}
-        onCancel={cancel}
+        onCancel={run.cancel}
         canGenerate={(!!formData.prompt || inpaintOn)
           && startImageReady
           && (endImageOptional || !requiresEndImage || !!formData.end_image_path)
@@ -2429,23 +2349,11 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
           && clashingFrames.length === 0}
         generateLabel={runOnPod && pod.connected ? 'Generate on Pod' : 'Generate Video'}
         podToggle={{ checked: runOnPod, onChange: setRunOnPod, connected: !!pod.connected }}
-        generatingLabel={batchProgress ? `Generating ${batchProgress.current}/${batchProgress.total}...` : 'Generating...'}
+        generatingLabel={run.batch.total > 1 ? `Generating ${run.batch.index + 1}/${run.batch.total}...` : 'Generating...'}
         batchCount={formData.batchCount}
         onBatchCountChange={(val) => setFormData(prev => ({ ...prev, batchCount: val }))}
       />
 
-      {/* Generation Modal */}
-      <GenerationModal
-        isOpen={showModal}
-        type="video"
-        generating={generating}
-        progress={progress}
-        elapsedSeconds={elapsedSeconds}
-        consoleLog={consoleLog}
-        error={error}
-        onCancel={cancel}
-        onClose={closeModal}
-      />
       {maskPainterOpen && formData.control_path && (
         <MaskPainter
           video

@@ -35,6 +35,7 @@ from typing import Callable, List, Optional
 import psutil
 
 import gpu_lease
+import job_slots
 from core.lora_training import projects as proj_mod
 from core.lora_training.captions import analyze_and_write
 from core.lora_training.config import ConfigError, load_config
@@ -216,11 +217,31 @@ class TrainingManager:
                 busy = self.gpu_busy()
                 if busy:
                     raise ConfigError(f"GPU busy: {busy}")
-                if not gpu_lease.acquire(LEASE_HOLDER):
-                    raise ConfigError(f"GPU is held by {gpu_lease.holder()}")
             job = Job(kind, project)
+            try:
+                self._claim_slot(job, "local" if needs_gpu else "pod")
+            except job_slots.SlotBusy as e:
+                raise ConfigError(str(e)) from e
+            if needs_gpu and not gpu_lease.acquire(LEASE_HOLDER):
+                job_slots.release(self._slot_id(job), forget=True)
+                raise ConfigError(f"GPU is held by {gpu_lease.holder()}")
             self.job = job
             return job
+
+    @staticmethod
+    def _slot_id(job: Job) -> str:
+        return f"training:{job.id}"
+
+    def _claim_slot(self, job: Job, slot: str) -> None:
+        def view() -> dict:
+            done, total = job.progress.get("done", 0), job.progress.get("total", 0)
+            status = {"done": "complete", "stopped": "cancelled", "running": "running"}.get(job.status, "failed")
+            return {"status": status, "phase": f"{job.kind} {job.project.name}: {job.detail}",
+                    "progress": done / total if total else 0.0,
+                    "current_step": done, "total_steps": total,
+                    "error": job.detail if status == "failed" else None}
+
+        job_slots.try_claim(slot, self._slot_id(job), "training", view=view)
 
     def _finish(self, job: Job, status: str, detail: str):
         job.status = status
@@ -228,6 +249,7 @@ class TrainingManager:
         job.finished_at = _now()
         job.add_log(f"[{status}] {detail}")
         gpu_lease.release(LEASE_HOLDER)
+        job_slots.release(self._slot_id(job))
         self._log(f"[TRAINING] {job.kind} {job.project.name}: {status} — {detail}")
 
     def _run_file(self, project: Path) -> Path:
@@ -669,6 +691,7 @@ class TrainingManager:
                 job.started_at = run.get("started_at", job.started_at)
                 job.detail = "Reattached to the pod run after a FUK restart"
                 job.add_log("Reattached to the training run on the pod after a FUK restart")
+                self._claim_slot(job, "pod")
                 self.job = job
                 threading.Thread(target=self._remote_worker, args=(job, True), daemon=True).start()
                 self._log(f"[TRAINING] Reattached to pod training for {project.name}")
@@ -695,6 +718,7 @@ class TrainingManager:
             job.started_at = run.get("started_at", job.started_at)
             job.detail = "Reattached after server restart"
             job.add_log(f"Reattached to running {run['kind']} (pid {pid}) after a FUK restart")
+            self._claim_slot(job, "local")
             gpu_lease.acquire(LEASE_HOLDER)
             self.job = job
             watcher = None

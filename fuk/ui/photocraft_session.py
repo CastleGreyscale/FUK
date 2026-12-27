@@ -400,6 +400,8 @@ def _prune_runs(root: Path) -> None:
 
 def _busy_generation() -> str | None:
     for g in (_ctx.get("active_generations") or {}).values():
+        if g.get("slot") == "pod":
+            continue                    # runs elsewhere
         if g.get("status") in ("queued", "running") or g.get("phase") == "cancelling":
             return g.get("type") or "generation"
     return None

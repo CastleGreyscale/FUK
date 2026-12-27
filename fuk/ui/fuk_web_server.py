@@ -41,7 +41,7 @@ ensure_dirs()
 
 
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -72,6 +72,7 @@ from project_endpoints import (
     get_cache_root,
     get_default_cache_root,
     get_project_cache_dir,
+    pin_shot,
     cleanup_failed_generation
 )
 from llm_endpoints import setup_llm_routes, _resolve_prompt as resolve_prompt_for_generation
@@ -130,6 +131,8 @@ def _track_tqdm_progress(gen: dict, line: str):
 def _append_to_generation_log(line: str, level: str = "info"):
     """Append a log line to the current generation's console_log"""
     global _active_generations_ref, _current_generation_id
+    if job_slots.is_uncaptured():
+        return      # the pod bridge talking, not the local job
     if _active_generations_ref is None or _current_generation_id is None:
         return
     if _current_generation_id in _active_generations_ref:
@@ -502,6 +505,7 @@ app.add_middleware(
 # load models onto it: either side would run out of memory, usually the
 # training run, hours in.
 import gpu_lease
+import job_slots
 from task_runner import run_tracked
 from fastapi.responses import JSONResponse
 import gpu_neighbours
@@ -520,6 +524,11 @@ async def _gpu_lease_guard(request, call_next):
         async with gpu_neighbours.using_gpu():
             return await call_next(request)
     return await call_next(request)
+
+
+@app.exception_handler(job_slots.SlotBusy)
+async def _slot_busy(_request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 # Serve outputs directory as static files
@@ -746,6 +755,7 @@ class ImageGenerationRequest(BaseModel):
     # Which wording of a LoRA's inject text `#markers` expand to: close, medium
     # or wide, or a shot size the Blender addon measured. None = the default text.
     framing: Optional[str] = None
+    shot_file: Optional[str] = None     # see VideoGenerationRequest
     # [LAYER STACK DISABLED]
     # stack_id: Optional[str] = None       # e.g. "img_edit_001"
     # layer_name: Optional[str] = None     # Human label for the new layer
@@ -852,6 +862,10 @@ class VideoGenerationRequest(BaseModel):
     # Run this job on the connected RunPod pod instead of this machine
     # (pod_bridge). The rest of the request is sent there unchanged.
     remote: bool = False
+    # The shot file this run belongs to. A batch goes on after the user opens
+    # another shot, and its later items must still land in the first one.
+    # None = the open shot.
+    shot_file: Optional[str] = None
 
 class GenerationResponse(BaseModel):
     generation_id: str
@@ -938,7 +952,8 @@ def _offload_cached_pipelines():
     abort paths flip status to cancelled/failed before calling clear_vram(), so
     the case this exists for is never the one skipped.
     """
-    if any(gen.get("status") == "running" for gen in active_generations.values()):
+    if any(gen.get("status") == "running" and gen.get("slot") != "pod"
+           for gen in active_generations.values()):
         return
     for cache_key, pipe in list(generation_backend.pipelines.items()):
         try:
@@ -1555,11 +1570,28 @@ async def run_image_generation(generation_id: str, request: ImageGenerationReque
         clear_current_generation()
 
 
-def _register_image_generation(request: ImageGenerationRequest) -> str:
+async def _claim_job(slot: str, kind: str, shot_file: Optional[str] = None) -> str:
+    """Claim a slot for a new job and pin it to its shot. Returns the job's id.
+
+    Raises SlotBusy (409) when the slot is taken. The pin holds for tasks
+    started from here on (they copy this context), so switching shots while
+    the job runs doesn't move its output.
+    """
     generation_id = str(uuid.uuid4())
+    if not pin_shot(shot_file):
+        raise HTTPException(status_code=400,
+                            detail=f"{shot_file} isn't in the open project any more")
+    await job_slots.claim(slot, generation_id, kind,
+                          view=lambda: active_generations.get(generation_id) or {})
+    return generation_id
+
+
+async def _register_image_generation(request: ImageGenerationRequest) -> str:
+    generation_id = await _claim_job("local", "image", request.shot_file)
     active_generations[generation_id] = {
         "id": generation_id,
         "type": "image",
+        "slot": "local",
         "status": "queued",
         "phase": "queued",
         "progress": 0.0,
@@ -1570,12 +1602,11 @@ def _register_image_generation(request: ImageGenerationRequest) -> str:
 
 
 @app.post("/api/generate/image", response_model=GenerationResponse)
-async def generate_image(request: ImageGenerationRequest, background_tasks: BackgroundTasks):
+async def generate_image(request: ImageGenerationRequest):
     """Start image generation"""
     
-    generation_id = _register_image_generation(request)
-    
-    background_tasks.add_task(run_image_generation, generation_id, request)
+    generation_id = await _register_image_generation(request)
+    job_slots.launch(generation_id, run_image_generation(generation_id, request))
     
     return GenerationResponse(
         generation_id=generation_id,
@@ -1945,15 +1976,17 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         clear_current_generation()
 
 @app.post("/api/generate/video", response_model=GenerationResponse)
-async def generate_video(request: VideoGenerationRequest, background_tasks: BackgroundTasks):
+async def generate_video(request: VideoGenerationRequest):
     """Start video generation"""
     
-    generation_id = str(uuid.uuid4())
+    slot = "pod" if request.remote else "local"
+    generation_id = await _claim_job(slot, "video", request.shot_file)
     
     # Initialize tracking
     active_generations[generation_id] = {
         "id": generation_id,
         "type": "video",
+        "slot": slot,
         "status": "queued",
         "phase": "queued",
         "progress": 0.0,
@@ -1963,11 +1996,11 @@ async def generate_video(request: VideoGenerationRequest, background_tasks: Back
     
     # Start background generation — here, or on the pod with the same body.
     if request.remote:
-        body = request.model_dump(mode="json", exclude={"remote"})
-        background_tasks.add_task(pod_bridge.run_remote, generation_id,
-                                  "/api/generate/video", body, "video")
+        body = request.model_dump(mode="json", exclude={"remote", "shot_file"})
+        work = pod_bridge.run_remote(generation_id, "/api/generate/video", body, "video")
     else:
-        background_tasks.add_task(run_video_generation, generation_id, request)
+        work = run_video_generation(generation_id, request)
+    job_slots.launch(generation_id, work)
     
     return GenerationResponse(
         generation_id=generation_id,
@@ -2060,6 +2093,11 @@ async def get_all_status():
             for gen_id, gen in active_generations.items()
         ]
     }
+
+@app.get("/api/jobs")
+async def get_jobs():
+    """What runs on this machine and on the pod, and what recently ended."""
+    return job_slots.snapshot()
 
 @app.get("/api/progress/{generation_id}")
 async def stream_progress(generation_id: str):
@@ -4196,7 +4234,8 @@ from lora_training_endpoints import setup_training_routes
 
 def _gpu_busy_reason() -> Optional[str]:
     """Why LoRA training must not start right now, or None."""
-    running = [g for g in active_generations.values() if g.get("status") == "running"]
+    running = [g for g in active_generations.values()
+               if g.get("status") == "running" and g.get("slot") != "pod"]
     if running:
         return f"{len(running)} generation(s) running — wait for them to finish"
     from lora_dataset_manager import dataset_jobs
@@ -4237,22 +4276,20 @@ setup_photocraft_routes(
 # The PhotoCraft panel (photocraft_session.py) runs generations itself, from a
 # worker thread, so a key pressed in PhotoCraft works with no browser open.
 _MAIN_LOOP: Optional[asyncio.AbstractEventLoop] = None
-_background_generations: set = set()
 
 
 async def _start_image_generation(payload: dict) -> str:
     request = ImageGenerationRequest(**payload)
-    generation_id = _register_image_generation(request)
-    task = asyncio.create_task(run_image_generation(generation_id, request))
-    _background_generations.add(task)
-    task.add_done_callback(_background_generations.discard)
+    generation_id = await _register_image_generation(request)
+    job_slots.launch(generation_id, run_image_generation(generation_id, request))
     return generation_id
 
 
 def _start_image_generation_from_thread(payload: dict) -> str:
     if _MAIN_LOOP is None:
         raise RuntimeError("The server's event loop is not running yet")
-    return asyncio.run_coroutine_threadsafe(_start_image_generation(payload), _MAIN_LOOP).result(timeout=15)
+    return asyncio.run_coroutine_threadsafe(_start_image_generation(payload), _MAIN_LOOP).result(
+        timeout=job_slots.STOP_WAIT + 15)
 
 
 from photocraft_session import setup_photocraft_session
@@ -4308,7 +4345,7 @@ class _TeeStream:
         global _last_captured_line
         # Always write to the real terminal
         self.original.write(text)
-        if not text:
+        if not text or job_slots.is_uncaptured():
             return
 
         self._line_buffer += text
@@ -4404,7 +4441,7 @@ class TaskRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 @app.post("/api/task/start")
-async def start_task(request: TaskRequest, background_tasks: BackgroundTasks):
+async def start_task(request: TaskRequest):
     """
     Start any processing operation as a tracked background task.
     Returns a generation_id — poll via GET /api/progress/{generation_id}.
@@ -4416,11 +4453,17 @@ async def start_task(request: TaskRequest, background_tasks: BackgroundTasks):
       layers, layers_video,
       export_exr, export_exr_sequence
     """
-    generation_id = str(uuid.uuid4())
+    if request.remote and request.task_type not in REMOTE_TASKS:
+        raise HTTPException(status_code=400,
+                            detail=f"'{request.task_type}' can't run on the pod "
+                                   f"(supported: {', '.join(sorted(REMOTE_TASKS))})")
+    slot = "pod" if request.remote else "local"
+    generation_id = await _claim_job(slot, request.task_type)
 
     active_generations[generation_id] = {
         "id": generation_id,
         "type": request.task_type,
+        "slot": slot,
         "status": "queued",
         "phase": "queued",
         "progress": 0.0,
@@ -4430,18 +4473,11 @@ async def start_task(request: TaskRequest, background_tasks: BackgroundTasks):
     }
 
     if request.remote:
-        if request.task_type not in REMOTE_TASKS:
-            active_generations.pop(generation_id, None)
-            raise HTTPException(status_code=400,
-                                detail=f"'{request.task_type}' can't run on the pod "
-                                       f"(supported: {', '.join(sorted(REMOTE_TASKS))})")
         body = {"task_type": request.task_type, "payload": request.payload}
-        background_tasks.add_task(pod_bridge.run_remote, generation_id,
-                                  "/api/task/start", body, request.task_type)
+        work = pod_bridge.run_remote(generation_id, "/api/task/start", body, request.task_type)
     else:
-        background_tasks.add_task(
-            _run_generic_task, generation_id, request.task_type, request.payload
-        )
+        work = _run_generic_task(generation_id, request.task_type, request.payload)
+    job_slots.launch(generation_id, work)
 
     return GenerationResponse(
         generation_id=generation_id,
@@ -4473,13 +4509,20 @@ async def _run_generic_task(generation_id: str, task_type: str, payload: dict):
 # Dispatcher — routes task_type to the matching endpoint handler
 # ---------------------------------------------------------------------------
 
+async def _off_loop(handler, req) -> dict:
+    """Run an endpoint handler that computes without ever awaiting in a worker
+    thread. On the event loop it would freeze the whole server for the length
+    of the job: a pod job's progress, the job strip, every other request."""
+    return await asyncio.to_thread(lambda: asyncio.run(handler(req)))
+
+
 async def _dispatch_task(task_type: str, payload: dict, generation_id: str) -> dict:
     """Call the appropriate handler and return its result dict."""
 
     # ---- Preprocess (image) ----
     if task_type == "preprocess":
         req = PreprocessRequest(**payload)
-        return await preprocess_image(req)
+        return await _off_loop(preprocess_image, req)
 
     # ---- Preprocess (video) — lives on video_endpoints router ----
     elif task_type == "preprocess_video":
@@ -4488,7 +4531,7 @@ async def _dispatch_task(task_type: str, payload: dict, generation_id: str) -> d
     # ---- Upscale (image) ----
     elif task_type == "upscale":
         req = UpscaleRequest(**payload)
-        return await upscale_image(req)
+        return await _off_loop(upscale_image, req)
 
     # ---- Upscale (video) ----
     elif task_type == "upscale_video":
@@ -4504,12 +4547,12 @@ async def _dispatch_task(task_type: str, payload: dict, generation_id: str) -> d
     # ---- Frame interpolation ----
     elif task_type == "interpolate":
         req = InterpolateRequest(**payload)
-        return await interpolate_video(req)
+        return await _off_loop(interpolate_video, req)
 
     # ---- Layers (image) ----
     elif task_type == "layers":
         req = LayersRequest(**payload)
-        return await generate_layers(req)
+        return await _off_loop(generate_layers, req)
 
     # ---- Layers (video) ----
     elif task_type == "layers_video":
@@ -4518,12 +4561,12 @@ async def _dispatch_task(task_type: str, payload: dict, generation_id: str) -> d
     # ---- EXR export ----
     elif task_type == "export_exr":
         req = ExportEXRRequest(**payload)
-        return await export_to_exr(req)
+        return await _off_loop(export_to_exr, req)
 
     # ---- EXR sequence export ----
     elif task_type == "export_exr_sequence":
         req = EXRSequenceExportRequest(**payload)
-        return await export_exr_sequence(req)
+        return await _off_loop(export_exr_sequence, req)
 
     # ---- 3D reconstruction (TRELLIS / VGGT) ----
     elif task_type == "threed_reconstruct":

@@ -6,6 +6,7 @@
  *   above the console: the image forming mid-denoise, a zoomable viewer with
  *   prev/next navigation, and a thumbnail per batch item as each one finishes
  * - Cancel (and Skip, for batches) while generating
+ * - Run in background (or Esc) hides it; the job strip opens it again
  * - Auto-closes on success, stays open with error styling on failure
  */
 
@@ -14,6 +15,7 @@ import { Square, SkipForward, ChevronLeft, ChevronRight } from '../../src/compon
 import ZoomableImage from './ZoomableImage';
 import { formatTime } from '../utils/helpers';
 import { buildImageUrl } from '../utils/constants';
+import { noteSeen } from '../utils/jobRegistry';
 
 // Friendly display labels for each task type
 const TYPE_LABELS = {
@@ -38,6 +40,8 @@ const LIVE = 'live';
 
 export default function GenerationModal({
   isOpen,
+  jobId = null,          // whose job this is, so its end needs no extra message
+  onPod = false,
   type = 'image', // 'image', 'video', 'preprocess', 'upscale', 'interpolate', 'layers', 'export', etc.
   generating,
   progress,
@@ -52,6 +56,7 @@ export default function GenerationModal({
   livePreview = false,   // the run asked for mid-denoise previews
   onSkip,                // stop the current item and move on (batches)
   stopping = null,       // 'cancel' | 'skip' while a stop is tearing down
+  showImages = true,     // the batch's results are images, to show as they finish
 }) {
   const consoleEndRef = useRef(null);
   const consoleContainerRef = useRef(null);
@@ -77,7 +82,7 @@ export default function GenerationModal({
   }, [consoleLog]);
 
   const isBatch = batchTotal > 1;
-  const showMedia = isBatch || livePreview;
+  const showMedia = (isBatch && showImages) || livePreview;
 
   // Navigable items: each finished image, then the live view while running.
   const finishedIdx = results.map((r, i) => (r.skipped ? -1 : i)).filter(i => i >= 0);
@@ -111,6 +116,20 @@ export default function GenerationModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, showMedia, goPrev, goNext]);
 
+  useEffect(() => {
+    if (isOpen && jobId && !generating) noteSeen(jobId);
+  }, [isOpen, jobId, generating]);
+
+  // Esc hides a running job's popup. Shift+Esc is cancel (useKeyboardShortcuts).
+  useEffect(() => {
+    if (!isOpen || !generating) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !e.shiftKey && !e.ctrlKey && !e.metaKey) onClose?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, generating, onClose]);
+
   if (!isOpen) return null;
 
   const phase = progress?.phase || 'initializing';
@@ -128,7 +147,8 @@ export default function GenerationModal({
   const isFailed = !generating && error;
 
   // Get display label for this type
-  const typeLabel = TYPE_LABELS[type] || type.charAt(0).toUpperCase() + type.slice(1);
+  const typeLabel = (TYPE_LABELS[type] || type.charAt(0).toUpperCase() + type.slice(1))
+    + (onPod ? ' on pod' : '');
 
   // What the big viewer shows.
   let viewer = null;
@@ -311,12 +331,19 @@ export default function GenerationModal({
         <div className="gen-modal-footer">
           {generating ? (
             <>
+              <button
+                className="gen-modal-btn gen-modal-btn--background"
+                onClick={onClose}
+                title="Hide this window and keep working (Esc). The job strip above the tabs opens it again."
+              >
+                Run in background
+              </button>
               {isBatch && onSkip && (
                 <button
                   className="gen-modal-btn gen-modal-btn--skip"
                   onClick={onSkip}
                   disabled={!!stopping}
-                  title="Stop this image and move on to the next one"
+                  title="Stop this one and move on to the next"
                 >
                   <SkipForward />
                   {stopping === 'skip' ? 'Skipping…' : 'Skip'}
@@ -326,7 +353,7 @@ export default function GenerationModal({
                 className="gen-modal-btn gen-modal-btn--cancel"
                 onClick={onCancel}
                 disabled={!!stopping}
-                title={isBatch ? 'Stop this image and the rest of the batch' : 'Stop this generation'}
+                title={isBatch ? 'Stop this one and the rest of the batch' : 'Stop this generation'}
               >
                 <Square />
                 {stopping === 'cancel' ? 'Cancelling…' : isBatch ? 'Cancel batch' : 'Cancel'}

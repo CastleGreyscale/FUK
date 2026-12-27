@@ -7,13 +7,15 @@ Register with: setup_dataset_routes(app, generation_backend, datasets_root)
 
 import asyncio
 import json
+import uuid
 from pathlib import Path
 from typing import Optional, List
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+import job_slots
 from lora_dataset_manager import (
     get_variation_presets,
     set_prompt_config,
@@ -65,6 +67,33 @@ class ApproveRequest(BaseModel):
 
 
 # ============================================================================
+# Job slot
+# ============================================================================
+
+async def _claim_slot(slot: str) -> tuple:
+    """Claim the slot for a dataset job. Returns (slot id, state): the caller
+    puts the job (and for a rerun its variation) in state, which is what the
+    job strip shows. Raises SlotBusy (409)."""
+    state = {"job": None, "variation": None}
+    slot_id = f"dataset:{uuid.uuid4()}"
+
+    def view() -> dict:
+        job, variation = state["job"] or {}, state["variation"]
+        if variation:
+            return {"status": {"completed": "complete"}.get(variation["status"], variation["status"]),
+                    "phase": f"rerunning {variation.get('label', '')}", "error": variation.get("error")}
+        total = len(job.get("variations") or [])
+        done = sum(v["status"] in ("completed", "failed") for v in job.get("variations") or [])
+        # A cancel lets the current image finish; until then it's on its way out.
+        return {"status": "cancelled" if job.get("cancelled") else job.get("status", "queued"),
+                "phase": job.get("pod_phase") or job.get("subject_name"), "error": job.get("error"),
+                "progress": job.get("progress"), "current_step": done, "total_steps": total}
+
+    await job_slots.claim(slot, slot_id, "dataset", view=view)
+    return slot_id, state
+
+
+# ============================================================================
 # Endpoints
 # ============================================================================
 
@@ -96,7 +125,7 @@ async def list_jobs():
 
 
 @router.post("/create")
-async def create_job(request: CreateDatasetRequest, background_tasks: BackgroundTasks):
+async def create_job(request: CreateDatasetRequest):
     """Create and start a new dataset generation job."""
     if not request.source_paths:
         raise HTTPException(status_code=400, detail="At least one source image is required")
@@ -122,28 +151,36 @@ async def create_job(request: CreateDatasetRequest, background_tasks: Background
         else:
             resolved_sources.append(p)  # pass through; manager will skip if not found
 
-    job_id = create_dataset_job(
-        datasets_root=_datasets_root,
-        subject_name=request.subject_name,
-        subject_type=request.subject_type,
-        source_paths=resolved_sources,
-        selected_packs=request.selected_packs,
-        params=request.params,
-        prompt_config=_prompt_config,
-        excluded_variation_ids=request.excluded_variation_ids or [],
-    )
+    # Claimed before the job exists, so a refused one leaves no folder behind.
+    slot_id, state = await _claim_slot("pod" if request.remote else "local")
+    try:
+        job_id = create_dataset_job(
+            datasets_root=_datasets_root,
+            subject_name=request.subject_name,
+            subject_type=request.subject_type,
+            source_paths=resolved_sources,
+            selected_packs=request.selected_packs,
+            params=request.params,
+            prompt_config=_prompt_config,
+            excluded_variation_ids=request.excluded_variation_ids or [],
+        )
+    except BaseException:
+        job_slots.release(slot_id, forget=True)
+        raise
+    state["job"] = dataset_jobs[job_id]
 
     if request.remote:
         import pod_bridge
         dataset_jobs[job_id]["remote"] = True
-        background_tasks.add_task(pod_bridge.run_dataset_remote, job_id)
+        work = pod_bridge.run_dataset_remote(job_id)
     else:
-        background_tasks.add_task(run_dataset_job, job_id, _generation_backend)
+        work = run_dataset_job(job_id, _generation_backend)
+    job_slots.launch(slot_id, work)
     return {"job_id": job_id, "status": "queued"}
 
 
 @router.post("/adopt")
-async def adopt_job(request: AdoptRequest, background_tasks: BackgroundTasks):
+async def adopt_job(request: AdoptRequest):
     """Pod side: run a job another FUK created, from the folder it pushed here.
 
     Variations and seeds come from its manifest, so the set is the one the
@@ -157,19 +194,25 @@ async def adopt_job(request: AdoptRequest, background_tasks: BackgroundTasks):
             raise HTTPException(status_code=404, detail=f"Variation {request.variation_id!r} not found")
         if variation["status"] == "running":
             raise HTTPException(status_code=409, detail="Variation is already running")
+        slot_id, state = await _claim_slot("local")
+        state.update(job=job, variation=variation)
         # Before replying, so the workstation's first poll can't read the old result.
         variation["status"] = "running"
-        background_tasks.add_task(rerun_single_variation, request.job_id, request.variation_id,
-                                  _generation_backend)
+        job_slots.launch(slot_id, rerun_single_variation(request.job_id, request.variation_id,
+                                                         _generation_backend))
         return {"job_id": request.job_id, "status": "rerunning"}
 
     if existing and existing["status"] in ("queued", "running"):
         raise HTTPException(status_code=409, detail="That dataset job is already running here")
+    slot_id, state = await _claim_slot("local")
     try:
-        adopt_dataset_job(request.job_id, Path(request.job_dir))
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    background_tasks.add_task(run_dataset_job, request.job_id, _generation_backend)
+        state["job"] = adopt_dataset_job(request.job_id, Path(request.job_dir))
+    except BaseException as e:
+        job_slots.release(slot_id, forget=True)
+        if isinstance(e, FileNotFoundError):
+            raise HTTPException(status_code=404, detail=str(e))
+        raise
+    job_slots.launch(slot_id, run_dataset_job(request.job_id, _generation_backend))
     return {"job_id": request.job_id, "status": "queued"}
 
 
@@ -312,7 +355,7 @@ async def approve_variation(job_id: str, request: ApproveRequest):
 
 
 @router.post("/{job_id}/rerun/{variation_id}")
-async def rerun_variation(job_id: str, variation_id: str, background_tasks: BackgroundTasks,
+async def rerun_variation(job_id: str, variation_id: str,
                           remote: bool = False):
     """Re-generate a single variation, replacing its previous output (on the pod with remote)."""
     job = dataset_jobs.get(job_id)
@@ -323,14 +366,17 @@ async def rerun_variation(job_id: str, variation_id: str, background_tasks: Back
         raise HTTPException(status_code=404, detail=f"Variation {variation_id!r} not found")
     if variation["status"] == "running":
         raise HTTPException(status_code=409, detail="Variation is already running")
+    slot_id, state = await _claim_slot("pod" if remote else "local")
+    state.update(job=job, variation=variation)
     if remote:
         import pod_bridge
         # The local runner would set these itself; here the UI must see the
         # rerun start before the pod is even reached.
         variation.update(status="running", error=None, approved=None)
-        background_tasks.add_task(pod_bridge.run_dataset_remote, job_id, variation_id)
+        work = pod_bridge.run_dataset_remote(job_id, variation_id)
     else:
-        background_tasks.add_task(rerun_single_variation, job_id, variation_id, _generation_backend)
+        work = rerun_single_variation(job_id, variation_id, _generation_backend)
+    job_slots.launch(slot_id, work)
     return {"ok": True, "variation_id": variation_id}
 
 
