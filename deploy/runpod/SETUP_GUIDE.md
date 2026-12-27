@@ -15,9 +15,10 @@ downloads. Each session after that takes about 5 minutes to get going.
 ### Docker
 
 - **Image**: a snapshot of a whole Linux install: OS, Python, torch, FUK's
-  code, the vendored repos and patches, node modules. It's built once on your
-  machine by running `setup.sh` inside a clean Ubuntu, and it never changes
-  after that. Ours is about 8GB to download and 21GB unpacked.
+  code, the vendored repos and patches, node modules. It's built on your
+  machine from a clean Ubuntu, and it never changes after that. Ours is about
+  5.6GB to download and 16GB unpacked. It's stored as **layers**, and a
+  machine only downloads the layers it doesn't already have.
 - **Container**: a running copy of an image. Anything written inside a
   container is thrown away when it's deleted, unless it's written to a
   **volume** (a folder from outside that's plugged in).
@@ -125,15 +126,21 @@ cd ~/ai/fuk
 FUK_IMAGE=ghcr.io/castlegreyscale/fuk-runpod deploy/runpod/build.sh --push
 ```
 
-- **First build:** 10–15 minutes. It runs all of `setup.sh` inside the image:
-  the torch download, vendor clones and patches, SAM2 checkpoints, npm.
-- **Later builds:** if you only changed files in `deploy/`, about a minute.
-  Changes anywhere else in FUK rerun the install.
+- **First build:** 10–15 minutes. It does what `setup.sh` does: the torch
+  download, vendor clones and patches, SAM2 checkpoint and upscalers, npm.
+- **Later builds:** about a minute when only FUK's code changed. The install is
+  rerun only when its inputs change: `uv.lock`, the vendor manifest or patches,
+  `fuk/cli/setup.py` (tool downloads) or `fuk/ui/package.json`.
 - **Commit first.** `--push` refuses to publish an image built from
   uncommitted changes, because pods pull `:latest`. The image is tagged with
   the commit, e.g. `c18d29f`. Add `--allow-dirty` only for a deliberate test.
 - **Pushing:** `--push` sends both the commit tag and `:latest`. The first push
-  uploads about 8GB; later pushes only send the layers that changed.
+  uploads about 5.6GB. After a code-only change a push sends under 10MB, and
+  a host that has run any recent image downloads only that much on its next
+  start. Changing the environment (above) means one more multi-GB download.
+- **`--zstd`** (with `--push`) compresses the layers with zstd, which hosts
+  unpack faster. Try it once and watch the pod start; if it fails with a
+  "media type" or "unpack" error, push again without it.
 
 **Check:** GitHub → your profile → **Packages** shows `fuk-runpod`, marked
 **Private**. If it says Public, open it → **Package settings** → change
@@ -233,7 +240,7 @@ you. You can then skip 2.11.
    | GPUs, in order | one RunPod GPU id per line; the first with free capacity is used. Defaults: `NVIDIA H100 80GB HBM3`, `NVIDIA H100 NVL`, `NVIDIA H200` |
    | Datacenters | empty for any, or e.g. `US-GA-2` |
    | Network volume id | empty if you don't use one |
-   | Disk | 200 GB without a volume (image ~21GB + LTX ~95GB + the SDR→HDR transformer 42GB) |
+   | Disk | 200 GB without a volume (image ~16GB + LTX ~95GB + the SDR→HDR transformer 42GB) |
    | Your SSH key | optional: your `~/.ssh/id_ed25519.pub` line, so `fukpod` also works |
    | Auto-stop idle | minutes with no pod jobs before FUK stops the pod (default 20; 0 = never) |
    | Pod safety net | minutes the pod waits, with no connection and nothing left to collect, before terminating itself (default 90; 0 = never) |
@@ -259,7 +266,7 @@ on its own.
 | Type | Pod | |
 | Container image | `ghcr.io/castlegreyscale/fuk-runpod:latest` | Or pin a tag like `:c18d29f` to stay on a known build |
 | Container registry credentials | `ghcr` (from 2.8) | The image is private |
-| Container disk | **40 GB** | The image unpacks to ~21GB |
+| Container disk | **40 GB** | The image unpacks to ~16GB |
 | Volume disk | **0** | We use the network volume instead |
 | Volume mount path | `/workspace` | Where FUK expects its data |
 | Expose HTTP ports | *(leave empty)* | Never publish FUK's UI |
@@ -365,8 +372,9 @@ the pod's own UI. Parts 3 and 4 don't mix within a session; pick one.
    If that leaves no machines, see the CUDA entry in Part 5.
 7. **Deploy**.
 
-The first boot on a host downloads the image (8GB, a few minutes). After that,
-FUK starts in under a minute.
+The first boot on a host downloads the image (about 5.6GB, a few minutes). A
+host that ran an earlier build fetches only the layers that changed. After
+that, FUK starts in under a minute.
 
 Billing runs from now until you **terminate**.
 
@@ -490,7 +498,7 @@ fukpod pull ~/Projects/projects/clientX
 | Symptom | Likely cause / fix |
 |---|---|
 | **Start pod:** *No GPU available right now* | None of your preferred GPUs has free capacity (in your chosen datacenters). Add more GPU ids or datacenters in the panel's settings, or try again later. |
-| **Start pod** stuck on *starting* | The first start on a host pulls the 8GB image. Over ~10 minutes, check the pod's Logs tab on RunPod. The pod bills while starting; **Stop pod** works at any stage. |
+| **Start pod** stuck on *starting* | The first start on a host pulls the 5.6GB image. Over ~10 minutes, check the pod's Logs tab on RunPod. The pod bills while starting; **Stop pod** works at any stage. |
 | **Run on pod** is greyed out | No pod is connected. Start one (Part 3) or use manual connect, then wait for the Status card to go green. |
 | A pod job fails with *Open a project first* | Pod results land in the open project's cache, so a project must be open. |
 | A pod job fails with *outside your home folder* | An input lives outside `$HOME`, so the pod can't see it. Move it into the project. |

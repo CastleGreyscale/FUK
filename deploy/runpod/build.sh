@@ -7,6 +7,10 @@
 #
 #   --push          push both tags once built (registry login needed)
 #   --allow-dirty   let --push publish an image built from uncommitted changes
+#   --zstd          with --push: compress the pushed layers with zstd instead of
+#                   gzip. Hosts unpack them several times faster. Opt-in until a
+#                   RunPod host has been seen pulling one; if a pod then fails
+#                   with a "media type" or "unpack" error, push again without it.
 #
 # The build context is exactly the files git can see — tracked plus untracked
 # but not ignored — taken from the working tree. That keeps venvs, models and
@@ -16,13 +20,20 @@ set -euo pipefail
 
 PUSH=0
 ALLOW_DIRTY=0
+ZSTD=0
 for arg in "$@"; do
     case "$arg" in
         --push) PUSH=1 ;;
         --allow-dirty) ALLOW_DIRTY=1 ;;
+        --zstd) ZSTD=1 ;;
         *) echo "unknown option: $arg" >&2; exit 1 ;;
     esac
 done
+
+if [ "$ZSTD" = 1 ] && [ "$PUSH" = 0 ]; then
+    echo "✗ --zstd only applies to a push: add --push." >&2
+    exit 1
+fi
 
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 
@@ -40,6 +51,13 @@ if [ "$PUSH" = 1 ] && [[ "$SHA" == *-dirty ]] && [ "$ALLOW_DIRTY" = 0 ]; then
     exit 1
 fi
 
+# zstd is chosen when the layers are exported, so a zstd push happens inside
+# the build: the image is pushed under both -t tags and also kept locally.
+OUTPUT=()
+if [ "$ZSTD" = 1 ]; then
+    OUTPUT=(--output type=image,push=true,compression=zstd,force-compression=true,oci-mediatypes=true)
+fi
+
 echo "→ Building $IMAGE:$SHA (torch index ${FUK_TORCH_INDEX:-cu132})"
 
 # Deleted-but-tracked files are still listed by ls-files; filter to what exists
@@ -54,12 +72,15 @@ git ls-files -z --cached --others --exclude-standard --deduplicate \
         --build-arg FUK_TORCH_INDEX="${FUK_TORCH_INDEX:-cu132}" \
         --build-arg FUK_GIT_SHA="$SHA" \
         -t "$IMAGE:$SHA" -t "$IMAGE:latest" \
+        "${OUTPUT[@]}" \
         -
 
 echo ""
 echo "✓ Built $IMAGE:$SHA"
 
-if [ "$PUSH" = 1 ]; then
+if [ "$ZSTD" = 1 ]; then
+    echo "✓ Pushed $IMAGE:$SHA and :latest (zstd layers)"
+elif [ "$PUSH" = 1 ]; then
     docker push "$IMAGE:$SHA"
     docker push "$IMAGE:latest"
     echo "✓ Pushed $IMAGE:$SHA and :latest"
