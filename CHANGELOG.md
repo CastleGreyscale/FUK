@@ -5,6 +5,9 @@ publishes the section for that version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **FUK makes room on the GPU.** WTF's AI (search and transcripts), DAMMIT and Ollama keep models loaded between uses, several GB that a pipeline may need. FUK now asks them to unload before anything here uses the GPU: generations, post-processing, layers, exports, the dataset builder and LoRA training. The models load again when next needed, and Ollama models running on the CPU stay. `/health` also says `gpu_busy`, so WTF's indexing and transcribing wait until FUK is done. Generations and post-processing on a pod leave the others alone.
+
 ## [0.1.8] - 2026-12-24
 
 ### Fixed
