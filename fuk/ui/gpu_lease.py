@@ -48,7 +48,9 @@ def acquire(holder: str) -> bool:
         if _holder is not None and _holder != holder:
             return False
         _holder = holder
-        return True
+    for fn in _on_acquire:
+        fn()
+    return True
 
 
 def release(holder: str) -> None:
@@ -62,6 +64,14 @@ def holder() -> Optional[str]:
     return _holder
 
 
+_on_acquire: list[Callable[[], None]] = []
+
+
+def on_acquire(fn: Callable[[], None]) -> None:
+    """Call fn() whenever the lease is taken. It must be quick and not raise."""
+    _on_acquire.append(fn)
+
+
 # Predicates `fn(path) -> bool` naming GPU_ROUTES that currently need no GPU,
 # such as Expand while its text model runs on the CPU (llm_endpoints).
 _exemptions: list[Callable[[str], bool]] = []
@@ -73,10 +83,15 @@ def exempt(fn: Callable[[str], bool]) -> None:
     _exemptions.append(fn)
 
 
-def blocks(method: str, path: str) -> bool:
-    """Whether this request must be refused while the lease is held."""
-    if _holder is None or method != "POST":
+def uses_gpu(method: str, path: str) -> bool:
+    """Whether this request loads models onto the GPU."""
+    if method != "POST":
         return False
     if not any(p.search(path) for p in GPU_ROUTES):
         return False
     return not any(fn(path) for fn in _exemptions)
+
+
+def blocks(method: str, path: str) -> bool:
+    """Whether this request must be refused while the lease is held."""
+    return _holder is not None and uses_gpu(method, path)

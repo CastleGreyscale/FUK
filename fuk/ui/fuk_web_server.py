@@ -504,6 +504,7 @@ app.add_middleware(
 import gpu_lease
 from task_runner import run_tracked
 from fastapi.responses import JSONResponse
+import gpu_neighbours
 
 
 @app.middleware("http")
@@ -512,6 +513,12 @@ async def _gpu_lease_guard(request, call_next):
         return JSONResponse(status_code=409, content={
             "detail": "LoRA training is using the GPU. Stop it in Utilities → LoRA Training, "
                       "or wait for it to finish."})
+    path = request.url.path
+    # Generations and tasks see to it themselves (@gpu_neighbours.local_gpu_job):
+    # only they know whether they run here or on the pod.
+    if gpu_lease.uses_gpu(request.method, path) and not path.startswith(("/api/generate/", "/api/task/")):
+        async with gpu_neighbours.using_gpu():
+            return await call_next(request)
     return await call_next(request)
 
 
@@ -1141,6 +1148,7 @@ def _resolve_request_prompt(request, mode: str) -> tuple[str, str, dict]:
     }
 
 
+@gpu_neighbours.local_gpu_job
 async def run_image_generation(generation_id: str, request: ImageGenerationRequest):
     """Background task for image generation"""
 
@@ -1579,6 +1587,7 @@ async def generate_image(request: ImageGenerationRequest, background_tasks: Back
 # Video Generation
 # ============================================================================
 
+@gpu_neighbours.local_gpu_job
 async def run_video_generation(generation_id: str, request: VideoGenerationRequest):
     """Background task for video generation"""
     
@@ -2354,6 +2363,8 @@ async def health_check():
             "seed_favorites"
         ],
         "active_generations": len(active_generations),
+        # WTF holds its own GPU work while this is true (gpu_neighbours).
+        "gpu_busy": gpu_neighbours.gpu_busy(),
         "backend": "diffsynth",
         "vendor_dir": str(VENDOR_DIR),
         "output_root": str(OUTPUT_ROOT),
@@ -4443,6 +4454,7 @@ async def start_task(request: TaskRequest, background_tasks: BackgroundTasks):
 # Background runner
 # ---------------------------------------------------------------------------
 
+@gpu_neighbours.local_gpu_job
 async def _run_generic_task(generation_id: str, task_type: str, payload: dict):
     """Execute any task with full stdout/stderr capture. The record's end
     state, cancel included, is task_runner's."""
