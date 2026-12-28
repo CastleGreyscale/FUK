@@ -243,10 +243,87 @@ ENTITY_PREFIX = "@"
 UTILITY_PREFIXES = ("@", "_")
 MASK_LAYER = "_mask"
 SELECTION_LAYER = "_fuk_selection"
+# `_ref`, `_ref2`, `_ref container`: a reference picture for an edit model.
+_REF_NAME = re.compile(r"_ref(\d*)(?![a-z0-9])", re.IGNORECASE)
+_MASK_NAME = re.compile(r"_mask(\d*)(?![a-z0-9])", re.IGNORECASE)
 
 
 def is_utility(name: str) -> bool:
     return name.startswith(UTILITY_PREFIXES)
+
+
+def _label(text: str) -> str:
+    """What pairs layers: the words after `_mask` / `_ref`, whatever joins them."""
+    return " ".join(re.split(r"[\s_\-:]+", text.lower())).strip()
+
+
+def edit_layers(names: list[str]) -> dict[str, dict]:
+    """Group `_mask` and `_ref` layers into edits. Indexes into `names` (top-first).
+
+    `_mask door` makes an edit "door" that gets `_ref door` and `_ref2 door`;
+    `_mask2` makes "2", which also gets a bare `_ref2`. "" is the main edit: the
+    selection or plain `_mask`, with every reference no other edit claims.
+    References are ordered by their number (none = first), then top to bottom;
+    the document is image 1, so an edit's first reference is image 2.
+    """
+    edits: dict[str, dict] = {"": {"mask": None, "refs": []}}
+    for i, name in enumerate(names):
+        if m := _MASK_NAME.match(name):
+            edit = edits.setdefault(_label(m.group(1) + " " + name[m.end():]), {"mask": None, "refs": []})
+            if edit["mask"] is None:
+                edit["mask"] = i
+    found = []
+    for i, name in enumerate(names):
+        if m := _REF_NAME.match(name):
+            number, label = m.group(1), _label(name[m.end():])
+            if not label and number in edits:
+                label = number
+            found.append((int(number or 0), i, label if label in edits else ""))
+    for _, i, label in sorted(found):
+        edits[label]["refs"].append(i)
+    return edits
+
+
+# A placed generation: `FUK img_gen_012 s1234`, then the edit's name if it had one.
+_RESULT_NAME = re.compile(r"FUK (img_gen_\d+) s(\d+)(?!\d)")
+
+
+def parse_result(name: str) -> dict | None:
+    """The History entry and seed a result layer's name points to."""
+    m = _RESULT_NAME.match(name)
+    return {"layer": name, "entry": m.group(1), "seed": int(m.group(2))} if m else None
+
+
+def name_references(prompt: str, names: list[str]) -> str:
+    """The prompt with `_ref` layer names turned into what the model calls them.
+
+    `names` are the layers sent as image 2, 3, ...; the model never sees a layer
+    name. `_ref` alone also finds `_ref container`, and `_ref2` finds `_ref2 door`.
+    """
+    numbers: dict[str, int] = {}
+    for i, name in enumerate(names):
+        numbers.setdefault(name.lower(), i + 2)
+    for i, name in enumerate(names):
+        if m := _REF_NAME.match(name):
+            numbers.setdefault(m.group(0).lower(), i + 2)
+    if not numbers:
+        return prompt
+    known = "|".join(re.escape(n) for n in sorted(numbers, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{known})(?!\w)", lambda m: f"image {numbers[m.group(0).lower()]}",
+                  prompt, flags=re.IGNORECASE)
+
+
+def reference_image(rgba: np.ndarray) -> np.ndarray | None:
+    """A reference layer's own pixels, cropped to what is painted, on white.
+
+    Not pasted onto the canvas: the model gets the layer at its full size, even
+    where it hangs off the document. None when nothing is painted.
+    """
+    rgba = to_8bit(rgba)
+    ys, xs = np.nonzero(rgba[..., 3])
+    if not len(ys):
+        return None
+    return flatten_rgb(rgba[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
 
 
 def _to_rgba(arr: np.ndarray) -> np.ndarray:
@@ -335,6 +412,26 @@ def mask_from_layer(rgba: np.ndarray) -> np.ndarray:
     if alpha.min() < 255:
         return alpha.copy()
     return cv2.cvtColor(rgba8[..., :3], cv2.COLOR_RGB2GRAY)
+
+
+def inpaint_alpha(mask: np.ndarray, size: tuple[int, int], feather: int) -> np.ndarray:
+    """An 8-bit inpaint mask at `size` (w, h) with its soft edge, as FUK's
+    paste-back shapes it (PipelineRunner.composite_inpaint)."""
+    mask = to_8bit(mask)
+    if mask.ndim == 3:
+        mask = cv2.cvtColor(mask[..., :3], cv2.COLOR_RGB2GRAY)
+    if (mask.shape[1], mask.shape[0]) != tuple(size):
+        mask = cv2.resize(mask, size, interpolation=cv2.INTER_LINEAR)
+    return cv2.GaussianBlur(mask, (0, 0), feather / 2) if feather > 0 else mask
+
+
+def blend(base: np.ndarray, over: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """8-bit RGB `over` on `base` under an 8-bit alpha. `base` is resized to fit."""
+    h, w = over.shape[:2]
+    if base.shape[:2] != (h, w):
+        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_CUBIC)
+    a = alpha[..., None].astype(np.float32) / 255.0
+    return np.round(over[..., :3] * a + base[..., :3] * (1.0 - a)).astype(np.uint8)
 
 
 _UNSAFE_NAME = re.compile(r"[/\\\x00-\x1f]")
@@ -603,13 +700,37 @@ def export_document(pc: PhotoCraftClient, ex: Exchange, doc_index: Optional[int]
     return Export(ora=read_ora(ora_path), ora_path=ora_path, doc=doc, selection_layer=sel_layer)
 
 
+def _place_above(pc: PhotoCraftClient, target: int, above: Optional[str]) -> dict | None:
+    """The row a new layer should go on top of; None = the active layer will do."""
+    listed = pc.execute("layer.list", document=target, flat=True) or {}
+    rows = listed.get("layers") or []
+    if above:
+        row = next((r for r in rows if r.get("name") == above), None)
+        if row is not None:
+            return row
+    active = next((r for r in rows if r.get("id") == listed.get("activeLayer")), None)
+    if active is None or not is_utility(active.get("name", "")):
+        return None
+    return next((r for r in rows if r.get("visible") and not r.get("depth")
+                 and not is_utility(r.get("name", ""))), None)
+
+
 def place_array(pc: PhotoCraftClient, ex: Exchange, image: np.ndarray, name: str,
-                doc_index: Optional[int] = None, fit: bool = True) -> dict:
+                doc_index: Optional[int] = None, fit: bool = True, layer_mask: bool = False,
+                above: Optional[str] = None, hide_below: bool = False) -> dict:
     """Add an image to a document as a new layer named `name`.
 
     The image is staged in the exchange inbox, opened as its own document,
     copied into the target with layer.copyToDocument (which keeps its
     position: canvas-sized images land at 0,0) and the staging document closed.
+    With `layer_mask` the image's alpha becomes the layer's mask, which keeps
+    the pixels under it. That happens in the staging document, so the target
+    gets one undo step and keeps its selection.
+
+    The layer lands above the active one, or above the layer named `above`
+    (`hide_below` then hides that one). When the active layer is a utility
+    layer, it goes above the picture instead: a `_ref` at the bottom of the
+    stack would leave the result hidden under everything.
     """
     doc = resolve_document(pc, doc_index)
     target = doc["index"]
@@ -617,6 +738,10 @@ def place_array(pc: PhotoCraftClient, ex: Exchange, image: np.ndarray, name: str
     if fit:
         image, resized = fit_back(image, int(doc["width"]), int(doc["height"]))
     name = layer_name(name)
+    base = _place_above(pc, target, above)
+    if base is not None:
+        pc.execute("document.activate", document=target)
+        pc.execute("layer.select", layer=base["id"])
     ex.ensure()
     staged = write_png(ex.inbox / f"{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns() % 1_000_000:06d}.png", image)
 
@@ -628,6 +753,12 @@ def place_array(pc: PhotoCraftClient, ex: Exchange, image: np.ndarray, name: str
         rows = (pc.execute("layer.list", document=src) or {}).get("layers") or []
         if not rows:
             raise PhotoCraftError("protocol", "the staged document has no layers")
+        if layer_mask:
+            try:
+                pc.execute("layer.layerMask.fromTransparency", layer=rows[0]["id"])
+            except PhotoCraftError as e:
+                if e.kind != "remote":
+                    raise           # refused: the layer still lands, cut out by its transparency
         copied = pc.execute("layer.copyToDocument", document=target, source=src,
                             layers=[rows[0]["id"]], name=name) or {}
     finally:
@@ -637,6 +768,10 @@ def place_array(pc: PhotoCraftClient, ex: Exchange, image: np.ndarray, name: str
             except PhotoCraftError:
                 pass
     layer_ids = copied.get("layers") or [None]
+    if base is not None and base.get("kind") == "Group" and layer_ids[0] is not None:
+        pc.execute("layer.moveTo", layer=layer_ids[0], target=base["id"], position="above")
+    if hide_below and base is not None and base.get("name") == above:
+        pc.execute("layer.setProps", layers=[base["id"]], visible=False)
     h, w = image.shape[:2]
     return {"document": target, "doc_name": doc.get("name"), "layer": layer_ids[0], "name": name,
             "resized": resized, "size": [w, h], "doc_size": [doc["width"], doc["height"]]}

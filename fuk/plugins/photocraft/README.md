@@ -67,6 +67,8 @@ Config lives in `defaults.json → tools.photocraft`:
 |---|---|
 | `@<prompt>` (e.g. `@a red car`) | One EliGen entity. Its painted pixels (alpha, or luminance if the layer is opaque) are the region. The layer nearest the top of the Layers panel becomes entity 01. Hidden or visible both work. |
 | `_mask` | Inpaint mask when there's no selection. White or painted means repaint. |
+| `_ref`, `_ref2`, `_ref container` | Panel runs: a reference picture for an edit model (Qwen Edit, Qwen-Image 2.1, FLUX.2). The document is image 1, the first `_ref` layer image 2, and so on, in edit and inpaint runs alike. Order is by the number in the name, then top to bottom; the panel lists which is which. In the prompt, write either `image 2` or the layer's name: names are sent as their image number. The layer is sent cropped to its pixels, not as part of the canvas, so keep it large: it may be hidden and may hang off the canvas. A layer mask is applied. |
+| `_mask door` + `_ref door` | A separate edit, "door", so one document can hold several. It gets its own mask, references (`_ref door`, `_ref2 door`) and prompt; choose it under **Edit** in the panel. `_mask2` works too, and takes a plain `_ref2`. References no edit claims go to the main edit. |
 | a selection | Inpaint mask. A selection wins over `_mask`. |
 
 `@` and `_` layers are always left out of the composite FUK receives. The bridge
@@ -133,10 +135,32 @@ A key PhotoCraft already uses for a command is left unbound and reported
 3. With diffusion preview on, each preview frame replaces a `_fuk_preview`
    layer. At the end, history is taken back to before the first frame,
    provided you didn't edit meanwhile, so the preview leaves no undo steps.
-4. The result lands as a layer `FUK img_gen_012 s1234`. A full run keeps its
+4. The result lands as a layer `FUK img_gen_012 s1234`. An inpaint result has the
+   selection or `_mask`, with its soft edge, as its layer mask: only the edit covers
+   your picture, and the rest of the document stays at its own resolution. The layer
+   holds the model's whole picture, so paint on the mask to show more or less of it.
+   (Turning off the Image tab's keep-the-original option for that model places it unmasked.)
+   A full run keeps its
    history entry (with `source.png`, the inputs and a `photocraft` block in
    its metadata) and writes the seed back to the shot. A quick preview is
    parked until **Save preview to History** or the next run.
+
+**Several edits in one document.** Each `_mask <name>` layer adds an entry to the
+panel's **Edit** menu. The hotkeys run the chosen one. A named edit ignores the
+selection. Edits run on the picture as it stands, so earlier results are included,
+and each result layer ends with its edit's name. Prompts are kept per edit name in
+the shot, not in the document.
+
+**Another take of a result.** Select a `FUK img_gen_012 s1234` layer and press
+**Re-run**. The panel loads that run's prompt, seed, model and LoRAs, and runs use the
+picture, mask and references saved in its History entry, not the document as it
+is now. A new take lands above the old one, which is hidden, so you can switch
+between them. **Stop** brings back your own settings. The start of the layer's name is
+the link to its entry: rename after it, not over it. A quick preview can be run
+again once it is saved to History.
+
+A result goes above the active layer, or on top of the picture when the active
+layer is a `_` or `@` one.
 
 Notices in PhotoCraft say when a run starts, finishes or fails.
 

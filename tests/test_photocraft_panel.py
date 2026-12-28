@@ -80,6 +80,11 @@ class FakeApp:
         index = self.active if index is None else index
         return next(d for d in self.docs if d["index"] == index)
 
+    @staticmethod
+    def _active_layer(d):
+        ids = [l["id"] for l in d["layers"]]
+        return d.get("active_layer") if d.get("active_layer") in ids else ids[0]
+
     def _edit(self, d, label):
         d["history"].append(label)
         d["redo"] = []
@@ -122,6 +127,7 @@ class FakeApp:
             return {"name": d["name"], "path": d["path"], "width": d["width"], "height": d["height"],
                     "depth": 8, "hasSelection": d["selection"] is not None, "history": list(d["history"]),
                     "revision": d["revision"], "snapshots": list(d["snapshots"]),
+                    "activeLayer": self._active_layer(d),
                     "layers": [{"id": l["id"], "name": l["name"]} for l in d["layers"]]}
         if cmd == "document.activate":
             self.active = p["document"]
@@ -130,7 +136,10 @@ class FakeApp:
             d = self._doc(p.get("document"))
             return {"layers": [{"id": l["id"], "name": l["name"], "visible": l["visible"], "kind": "Pixel",
                                 "bounds": [l["x"], l["y"], l["px"].shape[1], l["px"].shape[0]]}
-                               for l in d["layers"]], "activeLayer": d["layers"][0]["id"]}
+                               for l in d["layers"]], "activeLayer": self._active_layer(d)}
+        if cmd == "layer.select":
+            self._doc()["active_layer"] = p["layer"]
+            return None
         if cmd == "image.duplicate":
             src = self._doc()
             dup = {**src, "index": len(self.docs), "name": p.get("name", "copy"), "path": None,
@@ -143,6 +152,7 @@ class FakeApp:
             for l in d["layers"]:
                 if l["id"] in (p.get("layers") or [p.get("layer", d["layers"][0]["id"])]):
                     l["visible"] = p.get("visible", l["visible"])
+                    l["name"] = p.get("name", l["name"])
             return None
         if cmd == "layer.new.layer":
             d = self._doc()
@@ -159,11 +169,20 @@ class FakeApp:
             x, y, w, h = d["selection"] or (0, 0, d["width"], d["height"])
             d["layers"][0]["px"][y:y + h, x:x + w] = (255, 255, 255, 255)
             return None
+        if cmd == "layer.layerMask.fromTransparency":
+            layer = next(l for l in self._doc()["layers"] if l["id"] == p["layer"])
+            layer["mask"], px = layer["px"][..., 3].copy(), layer["px"].copy()
+            px[..., 3] = 255
+            layer["px"] = px
+            self._edit(self._doc(), "From Transparency")
+            return None
         if cmd == "layer.copyToDocument":
             src, dst = self._doc(p.get("source")), self._doc(p["document"])
             self.next_id += 1
             layer = next(l for l in src["layers"] if l["id"] == p["layers"][0])
-            dst["layers"].insert(0, {**layer, "id": self.next_id, "name": p.get("name", layer["name"])})
+            at = [l["id"] for l in dst["layers"]].index(self._active_layer(dst))
+            dst["active_layer"] = self.next_id
+            dst["layers"].insert(at, {**layer, "id": self.next_id, "name": p.get("name", layer["name"])})
             self._edit(dst, "Duplicate Layer")
             return {"layers": [self.next_id]}
         if cmd == "layer.delete":
@@ -340,6 +359,86 @@ def test_payload_carries_each_input_kind():
     assert "control_image_paths" not in inpaint
     text = ps.build_payload(slot, "m", set(), "text", inputs, steps=30, seed=7, live_preview=False)
     assert not {"control_image_paths", "inpaint_image_path", "eligen_source"} & set(text)
+
+
+def test_reference_layers_are_ordered_by_number_then_position():
+    names = ["_ref3", "plate", "_ref container", "_reference", "_Ref2", "_ref", "_mask", "_ref2x"]
+    refs = pb.edit_layers(names)[""]["refs"]
+    assert [names[i] for i in refs] == ["_ref container", "_ref", "_Ref2", "_ref3"]
+
+
+def test_masks_and_references_pair_up_by_name():
+    names = ["_mask door", "_ref2 door", "_ref_Door", "_mask", "_ref", "_ref sky", "_mask2", "_ref2", "plate"]
+    edits = {k: (v["mask"], [names[i] for i in v["refs"]]) for k, v in pb.edit_layers(names).items()}
+    assert edits == {"door": (0, ["_ref_Door", "_ref2 door"]), "": (3, ["_ref", "_ref sky"]), "2": (6, ["_ref2"])}
+
+
+def test_result_layers_point_to_their_entry():
+    assert pb.parse_result("FUK img_gen_012 s1234 door") == {
+        "layer": "FUK img_gen_012 s1234 door", "entry": "img_gen_012", "seed": 1234}
+    assert pb.parse_result("FUK preview s1234") is None
+
+
+def test_each_edit_keeps_its_own_prompt():
+    state = _shot()
+    ps.apply_settings(state, {"edit": "door"})
+    ps.apply_settings(state, {"prompt": "a red door", "steps": 12})
+    # a prompt sent together with a switch belongs to the edit being left
+    ps.apply_settings(state, {"prompt": "a green door", "edit": ""})
+    image = state["tabs"]["image"]
+    slot = image["modelSettings"]["qwen_image"]
+    assert slot["prompt"] == "web prompt" and slot["steps"] == 12
+    assert image["photocraft"]["edits"] == {"door": {"prompt": "a green door"}}
+
+
+def test_layer_names_in_the_prompt_become_image_numbers():
+    names = ["_ref container", "_ref2"]
+    assert pb.name_references("put _ref container by _REF2, like _ref.", names) == \
+        "put image 2 by image 3, like image 2."
+    assert pb.name_references("keep my_ref and _reference", names) == "keep my_ref and _reference"
+    assert pb.name_references("take _ref", []) == "take _ref"
+
+
+def test_an_edit_model_inpaints_with_the_document_in_view():
+    inputs = {"width": 320, "height": 192, "composite": "/c.png", "mask": "/m.png", "references": [
+        {"image": 2, "layer": "_ref", "path": "/r.png", "size": [9, 9]}]}
+    slot = {"prompt": "the box from _ref"}
+    kw = {"steps": 9, "seed": 7, "live_preview": False}
+    p = ps.build_payload(slot, "m", {"inpaint", "edit_image"}, "inpaint", inputs, **kw)
+    assert p["control_image_paths"] == ["/c.png", "/r.png"] and p["inpaint_mask_path"] == "/m.png"
+    assert p["prompt"] == "the box from image 2"
+    p = ps.build_payload(slot, "m", {"inpaint", "edit_image"}, "inpaint", {**inputs, "references": []}, **kw)
+    assert p["control_image_paths"] == ["/c.png"]
+
+
+def test_reference_image_is_the_layers_own_pixels_on_white():
+    px = np.zeros((60, 80, 4), np.uint8)
+    px[10:40, 20:70] = (200, 30, 30, 255)
+    px[10, 20] = (0, 0, 0, 0)
+    out = pb.reference_image(px)
+    assert out.shape == (30, 50, 3)
+    assert tuple(out[0, 0]) == (255, 255, 255) and tuple(out[5, 5]) == (200, 30, 30)
+    assert pb.reference_image(np.zeros((8, 8, 4), np.uint8)) is None
+
+
+def test_document_summary_lists_reference_layers_not_groups():
+    summary = ps._doc_summary({"layers": [
+        {"name": "_ref", "kind": "Group", "children": [{"name": "_ref2", "kind": "Pixel"}]},
+        {"name": "_ref1", "kind": "Smart Object"}]})
+    assert summary["references"] == ["_ref1", "_ref2"]
+
+
+def test_only_the_first_edit_image_is_forced_to_the_output_size(tmp_path):
+    base = pytest.importorskip("core.pipeline_base")
+    paths = []
+    for name, size in (("doc", (800, 450)), ("square", (1250, 1250)), ("tall", (100, 200))):
+        paths.append(tmp_path / f"{name}.png")
+        Image.new("RGB", size).save(paths[-1])
+    cls = type("P", (), {"log_prefix": "T", "resolve_image_list": base.PipelineRunner.resolve_image_list})
+    doc, square, tall = cls().resolve_image_list(paths, 1680, 944)
+    assert doc.size == (1680, 944)
+    assert square.size == (1264, 1264)
+    assert tall.size == (896, 1776)
 
 
 def test_seed_modes_match_the_image_tab():
@@ -569,6 +668,10 @@ def _wait(predicate, timeout=10.0):
     return False
 
 
+def _result_layer(server):
+    return next(l for l in server.app.docs[0]["layers"] if l["name"].startswith("FUK "))
+
+
 def _run_done():
     return ps._state["run"]["status"] in ("done", "failed", "cancelled")
 
@@ -582,7 +685,7 @@ def test_full_run_places_layer_records_seed_and_keeps_entry(session):
     assert run["status"] == "done", run["error"]
     assert run["kind"] == "control" and gen.payloads[0]["control_image_paths"]
     names = [l["name"] for l in doc["layers"]]
-    assert names[0].startswith("FUK img_gen_") and names[0].endswith("s1234")
+    assert names[1].startswith("FUK img_gen_") and names[1].endswith("s1234") and names[2] == "plate"
     assert pb.PREVIEW_LAYER not in names
     assert doc["history"] == ["Open", "Duplicate Layer"], "the preview frames must leave no history"
     slot = json.loads((folder / filename).read_text())["tabs"]["image"]["modelSettings"]["qwen_image"]
@@ -607,8 +710,173 @@ def test_selection_makes_an_inpaint_run(session):
     assert 0 < mask.mean() < 0.5 and (xs.min(), ys.min()) == (10, 10)
 
 
+def test_inpaint_result_lands_with_the_mask_and_the_entry_is_pasted_back(session):
+    server, _, _, _ = session
+    doc = server.app.docs[0]
+    doc["selection"] = (100, 60, 120, 80)
+    ps.start_run("full")
+    assert _wait(_run_done)
+    run = ps._state["run"]
+    assert run["status"] == "done", run["error"]
+    layer = _result_layer(server)
+    assert layer["mask"][100, 160] == 255 and layer["mask"][5, 5] == 0
+    assert 0 < layer["mask"][100, 100] < 255, "the edge is feathered"
+    assert (layer["px"][5, 5] == (200, 200, 200, 255)).all(), "the whole picture is under the mask"
+    assert doc["history"] == ["Open", "Duplicate Layer"] and doc["selection"] == (100, 60, 120, 80)
+    entry = Path(pe.get_cache_root()) / run["entry"]
+    pasted = Image.open(entry / "generated.png").convert("RGB")
+    assert pasted.getpixel((160, 100)) == (200, 200, 200) and pasted.getpixel((5, 5)) == (90, 90, 90)
+    assert json.loads((entry / "metadata.json").read_text())["inpaint_preserve"] is True
+
+
+def _paint(server, id, name, box, colour=(255, 255, 255, 255), at=0):
+    x, y, w, h = box
+    server.app.docs[0]["layers"].insert(at, {"id": id, "name": name, "visible": True, "x": x, "y": y,
+                                             "px": _rgba(w, h, colour)})
+
+
+def test_a_named_edit_uses_its_own_mask_reference_and_prompt(session, monkeypatch):
+    server, _, gen, (_, filename) = session
+    monkeypatch.setitem(ps._ctx, "model_supports", lambda m: ["edit_image", "inpaint"])
+    doc = server.app.docs[0]
+    _paint(server, 20, "_mask", (0, 0, 30, 30))
+    _paint(server, 21, "_mask door", (200, 100, 40, 40))
+    _paint(server, 22, "_ref", (0, 0, 300, 300), (255, 0, 0, 255))
+    # the door's reference is the active layer, at the very bottom of the stack
+    _paint(server, 23, "_ref door", (0, 0, 280, 280), (0, 0, 255, 255), at=len(doc["layers"]))
+    doc["active_layer"], doc["selection"] = 23, (5, 5, 10, 10)
+    pe.patch_shot_file(filename, lambda s: ps.apply_settings(s, {"edit": "door"}))
+    ps.start_run("full")
+    assert _wait(_run_done)
+    assert "prompt" in ps._state["run"]["error"], "an edit doesn't borrow the main prompt"
+
+    pe.patch_shot_file(filename, lambda s: ps.apply_settings(s, {"prompt": "the door from _ref door"}))
+    ps.start_run("full")
+    assert _wait(_run_done)
+    run, payload = ps._state["run"], gen.payloads[0]
+    assert run["status"] == "done", run["error"]
+    assert payload["prompt"] == "the door from image 2"
+    ys, xs = np.nonzero(np.asarray(Image.open(payload["inpaint_mask_path"]).convert("L")) > 127)
+    assert (xs.min(), ys.min(), xs.max(), ys.max()) == (200, 100, 239, 139)
+    refs = payload["control_image_paths"][1:]
+    assert len(refs) == 1 and Image.open(refs[0]).getpixel((0, 0)) == (0, 0, 255)
+    names = [l["name"] for l in doc["layers"]]
+    assert names[names.index("plate") - 1].endswith("s1234 door"), "on the picture, not under it"
+
+
+def test_rerun_makes_a_take_from_the_same_inputs_above_the_old_layer(session, monkeypatch):
+    server, _, gen, (folder, filename) = session
+    monkeypatch.setitem(ps._ctx, "model_supports", lambda m: ["edit_image", "inpaint"])
+    doc = server.app.docs[0]
+    _paint(server, 21, "_mask", (200, 100, 40, 40))
+    _paint(server, 22, "_ref", (0, 0, 300, 300), (255, 0, 0, 255))
+    with pytest.raises(ps.RunError):
+        ps.load_rerun()                     # no result layer selected
+    ps.start_run("full")
+    assert _wait(_run_done)
+    first = ps._state["run"]["layer"]
+    # what the real server writes and the fake generator doesn't
+    entry = Path(pe.get_cache_root()) / ps._state["run"]["entry"]
+    (entry / "control").mkdir()
+    Image.open(gen.payloads[0]["inpaint_mask_path"]).save(entry / "control" / "inpaint_mask.png")
+    Image.open(gen.payloads[0]["control_image_paths"][1]).save(entry / "control" / "control_1.png")
+    meta = json.loads((entry / "metadata.json").read_text())
+    (entry / "metadata.json").write_text(json.dumps(
+        {**meta, "model": "qwen_image", "prompt_source": "first take", "infer_steps": 9, "guidance_scale": 2.5,
+         "loras": []}))
+
+    # the document moves on: nothing of this may reach the new take
+    server.app.docs[0]["layers"] = [l for l in doc["layers"] if not l["name"].startswith("_")]
+    _paint(server, 30, "paint over", (0, 0, W, H), (1, 2, 3, 255))
+    doc["active_layer"] = next(l["id"] for l in doc["layers"] if l["name"] == first)
+    ps.load_rerun()
+    view = ps.settings_view()
+    assert (view["prompt"], view["seed"], view["steps"], view["loras"]) == ("first take", 1234, 9, 0)
+    pe.patch_shot_file(filename, lambda s: ps.apply_settings(s, {"prompt": "second take", "seed": 77}))
+    gen.seed_used = 77
+    ps.start_run("full")
+    assert _wait(_run_done)
+    run, payload = ps._state["run"], gen.payloads[1]
+    assert run["status"] == "done", run["error"]
+    assert payload["prompt"] == "second take" and payload["seed"] == 77
+    assert Image.open(payload["inpaint_image_path"]).getpixel((100, 5)) == (90, 90, 90)
+    assert Image.open(payload["control_image_paths"][1]).getpixel((0, 0)) == (255, 0, 0)
+    layers = {l["name"]: l for l in doc["layers"]}
+    names = list(layers)
+    assert names.index(run["layer"]) == names.index(first) - 1 and "mask" in layers[run["layer"]]
+    assert not layers[first]["visible"] and layers[run["layer"]]["visible"]
+    assert ps.settings_view()["rerun"]["layer"] == run["layer"], "the next take goes above this one"
+
+    ps.stop_rerun()
+    assert ps.settings_view()["prompt"] == "web prompt"
+    slot = json.loads((folder / filename).read_text())["tabs"]["image"]["modelSettings"]["qwen_image"]
+    assert slot["seed"] == 5 and slot["prompt"] == "web prompt"
+
+
+def test_rerun_refuses_a_layer_from_another_shot(session):
+    server, _, _, _ = session
+    ps.start_run("full")
+    assert _wait(_run_done)
+    layer = _result_layer(server)
+    layer["name"] = layer["name"].replace("s1234", "s999")
+    with pytest.raises(ps.RunError, match="different picture"):
+        ps.load_rerun()
+
+
+def test_a_model_slot_that_drops_the_original_places_the_whole_picture(session):
+    server, _, _, (_, filename) = session
+    pe.patch_shot_file(filename, lambda s: ps.writable_slot(s, "qwen_image").update(inpaint_preserve=False))
+    server.app.docs[0]["selection"] = (100, 60, 120, 80)
+    ps.start_run("full")
+    assert _wait(_run_done)
+    assert ps._state["run"]["status"] == "done", ps._state["run"]["error"]
+    assert "mask" not in _result_layer(server)
+
+
+def _add_references(server):
+    """A big layer hanging off the canvas, a small one, and an empty one."""
+    layers = server.app.docs[0]["layers"]
+    layers.insert(0, {"id": 7, "name": "_ref2", "visible": False, "x": 5, "y": 5,
+                      "px": _rgba(40, 30, (0, 0, 255, 255))})
+    layers.insert(0, {"id": 8, "name": "_ref container", "visible": True, "x": -50, "y": -50,
+                      "px": _rgba(600, 600, (0, 255, 0, 255))})
+    layers.insert(0, {"id": 9, "name": "_ref3", "visible": True, "x": 0, "y": 0,
+                      "px": _rgba(10, 10, (0, 0, 0, 0))})
+
+
+@pytest.mark.parametrize("selection", [None, (10, 10, 50, 40)])
+def test_reference_layers_follow_the_document_as_image_2_and_on(session, monkeypatch, selection):
+    server, _, gen, _ = session
+    monkeypatch.setitem(ps._ctx, "model_supports", lambda m: ["edit_image", "inpaint"])
+    _add_references(server)
+    server.app.docs[0]["selection"] = selection
+    ps.start_run("full")
+    assert _wait(_run_done)
+    run, payload = ps._state["run"], gen.payloads[0]
+    assert run["status"] == "done", run["error"]
+    assert run["kind"] == ("inpaint" if selection else "control")
+    doc, big, small = [Image.open(p) for p in payload["control_image_paths"]]
+    assert doc.size == (W, H) and doc.getpixel((100, 100)) == (90, 90, 90), "references stay out of the document"
+    assert big.size == (600, 600) and big.getpixel((0, 0)) == (0, 255, 0)
+    assert small.size == (40, 30)
+    assert any("_ref2" in w and "40×30" in w for w in run["warnings"])
+    assert any("_ref3" in w and "nothing painted" in w for w in run["warnings"])
+    meta = json.loads((Path(pe.get_cache_root()) / run["entry"] / "metadata.json").read_text())
+    assert [(r["image"], r["layer"]) for r in meta["photocraft"]["references"]] == [
+        (2, "_ref container"), (3, "_ref2")]
+
+
+def test_reference_layers_warn_on_a_model_that_cannot_use_them(session):
+    server, _, gen, _ = session
+    _add_references(server)
+    ps.start_run("full")
+    assert _wait(_run_done)
+    assert len(gen.payloads[0]["control_image_paths"]) == 1
+    assert any("reference images" in w for w in ps._state["run"]["warnings"])
+
+
 def test_preview_run_parks_its_entry_and_save_brings_it_back(session):
-    _, _, gen, (folder, filename) = session
+    server, _, gen, (folder, filename) = session
     ps.start_run("preview")
     assert _wait(_run_done)
     run = ps._state["run"]
@@ -622,6 +890,7 @@ def test_preview_run_parks_its_entry_and_save_brings_it_back(session):
     entry = Path(pe.get_cache_root()) / out["entry"]
     assert (entry / "generated.png").exists()
     meta = json.loads((entry / "metadata.json").read_text())
+    assert _result_layer(server)["name"] == f"FUK {entry.name} s1234", "the layer now points to its entry"
     assert meta["control_image"] and all(p.startswith(str(entry)) for p in meta["control_image"]), \
         "paths in the metadata follow the entry"
     with pytest.raises(ps.RunError):
