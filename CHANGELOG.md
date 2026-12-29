@@ -13,11 +13,24 @@ publishes the section for that version as the GitHub release notes.
   - **Alerts:** a message and a sound when a job finishes or fails, on any tab. A batch alerts once, at its end. The speaker button turns the sound off.
   - **One job per place.** While this machine or the pod is busy, Generate for it is disabled and says what is running. Blender, PhotoCraft and WTF get the same answer, so two jobs can't run into each other on one GPU. Pod jobs now also run during local LoRA training.
 
+- **Reference layers in the PhotoCraft panel.** Name a layer `_ref` (then `_ref2`, `_ref3`) and an edit model gets it as image 2, 3 and so on, next to the document as image 1. It works in edit and inpaint runs, and the panel lists which layer is which image. The prompt can say `_ref` or `image 2`. A **Layer names** legend in the panel explains `_ref`, `_mask`, `@` and the rest.
+
+- **Inpaint results land in PhotoCraft with a layer mask.** The panel's selection or `_mask`, soft edge included, becomes the result layer's mask, so only the edit covers your picture and you can paint the mask wider or tighter. It is one undo step and leaves your selection alone.
+
+- **Several edits in one PhotoCraft document.** `_mask door` and `_ref door` make an edit called "door" with its own prompt. Pick it under Edit in the panel; F9 runs it.
+- **Re-run a result layer.** Select a FUK layer in PhotoCraft and press Re-run: the panel loads its prompt, seed, model, mask and references. The new take lands above the old one, which is hidden, so you can switch between them.
+
+- **Mask reach in the PhotoCraft panel.** An inpaint may now work a little past a rough mask, and only what really changed there is kept, so the edge follows the picture and no fringe of the old background is left. 0 keeps strictly to the mask. Mask feather is in the panel too.
+
 ### Changed
 - Image, Video and Post-Processors settings stay editable while a job runs.
 - Restart asks first when jobs are running, and Evict is disabled during a local job.
 
 ### Fixed
+- PhotoCraft panel: switching the seed to Fixed takes the selected result layer's seed, or the last run's. With an empty seed box it used to pick a random one.
+- PhotoCraft panel: a result no longer lands underneath the picture when a `_ref` or `_mask` layer at the bottom is selected.
+- PhotoCraft panel: inpainting with an edit model (Qwen Edit, FLUX.2) now shows the model the document. It used to repaint the mask without seeing the scene around it.
+- Qwen Edit and FLUX.2: a second or third edit image is no longer stretched to the output's shape. It keeps its own aspect ratio.
 - Switching tabs no longer drops the rest of a batch, and switching shots no longer moves a running job's or batch's output to the other shot.
 - Upscale, preprocess, interpolation, layers and EXR export no longer freeze the rest of the UI while they run.
 - Cancelling a batch just as an item finished could count that item twice.

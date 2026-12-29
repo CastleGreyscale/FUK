@@ -176,6 +176,15 @@
   gap: var(--spacing-xs-sm);
 }
 
+.fuk-pc-row[hidden] {
+  display: none;
+}
+
+.fuk-pc-end {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 .fuk-pc-row > label {
   flex-shrink: 0;
   min-width: 4.5rem;
@@ -233,7 +242,18 @@
   font-size: var(--font-size-xs);
 }
 
+.fuk-pc-summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fuk-pc-section[open] > .fuk-pc-summary {
+  margin-bottom: var(--spacing-xs-sm);
+}
+
 .fuk-pc-keys kbd {
+  align-self: start;
+  white-space: nowrap;
   font-family: inherit;
   padding: 0 var(--spacing-xs);
   border: var(--border-width) solid var(--color-border-light);

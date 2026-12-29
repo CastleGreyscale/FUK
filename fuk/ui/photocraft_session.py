@@ -11,7 +11,8 @@ call out (see photocraft_bridge.py), so the controls live in two places:
 Everything a run needs lives on the server, so a key pressed in PhotoCraft
 works with the panel closed. A run:
 
-  1. exports the active document (composite, selection or `_mask`, `@` layers);
+  1. exports the active document (composite, selection or `_mask`, `@` layers,
+     and `_ref` layers as the edit model's extra images);
   2. picks the input for the model: inpaint, EliGen, the composite as its
      control/edit image, or none (text to image at the document's size);
   3. builds the request from the open shot's slot for the panel's model, the
@@ -28,10 +29,16 @@ the shot under `tabs.image.photocraft`; prompt, seed, steps and guidance are
 read from and written to `tabs.image.modelSettings[<panel model>]`, and
 `activeModel` is never rewritten.
 
+A document can hold several edits: `_mask door` and `_ref door` make the edit
+"door", which keeps its own prompt in `tabs.image.photocraft.edits`. A result
+layer can be run again: `tabs.image.photocraft.rerun` then holds its entry and
+settings, and stands in for the slot and the document until it is stopped.
+
     GET  /api/photocraft/session               state for the panel (no PhotoCraft calls)
     POST /api/photocraft/session/settings      patch the panel's settings in the shot
     POST /api/photocraft/session/run           {mode: full|preview, input?}
     POST /api/photocraft/session/cancel
+    POST /api/photocraft/session/rerun         {on}: run the selected result layer again / stop
     POST /api/photocraft/session/save-preview  promote the last quick preview to History
     POST /api/photocraft/session/install-actions
     POST /api/photocraft/session/watch         {on}
@@ -52,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import numpy as np
 import photocraft_endpoints as pce
 from blender_endpoints import bump_version
 from fastapi import APIRouter, HTTPException
@@ -65,18 +73,26 @@ from photocraft_bridge import (
     PhotoCraftError,
     PreviewLayer,
     actions_status,
+    adaptive_alpha,
+    blend,
     consume_triggers,
+    edit_layers,
     export_document,
     find_document,
     find_mask_layer,
     fit_max_side,
     flatten_rgb,
+    grow_mask,
     install_actions,
     layer_name,
     mask_from_layer,
+    name_references,
     notice,
+    parse_result,
     place_array,
     read_image,
+    reference_image,
+    resolve_document,
     to_8bit,
     write_eligen_masks,
     write_png,
@@ -97,10 +113,11 @@ router = APIRouter(prefix="/api/photocraft/session", tags=["photocraft"])
 
 WORKDIR = "_photocraft_io"     # under the shot's cache; history lists only known prefixes
 KEEP_RUNS = 8
+SMALL_REFERENCE = 256       # px on the longer side; below this a reference carries little detail
 IMAGE_INPUTS = {"context_image", "controlnet", "edit_image"}
 INPUT_MODES = ("auto", "composite", "inpaint", "eligen", "text")
 PANEL_DEFAULTS = {"model": None, "input": "auto", "diffusion_preview": True,
-                  "preview_scale": 0.5, "preview_steps": None}
+                  "preview_scale": 0.5, "preview_steps": None, "edit": "", "mask_reach": 32}
 SEED_MAX = 2**32 - 1
 
 _ctx: dict[str, Any] = {}
@@ -206,12 +223,12 @@ def writable_slot(state: dict, model: str) -> dict:
 
 
 def effective_seed(slot: dict, rng: random.Random | None = None) -> int:
-    """The seed the Image tab would use for this slot's seed mode."""
+    """The seed for this slot's mode, as the Image tab picks it."""
     rng = rng or random.SystemRandom()
     mode = (slot.get("seedMode") or "random").lower()
     seed, last = slot.get("seed"), slot.get("lastUsedSeed")
-    if mode == "fixed" and seed is not None:
-        return int(seed)
+    if mode == "fixed" and (seed is not None or last is not None):
+        return int(seed if seed is not None else last)  # an empty box keeps the last run's
     if mode == "increment":
         if last is not None:
             return (int(last) + 1) % (SEED_MAX + 1)
@@ -304,13 +321,20 @@ def build_payload(slot: dict, model: str, supports: set, kind: str, inputs: dict
         p["control_refine_denoise"] = float(slot.get("control_refine_denoise", 0.4))
         p["control_defer_loras"] = bool(slot.get("control_defer_loras", False))
         p["eligen_alpha"] = float(slot.get("eligen_alpha", 1.0))
+    refs = [r["path"] for r in inputs.get("references") or []]
+    p["prompt"] = name_references(p["prompt"], [r["layer"] for r in inputs.get("references") or []])
     if kind == "control":
-        p["control_image_paths"] = [inputs["composite"]]
+        p["control_image_paths"] = [inputs["composite"], *refs]
     elif kind == "inpaint":
         p["inpaint_image_path"] = inputs["composite"]
         p["inpaint_mask_path"] = inputs.get("mask")
         p["inpaint_feather"] = int(slot.get("inpaint_feather", 16))
         p["inpaint_preserve"] = bool(slot.get("inpaint_preserve", True))
+        if "edit_image" in supports:
+            # An edit model only sees its edit images: without the document
+            # there it repaints the mask blind to the scene. It goes first, so
+            # "image 2" is the same layer in either kind of run.
+            p["control_image_paths"] = [inputs["composite"], *refs]
     elif kind == "eligen":
         p["eligen_source"] = inputs["eligen_dir"]
         p["eligen_alpha"] = float(slot.get("eligen_alpha", 1.0))
@@ -333,13 +357,28 @@ def _image_defaults() -> dict:
     return ((pce._ctx.get("defaults") or {}).get("image")) or {}
 
 
+def run_context(image: dict) -> tuple[str, dict, dict]:
+    """(model, slot, panel settings) for the next run: a re-run's own settings,
+    or the model's slot with the chosen edit's prompt over it."""
+    panel = panel_settings(image)
+    rerun = panel.get("rerun")
+    defaults = _image_defaults()
+    model = (rerun or {}).get("model") or panel_model(image, defaults.get("model") or "qwen_image")
+    slot = {**defaults, **read_slot(image, model)}
+    if rerun:
+        slot.update(rerun["slot"])
+    elif panel["edit"]:
+        slot.update({"prompt": "", **((panel.get("edits") or {}).get(panel["edit"]) or {})})
+    return model, slot, panel
+
+
 def settings_view() -> dict:
     """What the panel shows: the panel's own settings plus its model's slot."""
-    image = _image_tab()
-    model = panel_model(image, _image_defaults().get("model") or "qwen_image")
-    slot = {**_image_defaults(), **read_slot(image, model)}
+    model, slot, panel = run_context(_image_tab())
+    rerun = panel.get("rerun")
     return {
-        **panel_settings(image),
+        **{k: panel[k] for k in PANEL_DEFAULTS},
+        "rerun": {k: rerun.get(k) for k in ("entry", "layer", "edit", "kind", "references")} if rerun else None,
         "model": model,
         "prompt": slot.get("prompt") or "",
         "negative_prompt": slot.get("negative_prompt") or "",
@@ -349,29 +388,45 @@ def settings_view() -> dict:
         "seedMode": slot.get("seedMode") or "random",
         "lastUsedSeed": slot.get("lastUsedSeed"),
         "loras": len(slot.get("loras") or []),
+        "inpaint_feather": int(slot.get("inpaint_feather", 16)),
     }
 
 
-SLOT_KEYS = {"prompt", "negative_prompt", "steps", "guidance_scale", "seed", "seedMode"}
+SLOT_KEYS = {"prompt", "negative_prompt", "steps", "guidance_scale", "seed", "seedMode", "inpaint_feather"}
+EDIT_KEYS = {"prompt", "negative_prompt"}       # what each named edit keeps for itself
 PANEL_KEYS = set(PANEL_DEFAULTS)
 
 
 def apply_settings(state: dict, patch: dict) -> None:
     """Write a panel edit into a shot dict: panel keys to tabs.image.photocraft,
-    the rest to the panel model's slot (after a model change, the new one's)."""
+    the rest to the panel model's slot (after a model change, the new one's).
+
+    A named edit keeps its own prompts, and a re-run keeps everything. A change
+    of edit applies last, so a prompt sent with it belongs to the edit left.
+    """
     unknown = set(patch) - SLOT_KEYS - PANEL_KEYS
     if unknown:
         raise ValueError(f"Unknown settings: {', '.join(sorted(unknown))}")
     image = state.setdefault("tabs", {}).setdefault("image", {})
     panel = image.setdefault("photocraft", {})
-    for key in PANEL_KEYS & set(patch):
-        panel[key] = patch[key]
+    rerun = panel.get("rerun")
+    for key in (PANEL_KEYS - {"edit"}) & set(patch):
+        (rerun if rerun and key == "model" else panel)[key] = patch[key]
     if panel.get("input", "auto") not in INPUT_MODES:
         raise ValueError(f"input must be one of {', '.join(INPUT_MODES)}")
     slot_patch = {k: v for k, v in patch.items() if k in SLOT_KEYS}
+    if rerun:
+        rerun["slot"].update(slot_patch)
+        slot_patch = {}
+    elif panel.get("edit"):
+        own = {k: slot_patch.pop(k) for k in EDIT_KEYS & set(slot_patch)}
+        if own:
+            panel.setdefault("edits", {}).setdefault(panel["edit"], {}).update(own)
     if slot_patch:
         slot = writable_slot(state, panel_model(image))
         slot.update(slot_patch)
+    if "edit" in patch:
+        panel["edit"] = str(patch["edit"] or "")
 
 
 def _current_shot() -> str:
@@ -408,16 +463,23 @@ def _busy_generation() -> str | None:
 
 
 def _prepare_inputs(pc: PhotoCraftClient, run_dir: Path, max_side: int, scale: float, requested: str,
-                    supports: set, model: str) -> tuple[dict, dict, str, list[str]]:
+                    supports: set, model: str, edit: str = "") -> tuple[dict, dict, str, list[str]]:
     """Export the active document and write what the run feeds the model.
 
     The composite is capped at `max_side`, then scaled by `scale` (a quick
     preview's fraction of the full run's size, never under 256 px).
     """
     ex = pce._exchange()
-    export = export_document(pc, ex, None, selection_mask=True)
+    # A named edit has its own mask; a selection left standing isn't meant for it.
+    export = export_document(pc, ex, None, selection_mask=not edit)
     ora = export.ora
-    mask_layer = find_mask_layer(export)
+    if edit:
+        found = edit_layers([layer.name for layer in ora.layers]).get(edit)
+        if found is None:
+            raise RunError(f"No painted layer named '{MASK_LAYER} {edit}' in the document")
+        mask_layer = ora.layers[found["mask"]]
+    else:
+        mask_layer = find_mask_layer(export)
     entities = ora.entities(ENTITY_PREFIX)
     kind, warnings = resolve_input(requested, supports, model, has_mask=mask_layer is not None,
                                    has_entities=bool(entities))
@@ -444,8 +506,139 @@ def _prepare_inputs(pc: PhotoCraftClient, run_dir: Path, max_side: int, scale: f
             raise RunError("Every @ layer is empty")
         inputs["eligen_dir"] = str(run_dir / "eligen")
         inputs["entities"] = written
+    inputs["references"], more = _write_references(ora, run_dir, max_side, kind, supports, model, edit)
+    warnings += more
     doc = dict(export.doc)
     return inputs, doc, kind, warnings
+
+
+def _write_references(ora, run_dir: Path, max_side: int, kind: str, supports: set,
+                      model: str, edit: str = "") -> tuple[list[dict], list[str]]:
+    """Write the edit's `_ref` layers, which an edit model gets as image 2, 3, ..."""
+    layers = [ora.layers[i] for i in edit_layers([layer.name for layer in ora.layers])[edit]["refs"]]
+    if not layers:
+        return [], []
+    if "edit_image" not in supports:
+        return [], [f"{model} doesn't take reference images, so the _ref layers are ignored"]
+    if kind not in ("control", "inpaint"):
+        return [], [f"The _ref layers are ignored in a {kind} run"]
+    refs, warnings = [], []
+    for layer in layers:
+        image = reference_image(layer.pixels)
+        if image is None:
+            warnings.append(f"Skipped {layer.name!r}: nothing painted")
+            continue
+        image = fit_max_side(image, max_side)
+        h, w = image.shape[:2]
+        number = len(refs) + 2
+        if max(w, h) < SMALL_REFERENCE:
+            warnings.append(f"{layer.name!r} is only {w}×{h} px; a larger layer gives the model more detail")
+        path = write_png(run_dir / f"reference_{number}.png", image)
+        refs.append({"image": number, "layer": layer.name, "path": str(path), "size": [w, h]})
+    return refs, warnings
+
+
+# ---- running a result layer again ------------------------------------------
+
+def _entry_meta(entry: str) -> tuple[Path, dict]:
+    """A panel run's History folder in the open shot, and its metadata."""
+    folder = get_project_cache_dir() / entry
+    try:
+        meta = json.loads((folder / "metadata.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        raise RunError(f"{entry} isn't in the History of the shot open in FUK") from None
+    if not (meta.get("photocraft") or {}).get("kind"):
+        raise RunError(f"{entry} wasn't generated from this panel, so it can't be run again here")
+    return folder, meta
+
+
+def load_rerun() -> dict:
+    """Take the selected result layer's run as the panel's settings."""
+    filename = _current_shot()
+    with _photocraft() as pc:
+        doc = resolve_document(pc)
+        info = pc.execute("document.inspect", document=doc["index"]) or {}
+    result = _doc_summary(info)["result"]
+    if not result:
+        raise RunError("Select a layer named 'FUK img_gen_… s…' in PhotoCraft first")
+    _, meta = _entry_meta(result["entry"])
+    if int(meta.get("seed") or 0) != result["seed"]:
+        raise RunError(f"The open shot's {result['entry']} is a different picture; "
+                       "open the shot this layer was made in")
+    origin = meta["photocraft"]
+    slot = {
+        "prompt": meta.get("prompt_source") or meta.get("prompt") or "",
+        "negative_prompt": meta.get("negative_prompt") or "",
+        "steps": meta.get("infer_steps"), "guidance_scale": meta.get("guidance_scale"),
+        "seed": result["seed"], "seedMode": "fixed", "lastUsedSeed": result["seed"],
+        "loras": meta.get("loras") or [], "lora": None,
+        "detail_bias": meta.get("denoising_strength") or 1.0,
+        "exponential_shift_mu": meta.get("exponential_shift_mu"),
+    }
+    for key in ("inpaint_feather", "inpaint_preserve", "eligen_alpha", "control_scale"):
+        if meta.get(key) is not None:
+            slot[key] = meta[key]
+    rerun = {
+        "entry": result["entry"], "layer": result["layer"], "model": meta.get("model"),
+        "doc": {k: doc.get(k) for k in ("index", "name", "path")},
+        "edit": origin.get("edit") or "", "kind": origin["kind"],
+        "references": [r["layer"] for r in origin.get("references") or []], "slot": slot,
+    }
+
+    def write(state):
+        image = state.setdefault("tabs", {}).setdefault("image", {})
+        image.setdefault("photocraft", {})["rerun"] = rerun
+    patch_shot_file(filename, write)
+    return rerun
+
+
+def stop_rerun() -> None:
+    """Back to the document and the settings the panel had before."""
+    def write(state):
+        panel = ((state.get("tabs") or {}).get("image") or {}).get("photocraft") or {}
+        panel["rerun"] = None
+    patch_shot_file(_current_shot(), write)
+
+
+def _inputs_from_entry(rerun: dict, run_dir: Path, scale: float, supports: set,
+                       model: str) -> tuple[dict, str, list[str]]:
+    """The inputs a run used, from its History entry: the same picture, mask and
+    references, so only the settings differ between takes."""
+    folder, meta = _entry_meta(rerun["entry"])
+    origin, kind, warnings = meta["photocraft"], rerun["kind"], []
+    if kind in ("inpaint", "eligen") and kind not in supports:
+        raise RunError(f"{model} can't redo this layer: it doesn't support {kind}")
+    if kind == "control" and not supports & IMAGE_INPUTS:
+        raise RunError(f"{model} doesn't take an input image")
+
+    def sized(source: Path, name: str, gray: bool = False) -> tuple[str, int, int]:
+        if not source.is_file():
+            raise RunError(f"{rerun['entry']} has lost its {source.name}, so it can't be run again")
+        image = flatten_rgb(read_image(source))
+        if scale < 1.0:
+            image = fit_max_side(image, max(256, round(max(image.shape[:2]) * scale)))
+        h, w = image.shape[:2]
+        return str(write_png(run_dir / name, image[..., 0] if gray else image)), w, h
+
+    path, w, h = sized(folder / "source.png", "composite.png")
+    inputs: dict[str, Any] = {"composite": path, "width": _ceil16(w), "height": _ceil16(h), "pulled": [w, h],
+                              "references": []}
+    if kind == "inpaint" and origin.get("mask"):
+        inputs["mask"] = sized(folder / "control" / "inpaint_mask.png", "mask.png", gray=True)[0]
+        inputs["mask_from"] = origin["mask"]
+    if kind == "eligen":
+        inputs["eligen_dir"] = str(folder / "eligen")
+        inputs["entities"] = [{"prompt": p} for p in origin.get("entities") or []]
+    refs = origin.get("references") or []
+    if refs and "edit_image" not in supports:
+        warnings.append(f"{model} doesn't take reference images, so this layer's are ignored")
+    elif refs:
+        for ref in refs:
+            path = folder / "control" / f"control_{ref['image'] - 1}.png"
+            if not path.is_file():
+                raise RunError(f"{rerun['entry']} has lost its reference {ref['layer']!r}")
+            inputs["references"].append({**ref, "path": str(path)})
+    return inputs, kind, warnings
 
 
 def start_run(mode: str = "full", requested: str | None = None, origin: str = "panel") -> dict:
@@ -514,10 +707,11 @@ def _run_thread(run: dict) -> None:
     preview: PreviewLayer | None = None
     label = "Quick preview" if run["mode"] == "preview" else "Generate"
     try:
-        image = _image_tab()
-        panel = panel_settings(image)
-        model = panel_model(image, _image_defaults().get("model") or "qwen_image")
-        slot = {**_image_defaults(), **read_slot(image, model)}
+        model, slot, panel = run_context(_image_tab())
+        rerun = panel.get("rerun")
+        edit = rerun["edit"] if rerun else panel["edit"]
+        if edit and not (slot.get("prompt") or "").strip():
+            raise RunError(f"Write a prompt for the edit '{edit}' first")
         supports = set(_ctx["model_supports"](model))
         requested = run["input"] or panel.get("input") or "auto"
         max_side = pce._max_side(None)
@@ -538,8 +732,18 @@ def _run_thread(run: dict) -> None:
                 pce._exchange().prune()
             except OSError:
                 pass
-            inputs, doc, kind, warnings = _prepare_inputs(pc, run_dir, max_side, scale, requested,
-                                                          supports, model)
+            if rerun:
+                inputs, kind, warnings = _inputs_from_entry(rerun, run_dir, scale, supports, model)
+                doc = resolve_document(pc, find_document(pc, rerun["doc"]))
+                was = _entry_meta(rerun["entry"])[1]["photocraft"].get("doc_size")
+                if was and list(was) != [doc.get("width"), doc.get("height")]:
+                    warnings.append(f"The document was {was[0]}×{was[1]} when this layer was made; "
+                                    "check that the new one lines up")
+            else:
+                inputs, doc, kind, warnings = _prepare_inputs(pc, run_dir, max_side, scale, requested,
+                                                              supports, model, edit)
+            inputs["edit"] = edit
+            inputs["version_of"] = rerun["entry"] if rerun else None
             ident = {"index": doc.get("index"), "name": doc.get("name"), "path": doc.get("path")}
             notice(pc, f"FUK · {label}", [f"{_shot_label(run['shot'])} · {model}",
                                           f"seed {seed} · {kind}"], "accent")
@@ -549,6 +753,18 @@ def _run_thread(run: dict) -> None:
 
         payload = build_payload(slot, model, supports, kind, inputs, steps=steps, seed=seed,
                                 live_preview=bool(panel.get("diffusion_preview", True)))
+        # The layer gets the model's whole picture under a layer mask, so the
+        # paste-back that FUK would bake in is done here, for the entry only.
+        masked = bool(kind == "inpaint" and payload["inpaint_mask_path"] and payload["inpaint_preserve"])
+        if masked:
+            payload["inpaint_preserve"] = False
+            # The model works a little past the paint, so it can finish edges
+            # there; _mask_result keeps what it changed.
+            reach = round(min(256, max(0, int(panel.get("mask_reach") or 0))) * scale)
+            inputs["mask_reach"] = reach
+            if reach:
+                grown = grow_mask(read_image(inputs["mask"]), reach)
+                payload["inpaint_mask_path"] = str(write_png(run_dir / "mask_reach.png", grown))
         gen_id = _ctx["start_generation"](payload)
         _run_update(generation_id=gen_id, status="running")
         _log(f"{label} from {doc.get('name')}: {model}, {kind}, seed {seed} ({gen_id})")
@@ -585,23 +801,30 @@ def _run_thread(run: dict) -> None:
         result = read_image(gen_dir / "generated.png")
         if result.shape[2] == 4 and to_8bit(result)[..., 3].min() == 255:
             result = result[..., :3]
-        _enrich_entry(gen_dir, run, doc, kind, inputs)
+        if masked:
+            result = _mask_result(gen_dir, result, inputs, payload["inpaint_feather"])
+        _enrich_entry(gen_dir, run, doc, kind, inputs, masked)
         name = (f"FUK {gen_dir.name} s{seed_used}" if run["mode"] == "full"
-                else f"FUK preview s{seed_used}")
+                else f"FUK preview s{seed_used}") + (f" {edit}" if edit else "")
         _run_update(phase="placing")
         with _photocraft() as pc:
             preview.clear(pc)
-            placed = place_array(pc, pce._exchange(), result, layer_name(name), find_document(pc, ident))
+            placed = place_array(pc, pce._exchange(), result, layer_name(name), find_document(pc, ident),
+                                 layer_mask=masked, above=rerun["layer"] if rerun else None,
+                                 hide_below=bool(rerun) and run["mode"] == "full")
         if placed["size"] != placed["doc_size"] and not placed["resized"]:
             warnings.append("The result's aspect ratio differs from the document's; placed unscaled")
 
         entry = None
         if run["mode"] == "full":
             entry = _entry_id(gen_dir)
-            _write_back_seed(run["shot"], model, seed_used)
+            if rerun:
+                _record_take(run["shot"], rerun, placed["name"], seed_used)
+            else:
+                _write_back_seed(run["shot"], model, seed_used)
             result_url = get_project_relative_url(gen_dir / "generated.png")
         else:
-            parked = _park(gen_dir, run, seed_used)
+            parked = _park(gen_dir, run, seed_used, rerun, layer=placed["name"], doc=ident, edit=edit)
             result_url = get_project_relative_url(parked / "generated.png")
         bump_version()
         elapsed = time.time() - run["started_at"]
@@ -661,7 +884,18 @@ def _entry_id(gen_dir: Path) -> str:
         return Path(gen_dir).name
 
 
-def _enrich_entry(gen_dir: Path, run: dict, doc: dict, kind: str, inputs: dict) -> None:
+def _mask_result(gen_dir: Path, result, inputs: dict, feather: int):
+    """Split an inpaint: the entry's image becomes the edit pasted onto the
+    document; the return is the model's whole picture with the mask as alpha."""
+    rgb = flatten_rgb(result)
+    base = flatten_rgb(read_image(inputs["composite"]))
+    alpha = adaptive_alpha(read_image(inputs["mask"]), base, rgb, feather, inputs.get("mask_reach") or 0)
+    write_png(gen_dir / "generated.png", blend(base, rgb, alpha))
+    return np.dstack([rgb, alpha])
+
+
+def _enrich_entry(gen_dir: Path, run: dict, doc: dict, kind: str, inputs: dict,
+                  masked: bool = False) -> None:
     """Make the entry self-contained: the document composite as its source, the
     EliGen masks it used, and where it came from."""
     gen_dir = Path(gen_dir)
@@ -675,6 +909,12 @@ def _enrich_entry(gen_dir: Path, run: dict, doc: dict, kind: str, inputs: dict) 
         dest = gen_dir / "eligen"
         shutil.copytree(inputs["eligen_dir"], dest, dirs_exist_ok=True)
         meta["eligen_source"] = str(dest)
+    if masked:
+        meta["inpaint_preserve"] = True         # done in _mask_result
+        if inputs.get("mask_reach"):
+            # Keep the mask as painted, or running the entry again would grow it twice.
+            (gen_dir / "control").mkdir(exist_ok=True)
+            shutil.copy(inputs["mask"], gen_dir / "control" / "inpaint_mask.png")
     meta["source"] = get_project_relative_url(gen_dir / "source.png")
     meta["source_app"] = "photocraft"
     meta["photocraft"] = {
@@ -683,8 +923,12 @@ def _enrich_entry(gen_dir: Path, run: dict, doc: dict, kind: str, inputs: dict) 
         "pulled_size": inputs.get("pulled"),
         "input": run.get("input"),
         "kind": kind,
+        "edit": inputs.get("edit") or "",
+        "version_of": inputs.get("version_of"),
         "mask": inputs.get("mask_from"),
+        "mask_reach": inputs.get("mask_reach") or 0,
         "entities": [e["prompt"] for e in inputs.get("entities") or []],
+        "references": [{k: r[k] for k in ("image", "layer", "size")} for r in inputs.get("references") or []],
         "mode": run["mode"],
     }
     meta_path.write_text(json.dumps(meta, indent=2))
@@ -700,7 +944,20 @@ def _write_back_seed(filename: str, model: str, seed: int) -> None:
         _log(f"Could not record the seed in {filename}: {e}", "warning")
 
 
-def _park(gen_dir: Path, run: dict, seed: int) -> Path:
+def _record_take(filename: str, rerun: dict, layer: str, seed: int) -> None:
+    """The next take goes above this one. Nothing to do if the re-run was stopped."""
+    def edit(state):
+        now = (((state.get("tabs") or {}).get("image") or {}).get("photocraft") or {}).get("rerun")
+        if now and now.get("entry") == rerun["entry"]:
+            now["layer"] = layer
+            record_seed(now["slot"], seed)
+    try:
+        patch_shot_file(filename, edit)
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as e:
+        _log(f"Could not record the new take in {filename}: {e}", "warning")
+
+
+def _park(gen_dir: Path, run: dict, seed: int, rerun: dict | None = None, **placed) -> Path:
     """Move a quick preview's entry out of History, keeping it for Save to History."""
     dest = _workdir() / "last_preview"
     if dest.exists():
@@ -708,8 +965,25 @@ def _park(gen_dir: Path, run: dict, seed: int) -> Path:
     shutil.move(str(gen_dir), str(dest))
     with _lock:
         _state["parked"] = {"dir": str(dest), "was": str(gen_dir), "was_id": _entry_id(gen_dir),
-                            "run": run["id"], "seed": seed, "shot": run["shot"], "model": run.get("model")}
+                            "run": run["id"], "seed": seed, "shot": run["shot"], "model": run.get("model"),
+                            "rerun": rerun, **placed}
     return dest
+
+
+def _rename_layer(ident: dict, old: str, new: str) -> bool:
+    try:
+        with _photocraft(timeout=10.0) as pc:
+            index = find_document(pc, ident)
+            rows = (pc.execute("layer.list", document=index, flat=True) or {}).get("layers") or []
+            row = next((r for r in rows if r.get("name") == old), None)
+            if row is None:
+                return False
+            pc.execute("document.activate", document=index)
+            pc.execute("layer.setProps", layer=row["id"], name=new)
+            return True
+    except PhotoCraftError as e:
+        _log(f"Saved the preview, but its layer kept its name: {e}", "warning")
+        return False
 
 
 def save_preview() -> dict:
@@ -741,7 +1015,12 @@ def save_preview() -> dict:
 
         meta = moved(json.loads(meta_path.read_text()))
         meta_path.write_text(json.dumps(meta, indent=2))
-    _write_back_seed(parked["shot"], parked["model"], parked["seed"])
+    # The layer's name is its link to the entry, which only now has one.
+    name = layer_name(f"FUK {new_dir.name} s{parked['seed']} {parked['edit']}".strip())
+    if _rename_layer(parked["doc"], parked["layer"], name) and parked["rerun"]:
+        _record_take(parked["shot"], parked["rerun"], name, parked["seed"])
+    if not parked["rerun"]:
+        _write_back_seed(parked["shot"], parked["model"], parked["seed"])
     bump_version()
     with _lock:
         _state["parked"] = None
@@ -758,19 +1037,32 @@ def save_preview() -> dict:
 
 def _doc_summary(info: dict) -> dict:
     rows = []
+    leaves = []         # what the export lists: layers, not the groups around them
+    active = None
 
     def walk(layers):
+        nonlocal active
         for layer in layers or []:
-            rows.append(layer.get("name") or "")
+            name = layer.get("name") or ""
+            if layer.get("id") is not None and layer.get("id") == info.get("activeLayer"):
+                active = name
+            rows.append(name)
+            if not layer.get("children") and layer.get("kind") != "Group":
+                leaves.append(name)
             walk(layer.get("children"))
 
     walk(info.get("layers"))
+    edits = edit_layers(leaves)
     return {
         "name": info.get("name"), "path": info.get("path"),
         "width": info.get("width"), "height": info.get("height"), "depth": info.get("depth"),
         "has_selection": bool(info.get("hasSelection")),
         "has_mask": MASK_LAYER in rows,
         "entities": sum(1 for n in rows if n.startswith(ENTITY_PREFIX) and n[1:].strip()),
+        "references": [leaves[i] for i in edits[""]["refs"]],
+        "edits": [{"name": label, "references": [leaves[i] for i in edit["refs"]]}
+                  for label, edit in edits.items() if label],
+        "result": parse_result(active or ""),
         "layers": len(rows),
     }
 
@@ -866,6 +1158,10 @@ class WatchRequest(BaseModel):
     on: bool
 
 
+class RerunRequest(BaseModel):
+    on: bool = True
+
+
 class InstallRequest(BaseModel):
     keys: dict | None = None
 
@@ -918,6 +1214,18 @@ async def run(req: RunRequest):
 @router.post("/cancel")
 async def cancel():
     return {"cancelled": cancel_run()}
+
+
+@router.post("/rerun")
+async def rerun_route(req: RerunRequest):
+    try:
+        await asyncio.to_thread(load_rerun if req.on else stop_rerun)
+    except RunError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PhotoCraftError as e:
+        raise HTTPException(status_code=pce._STATUS_CODES.get(e.kind, 502), detail=str(e))
+    _bump()
+    return {"settings": settings_view()}
 
 
 @router.post("/save-preview")

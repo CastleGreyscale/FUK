@@ -576,9 +576,10 @@ class PipelineRunner:
     ) -> Optional[List[Image.Image]]:
         """Convert control_image path(s) to a list of PIL Images.
         
-        When width/height are provided, all images are resized to match
-        the generation target — prevents shape mismatches between the
-        latent-encoded input and the noise tensor.
+        When width/height are provided, the first image (the picture being
+        edited) is resized to match the generation target. The others are
+        references: they get the target's area at their own aspect ratio, in
+        multiples of 16, since stretching them distorts what they show.
         """
         if not control_image:
             return None
@@ -588,10 +589,15 @@ class PipelineRunner:
             p = Path(str(p))
             if p.exists():
                 img = Image.open(str(p)).convert("RGB")
-                if width and height and (img.width != width or img.height != height):
-                    _log(self.log_prefix,
-                         f"  Resizing edit image {p.name}: {img.width}x{img.height} → {width}x{height}")
-                    img = img.resize((width, height), Image.LANCZOS)
+                if width and height:
+                    size = (width, height)
+                    if images:
+                        scale = (width * height / (img.width * img.height)) ** 0.5
+                        size = tuple(max(16, round(side * scale / 16) * 16) for side in img.size)
+                    if img.size != size:
+                        _log(self.log_prefix,
+                             f"  Resizing edit image {p.name}: {img.width}x{img.height} → {size[0]}x{size[1]}")
+                        img = img.resize(size, Image.LANCZOS)
                 images.append(img)
         return images if images else None
 

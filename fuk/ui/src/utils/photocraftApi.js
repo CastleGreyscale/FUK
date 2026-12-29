@@ -65,6 +65,9 @@ export const startPanelRun = (mode) => call('session/run', { mode });
 
 export const cancelPanelRun = () => call('session/cancel', {});
 
+/** Take the selected result layer's settings and inputs for the next runs, or stop. */
+export const setPanelRerun = (on) => call('session/rerun', { on });
+
 /** Keep the last quick preview as a History entry. */
 export const savePanelPreview = () => call('session/save-preview', {});
 
