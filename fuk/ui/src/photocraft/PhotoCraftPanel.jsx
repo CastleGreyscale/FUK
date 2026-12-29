@@ -155,6 +155,13 @@ export default function PhotoCraftPanel() {
     flushTimer.current = setTimeout(flush, TEXT_KEYS.has(key) ? 600 : 0);
   };
 
+  // Fixed means "that one again": the selected result layer's seed, else the last run's.
+  const setSeedMode = (mode) => {
+    const seed = state?.doc?.result?.seed ?? settings?.lastUsedSeed;
+    if (mode === 'fixed' && seed != null) edit('seed', seed);
+    edit('seedMode', mode);
+  };
+
   // Don't lose a half-typed prompt when the window closes.
   useEffect(() => {
     const onHide = () => {
@@ -246,6 +253,8 @@ export default function PhotoCraftPanel() {
   const references = rerun ? rerun.references || []
     : (editName ? editHere?.references : doc?.references) || [];
   const takesReferences = !!models.find(m => m.key === model)?.supports?.includes('edit_image');
+  const usesMask = rerun ? rerun.kind === 'inpaint'
+    : settings?.input === 'inpaint' || (settings?.input === 'auto' && (!!editName || doc?.has_selection || doc?.has_mask));
   const r = state.run;
   const active = isActive(r);
   const actions = state.actions?.actions;
@@ -371,12 +380,14 @@ export default function PhotoCraftPanel() {
             <div className="fuk-pc-row">
               <label htmlFor="pc-seed">Seed</label>
               <select className="fuk-select" value={settings.seedMode || 'random'}
-                      onChange={e => edit('seedMode', e.target.value)} title="Seed mode">
+                      onChange={e => setSeedMode(e.target.value)}
+                      title="Fixed takes the selected FUK layer's seed, or the last run's">
                 <option value="random">random</option>
                 <option value="fixed">fixed</option>
                 <option value="increment">increment</option>
               </select>
               <input id="pc-seed" className="fuk-input" type="number" min="0"
+                     placeholder={settings.seedMode === 'fixed' ? settings.lastUsedSeed ?? '' : ''}
                      value={settings.seed ?? ''} disabled={settings.seedMode === 'random'}
                      onChange={e => edit('seed', numberOrNull(e.target.value))} />
             </div>
@@ -387,6 +398,16 @@ export default function PhotoCraftPanel() {
                         onClick={() => { edit('seed', settings.lastUsedSeed); edit('seedMode', 'fixed'); }}
                         title="Keep this seed (sets the seed mode to fixed)">
                   reuse
+                </button>
+              </p>
+            )}
+            {doc?.result && !(settings.seedMode === 'fixed' && settings.seed === doc.result.seed) && (
+              <p className="fuk-pc-sub">
+                Selected {doc.result.entry}: {doc.result.seed}{' '}
+                <button type="button" className="fuk-photocraft-send"
+                        onClick={() => { edit('seed', doc.result.seed); edit('seedMode', 'fixed'); }}
+                        title="Use the selected layer's seed (sets the seed mode to fixed)">
+                  use
                 </button>
               </p>
             )}
@@ -424,6 +445,18 @@ export default function PhotoCraftPanel() {
             )}
             {references.length > 0 && !takesReferences && (
               <p className="fuk-pc-sub fuk-pc-warn">This model doesn't take reference images; _ref layers are ignored.</p>
+            )}
+            {usesMask && (
+              <div className="fuk-pc-row">
+                <label htmlFor="pc-reach">Mask reach</label>
+                <input id="pc-reach" className="fuk-input" type="number" min="0" max="256" step="8"
+                       value={settings.mask_reach ?? ''} onChange={e => edit('mask_reach', numberOrNull(e.target.value))}
+                       title="How many pixels past the mask the model may work. Only what it really changes there is kept, so the edge follows the picture. 0 keeps strictly to the mask." />
+                <label htmlFor="pc-feather">Feather</label>
+                <input id="pc-feather" className="fuk-input" type="number" min="0" max="128" step="4"
+                       value={settings.inpaint_feather ?? ''} onChange={e => edit('inpaint_feather', numberOrNull(e.target.value) ?? 0)}
+                       title="Softness of the mask's edge in pixels (the Image tab's Mask Feather)" />
+              </div>
             )}
             <div className="fuk-checkbox-group">
               <input id="pc-diff" type="checkbox" className="fuk-checkbox"

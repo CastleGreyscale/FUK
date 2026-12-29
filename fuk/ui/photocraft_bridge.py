@@ -425,6 +425,46 @@ def inpaint_alpha(mask: np.ndarray, size: tuple[int, int], feather: int) -> np.n
     return cv2.GaussianBlur(mask, (0, 0), feather / 2) if feather > 0 else mask
 
 
+def grow_mask(mask: np.ndarray, reach: int) -> np.ndarray:
+    """An 8-bit mask spread `reach` pixels past its paint."""
+    if reach <= 0:
+        return mask
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach * 2 + 1,) * 2)
+    return cv2.dilate(mask, kernel)
+
+
+# How far a pixel must move, in 8-bit levels, to count as repainted: below the
+# first it is the VAE's drift, above the second it is certainly a change.
+CHANGE_LEVELS = (12.0, 36.0)
+
+
+def adaptive_alpha(mask: np.ndarray, base: np.ndarray, over: np.ndarray, feather: int,
+                   reach: int) -> np.ndarray:
+    """An inpaint's soft mask, let out by up to `reach` pixels where `over`
+    really differs from `base`.
+
+    Paint rarely follows an outline. Just past it, a changed pixel is the edit
+    going on (new sky up to the roof) and an unchanged one is what the paint was
+    meant to avoid (the roof), so the edge settles on the picture's own.
+    """
+    h, w = over.shape[:2]
+    alpha = inpaint_alpha(mask, (w, h), feather)
+    if reach <= 0:
+        return alpha
+    if base.shape[:2] != (h, w):
+        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_CUBIC)
+    # Smoothed first, so grain and a pixel of drift along edges don't count.
+    a, b = (cv2.GaussianBlur(i[..., :3], (0, 0), 1.5).astype(np.float32) for i in (base, over))
+    low, high = CHANGE_LEVELS
+    change = np.clip((np.abs(a - b).max(axis=2) - low) / (high - low), 0.0, 1.0)
+    change = cv2.morphologyEx(change, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    change = cv2.GaussianBlur(cv2.morphologyEx(change, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), (0, 0), 1.0)
+    # Fades out over the last third, so an edit that runs on doesn't stop dead.
+    fade = max(1, reach // 3)
+    room = cv2.GaussianBlur(grow_mask(inpaint_alpha(mask, (w, h), 0), reach - fade), (0, 0), fade / 2)
+    return np.maximum(alpha, np.round(room * change).astype(np.uint8))
+
+
 def blend(base: np.ndarray, over: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """8-bit RGB `over` on `base` under an 8-bit alpha. `base` is resized to fit."""
     h, w = over.shape[:2]

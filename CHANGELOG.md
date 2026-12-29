@@ -20,11 +20,14 @@ publishes the section for that version as the GitHub release notes.
 - **Several edits in one PhotoCraft document.** `_mask door` and `_ref door` make an edit called "door" with its own prompt. Pick it under Edit in the panel; F9 runs it.
 - **Re-run a result layer.** Select a FUK layer in PhotoCraft and press Re-run: the panel loads its prompt, seed, model, mask and references. The new take lands above the old one, which is hidden, so you can switch between them.
 
+- **Mask reach in the PhotoCraft panel.** An inpaint may now work a little past a rough mask, and only what really changed there is kept, so the edge follows the picture and no fringe of the old background is left. 0 keeps strictly to the mask. Mask feather is in the panel too.
+
 ### Changed
 - Image, Video and Post-Processors settings stay editable while a job runs.
 - Restart asks first when jobs are running, and Evict is disabled during a local job.
 
 ### Fixed
+- PhotoCraft panel: switching the seed to Fixed takes the selected result layer's seed, or the last run's. With an empty seed box it used to pick a random one.
 - PhotoCraft panel: a result no longer lands underneath the picture when a `_ref` or `_mask` layer at the bottom is selected.
 - PhotoCraft panel: inpainting with an edit model (Qwen Edit, FLUX.2) now shows the model the document. It used to repaint the mask without seeing the scene around it.
 - Qwen Edit and FLUX.2: a second or third edit image is no longer stretched to the output's shape. It keeps its own aspect ratio.

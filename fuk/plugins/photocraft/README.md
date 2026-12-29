@@ -145,6 +145,11 @@ A key PhotoCraft already uses for a command is left unbound and reported
    its metadata) and writes the seed back to the shot. A quick preview is
    parked until **Save preview to History** or the next run.
 
+**Mask reach** lets the model work that many pixels past the mask (32 by default). What
+it really changed there joins the layer's mask and the rest stays yours, so a rough
+mask settles on the picture's own edges. Set it to 0 to keep strictly to the paint.
+**Feather** is the Image tab's Mask Feather.
+
 **Several edits in one document.** Each `_mask <name>` layer adds an entry to the
 panel's **Edit** menu. The hotkeys run the chosen one. A named edit ignores the
 selection. Edits run on the picture as it stands, so earlier results are included,

@@ -444,6 +444,7 @@ def test_only_the_first_edit_image_is_forced_to_the_output_size(tmp_path):
 def test_seed_modes_match_the_image_tab():
     rng = random.Random(1)
     assert ps.effective_seed({"seedMode": "fixed", "seed": 42}, rng) == 42
+    assert ps.effective_seed({"seedMode": "fixed", "lastUsedSeed": 41}, rng) == 41, "an empty box keeps the last one"
     assert ps.effective_seed({"seedMode": "increment", "lastUsedSeed": 41}, rng) == 42
     assert ps.effective_seed({"seedMode": "increment", "lastUsedSeed": 2**32 - 1}, rng) == 0
     a, b = ps.effective_seed({"seedMode": "random"}, rng), ps.effective_seed({"seedMode": "random"}, rng)
@@ -656,6 +657,7 @@ def session(fake, project, monkeypatch):
                                      "model_supports": lambda m: ["context_image", "inpaint", "negative_prompt"]})
     monkeypatch.setitem(ps._state, "run", None)
     monkeypatch.setitem(ps._state, "parked", None)
+    monkeypatch.setitem(ps.PANEL_DEFAULTS, "mask_reach", 0)     # most tests check the plain mask
     return server, ex, gen, project
 
 
@@ -702,12 +704,43 @@ def test_selection_makes_an_inpaint_run(session):
     ps.start_run("full")
     assert _wait(_run_done)
     assert ps._state["run"]["kind"] == "inpaint"
-    assert gen.payloads[0]["inpaint_mask_path"].endswith("mask.png")
     # Only the selection is repainted (a duplicate starts without one: the
     # export has to load it across, or the mask covers the whole canvas).
     mask = np.asarray(Image.open(gen.payloads[0]["inpaint_mask_path"]).convert("L")) > 127
     ys, xs = np.nonzero(mask)
     assert 0 < mask.mean() < 0.5 and (xs.min(), ys.min()) == (10, 10)
+
+
+def test_mask_reach_lets_the_edit_out_only_where_the_picture_changed():
+    base = np.full((200, 300, 3), 90, np.uint8)
+    base[:, 150:] = 220                                     # a wall the paint stops short of
+    over = base.copy()
+    over[:, :150] = (200, 120, 60)                          # new sky, right up to the wall
+    over[:, 150:] += 4                                      # the VAE's drift
+    mask = np.zeros((200, 300), np.uint8)
+    mask[:, :130] = 255
+    strict = pb.adaptive_alpha(mask, base, over, 4, 0)
+    assert (strict == pb.inpaint_alpha(mask, (300, 200), 4)).all() and strict[100, 144] == 0
+    alpha = pb.adaptive_alpha(mask, base, over, 4, 32)
+    assert alpha[100, 100] == 255 and alpha[100, 144] > 220, "the gap is filled"
+    assert alpha[100, 156:].max() == 0, "the wall keeps its own pixels"
+    far = pb.adaptive_alpha(mask, base, np.full_like(base, 0), 4, 32)
+    assert far[100, 175:].max() == 0, "never further than the reach"
+
+
+def test_the_model_gets_the_grown_mask_and_the_entry_keeps_the_painted_one(session):
+    server, _, gen, (_, filename) = session
+    pe.patch_shot_file(filename, lambda s: ps.apply_settings(s, {"mask_reach": 32}))
+    server.app.docs[0]["selection"] = (100, 60, 120, 80)
+    ps.start_run("full")
+    assert _wait(_run_done) and ps._state["run"]["status"] == "done", ps._state["run"]["error"]
+    entry = Path(pe.get_cache_root()) / ps._state["run"]["entry"]
+    left = [np.nonzero(np.asarray(Image.open(p).convert("L")) > 127)[1].min()
+            for p in (gen.payloads[0]["inpaint_mask_path"], entry / "control" / "inpaint_mask.png")]
+    assert left == [68, 100]
+    assert json.loads((entry / "metadata.json").read_text())["photocraft"]["mask_reach"] == 32
+    layer = _result_layer(server)                           # the fake repaints everything
+    assert layer["mask"][100, 90] > 240 and layer["mask"][100, 60] == 0
 
 
 def test_inpaint_result_lands_with_the_mask_and_the_entry_is_pasted_back(session):
@@ -777,8 +810,8 @@ def test_rerun_makes_a_take_from_the_same_inputs_above_the_old_layer(session, mo
     first = ps._state["run"]["layer"]
     # what the real server writes and the fake generator doesn't
     entry = Path(pe.get_cache_root()) / ps._state["run"]["entry"]
-    (entry / "control").mkdir()
-    Image.open(gen.payloads[0]["inpaint_mask_path"]).save(entry / "control" / "inpaint_mask.png")
+    (entry / "control").mkdir(exist_ok=True)
+    Image.open(Path(gen.payloads[0]["inpaint_mask_path"]).with_name("mask.png")).save(entry / "control" / "inpaint_mask.png")
     Image.open(gen.payloads[0]["control_image_paths"][1]).save(entry / "control" / "control_1.png")
     meta = json.loads((entry / "metadata.json").read_text())
     (entry / "metadata.json").write_text(json.dumps(

@@ -73,6 +73,7 @@ from photocraft_bridge import (
     PhotoCraftError,
     PreviewLayer,
     actions_status,
+    adaptive_alpha,
     blend,
     consume_triggers,
     edit_layers,
@@ -81,7 +82,7 @@ from photocraft_bridge import (
     find_mask_layer,
     fit_max_side,
     flatten_rgb,
-    inpaint_alpha,
+    grow_mask,
     install_actions,
     layer_name,
     mask_from_layer,
@@ -116,7 +117,7 @@ SMALL_REFERENCE = 256       # px on the longer side; below this a reference carr
 IMAGE_INPUTS = {"context_image", "controlnet", "edit_image"}
 INPUT_MODES = ("auto", "composite", "inpaint", "eligen", "text")
 PANEL_DEFAULTS = {"model": None, "input": "auto", "diffusion_preview": True,
-                  "preview_scale": 0.5, "preview_steps": None, "edit": ""}
+                  "preview_scale": 0.5, "preview_steps": None, "edit": "", "mask_reach": 32}
 SEED_MAX = 2**32 - 1
 
 _ctx: dict[str, Any] = {}
@@ -222,12 +223,12 @@ def writable_slot(state: dict, model: str) -> dict:
 
 
 def effective_seed(slot: dict, rng: random.Random | None = None) -> int:
-    """The seed the Image tab would use for this slot's seed mode."""
+    """The seed for this slot's mode, as the Image tab picks it."""
     rng = rng or random.SystemRandom()
     mode = (slot.get("seedMode") or "random").lower()
     seed, last = slot.get("seed"), slot.get("lastUsedSeed")
-    if mode == "fixed" and seed is not None:
-        return int(seed)
+    if mode == "fixed" and (seed is not None or last is not None):
+        return int(seed if seed is not None else last)  # an empty box keeps the last run's
     if mode == "increment":
         if last is not None:
             return (int(last) + 1) % (SEED_MAX + 1)
@@ -387,10 +388,11 @@ def settings_view() -> dict:
         "seedMode": slot.get("seedMode") or "random",
         "lastUsedSeed": slot.get("lastUsedSeed"),
         "loras": len(slot.get("loras") or []),
+        "inpaint_feather": int(slot.get("inpaint_feather", 16)),
     }
 
 
-SLOT_KEYS = {"prompt", "negative_prompt", "steps", "guidance_scale", "seed", "seedMode"}
+SLOT_KEYS = {"prompt", "negative_prompt", "steps", "guidance_scale", "seed", "seedMode", "inpaint_feather"}
 EDIT_KEYS = {"prompt", "negative_prompt"}       # what each named edit keeps for itself
 PANEL_KEYS = set(PANEL_DEFAULTS)
 
@@ -756,6 +758,13 @@ def _run_thread(run: dict) -> None:
         masked = bool(kind == "inpaint" and payload["inpaint_mask_path"] and payload["inpaint_preserve"])
         if masked:
             payload["inpaint_preserve"] = False
+            # The model works a little past the paint, so it can finish edges
+            # there; _mask_result keeps what it changed.
+            reach = round(min(256, max(0, int(panel.get("mask_reach") or 0))) * scale)
+            inputs["mask_reach"] = reach
+            if reach:
+                grown = grow_mask(read_image(inputs["mask"]), reach)
+                payload["inpaint_mask_path"] = str(write_png(run_dir / "mask_reach.png", grown))
         gen_id = _ctx["start_generation"](payload)
         _run_update(generation_id=gen_id, status="running")
         _log(f"{label} from {doc.get('name')}: {model}, {kind}, seed {seed} ({gen_id})")
@@ -879,8 +888,9 @@ def _mask_result(gen_dir: Path, result, inputs: dict, feather: int):
     """Split an inpaint: the entry's image becomes the edit pasted onto the
     document; the return is the model's whole picture with the mask as alpha."""
     rgb = flatten_rgb(result)
-    alpha = inpaint_alpha(read_image(inputs["mask"]), (rgb.shape[1], rgb.shape[0]), feather)
-    write_png(gen_dir / "generated.png", blend(flatten_rgb(read_image(inputs["composite"])), rgb, alpha))
+    base = flatten_rgb(read_image(inputs["composite"]))
+    alpha = adaptive_alpha(read_image(inputs["mask"]), base, rgb, feather, inputs.get("mask_reach") or 0)
+    write_png(gen_dir / "generated.png", blend(base, rgb, alpha))
     return np.dstack([rgb, alpha])
 
 
@@ -901,6 +911,10 @@ def _enrich_entry(gen_dir: Path, run: dict, doc: dict, kind: str, inputs: dict,
         meta["eligen_source"] = str(dest)
     if masked:
         meta["inpaint_preserve"] = True         # done in _mask_result
+        if inputs.get("mask_reach"):
+            # Keep the mask as painted, or running the entry again would grow it twice.
+            (gen_dir / "control").mkdir(exist_ok=True)
+            shutil.copy(inputs["mask"], gen_dir / "control" / "inpaint_mask.png")
     meta["source"] = get_project_relative_url(gen_dir / "source.png")
     meta["source_app"] = "photocraft"
     meta["photocraft"] = {
@@ -912,6 +926,7 @@ def _enrich_entry(gen_dir: Path, run: dict, doc: dict, kind: str, inputs: dict,
         "edit": inputs.get("edit") or "",
         "version_of": inputs.get("version_of"),
         "mask": inputs.get("mask_from"),
+        "mask_reach": inputs.get("mask_reach") or 0,
         "entities": [e["prompt"] for e in inputs.get("entities") or []],
         "references": [{k: r[k] for k in ("image", "layer", "size")} for r in inputs.get("references") or []],
         "mode": run["mode"],
