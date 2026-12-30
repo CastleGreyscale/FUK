@@ -681,6 +681,13 @@ input[type="radio"] {
   min-width: 0;
 }
 
+.lora-row-auto {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
 .lora-row-multiplier {
   width: 64px;
   flex-shrink: 0;

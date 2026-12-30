@@ -55,6 +55,10 @@ const FALLBACK_RESOLUTION_PRESETS = [
   { label: '640 (360p)', value: 640 },
 ];
 
+// Added by the server to an LTX job with a control video and no IC-LoRA
+// (CONTROL_LORA in core/ltx_control.py).
+const CONTROL_LORA = 'ltx2/IC_Union_Control';
+
 // The frame lattice, latent grid and shift knob all differ per model — Wan is
 // 4n+1 on a /16 grid with sigma_shift, LTX-2 is 8n+1 on /32 with no shift knob
 // at all, MiniMax-H3 is 17n+5 on /32 with flow_shift plus a separate audio
@@ -888,9 +892,10 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     ? {
         label: 'In-Context Video',
         required: false,
-        help: 'Driving clip for an IC-LoRA (Day-To-Night, Clean Plate, Union '
-            + 'Control...). Only used when one is loaded. With no Start Image, '
-            + 'size and length come from this clip.',
+        help: 'A depth, canny or pose clip to follow: Union Control is added for '
+            + 'it automatically. For another use, add that IC-LoRA instead '
+            + '(Layout-To-Render, Day-To-Night, Clean Plate...). With no Start '
+            + 'Image, size and length come from this clip.',
       }
     : modelSupports.includes('references')
     ? {
@@ -953,6 +958,13 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // already inherited from it.
   const startImageOrVideo = modelSupports.includes('in_context_videos') && !outpaintOn && !extendOn && !inpaintOn;
   const hasStartImageOrVideo = !!formData.image_path || !!formData.control_path;
+  // The server adds Union Control to an LTX job that has a control video and no
+  // IC-LoRA row, bypassed ones included (core/ltx_control.py). Same test here,
+  // to show it before the run. null = nothing is added.
+  const autoControlLora = startImageOrVideo && !!formData.control_path
+    && !effectiveLoras.some(l => /(^|\/)IC_|ic-lora/i.test(l.key || l.name || l.path || ''))
+    ? { key: CONTROL_LORA, known: config?.models?.loras?.find(l => l.key === CONTROL_LORA) }
+    : null;
   const startImageReady = imageInputsOptional
     || !requiresStartImage
     || !!formData.image_path
@@ -1068,7 +1080,8 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       if (meta.infer_steps != null)        updates.steps               = meta.infer_steps;
       if (meta.video_length != null)       updates.video_length        = meta.video_length;
       if (meta.loras?.length > 0) {
-        updates.loras = meta.loras;
+        // A LoRA the server added comes back by itself while there is a control video.
+        updates.loras = meta.loras.filter(l => !l.auto);
       } else if (meta.lora != null) {
         updates.loras = [{ key: meta.lora, multiplier: meta.lora_multiplier ?? 1.0 }];
       }
@@ -2099,6 +2112,27 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                   >×</button>
                 </div>
               ))}
+              {autoControlLora?.known && (
+                <div className="lora-row">
+                  <span className="lora-row-auto" title="The control video needs an in-context LoRA to have an effect. Edit adds it to the list, where you can change its strength or bypass it.">
+                    {autoControlLora.known.name} · {(autoControlLora.known.default_strength ?? 1).toFixed(2)} (added for the control video)
+                  </span>
+                  <button
+                    type="button"
+                    className="lora-row-btn"
+                    onClick={() => setFormData({...formData, loras: [...effectiveLoras, {
+                      key: autoControlLora.key,
+                      multiplier: autoControlLora.known.default_strength ?? 1.0,
+                    }]})}
+                  >Edit</button>
+                </div>
+              )}
+              {autoControlLora && !autoControlLora.known && config?.models?.loras && (
+                <p className="fuk-help-text fuk-help-text--warning">
+                  The control video needs an in-context LoRA to have an effect. Download
+                  IC_Union_Control in the Model Manager, or add another IC-LoRA.
+                </p>
+              )}
             </div>
             )}
           </div>

@@ -687,7 +687,7 @@ function formatLoras(meta) {
   if (Array.isArray(meta.loras) && meta.loras.length) {
     for (const l of meta.loras) {
       if (typeof l === 'string') { items.push(shortLora(l)); continue; }
-      const name = shortLora(l.name || l.path || l.id || 'lora');
+      const name = shortLora(l.name || l.key || l.path || l.id || 'lora');
       const mult = l.multiplier ?? l.strength ?? l.weight;
       items.push(mult != null ? `${name} · ${mult}` : name);
     }

@@ -52,7 +52,7 @@ from file_browser_endpoints import setup_file_browser_routes
 from video_endpoints import setup_video_routes
 from core.diffsynth_backend import DiffSynthBackend, PRECISIONS, LEGACY_PRESETS
 from core.video_processor import VideoProcessor
-from core import seedvr2_backend
+from core import ltx_control, seedvr2_backend
 # [LAYER STACK DISABLED] from layer_stack_endpoints import setup_layer_routes, initialize_layer_endpoints
 from lora_dataset_endpoints import setup_dataset_routes
 import json
@@ -1975,10 +1975,34 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         capture.stop()
         clear_current_generation()
 
+def _add_control_lora(request: VideoGenerationRequest) -> None:
+    """LTX with a control video and no in-context LoRA gets Union Control (ltx_control.py)."""
+    try:
+        entry = generation_backend.models_config[
+            generation_backend.resolve_model_type(request.task)]
+    except ValueError:
+        return                               # unknown task: the run itself reports it
+    if not ltx_control.needs_control_lora(
+            entry.get("supports", []), request.control_path, request.lora, request.loras,
+            extend=request.extend, inpaint=request.inpaint):
+        return
+    row = ltx_control.control_lora_entry(generation_backend._lora_registry)
+    if row is None:
+        log.warning("VideoGen", "Control video without an in-context LoRA, and "
+                                f"{ltx_control.CONTROL_LORA} is not downloaded: "
+                                "LTX will mostly ignore the clip")
+        return
+    request.loras = [*(request.loras or []), row]
+    log.info("VideoGen", f"Control video: added {row['key']} at {row['multiplier']}")
+
+
 @app.post("/api/generate/video", response_model=GenerationResponse)
 async def generate_video(request: VideoGenerationRequest):
     """Start video generation"""
-    
+
+    # Before the job is recorded or sent to the pod, so both see the LoRA.
+    _add_control_lora(request)
+
     slot = "pod" if request.remote else "local"
     generation_id = await _claim_job(slot, "video", request.shot_file)
     

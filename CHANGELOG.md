@@ -22,6 +22,8 @@ publishes the section for that version as the GitHub release notes.
 
 - **Mask reach in the PhotoCraft panel.** An inpaint may now work a little past a rough mask, and only what really changed there is kept, so the edge follows the picture and no fringe of the old background is left. 0 keeps strictly to the mask. Mask feather is in the panel too.
 
+- **LTX control videos get Union Control by themselves.** Load a depth, canny or pose clip in the Video tab with no in-context LoRA and `IC_Union_Control` is added to the job, here or on a pod. Without one LTX mostly ignored the clip, yet used far more VRAM. The LoRA list shows it before you generate; Edit makes it a normal row to change its strength or bypass it. Any other IC-LoRA you add is used instead.
+
 - **Pull from PhotoCraft in the Video tab.** Start Image, End Image and each LTX keyframe can take the open document or one of its layers. Video inpaint can take its mask from the selection or a `_mask` layer.
 
 ### Changed

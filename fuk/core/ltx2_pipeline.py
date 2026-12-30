@@ -35,7 +35,8 @@ Control as the pose/depth/canny control for 2.5.
 
 An in-context LoRA additionally takes a driving video via `control_path`,
 passed to the pipeline as `in_context_videos`. The scale it is encoded at is
-read from the LoRA's metadata unless the call names one.
+read from the LoRA's metadata unless the call names one. The server adds Union
+Control to a request that has the video but no in-context LoRA (ltx_control.py).
 
 Shot extension (`extend=True`) takes `control_path` as the clip to extend
 instead, and adds `extend_seconds` after its end or before its start. It needs
@@ -248,7 +249,9 @@ class LTX2PipelineRunner(PipelineRunner):
             "extend": (f"{control_path}: " + "; ".join(ltx_extend.describe(extend_plan))
                        if extend_plan else None),
             "lora": f"{lora} (α={lora_multiplier})" if lora else None,
-            "loras": [f"{l.get('name','?')} (α={l.get('alpha', 1.0)})" for l in (loras or [])],
+            "loras": [f"{l.get('name') or l.get('key') or '?'} "
+                      f"(α={l.get('alpha', l.get('multiplier', 1.0))}"
+                      f"{', bypassed' if l.get('bypass') else ''})" for l in (loras or [])],
         }
         self.log_generation_header("LTX-2 GENERATION", model_type, entry, log_params)
 
