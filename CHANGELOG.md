@@ -33,6 +33,7 @@ publishes the section for that version as the GitHub release notes.
 ### Fixed
 - LTX: long 1080p clips with a control video need less VRAM. The model's feed-forward step now runs in slices above 43,000 tokens (just over 1920x1088 at 161 frames), which takes 3.5 GB off it at the same speed. Smaller jobs are unchanged; larger ones differ slightly from before with the same seed.
 - A job that runs out of memory gives its VRAM back straight away. It used to stay reserved, about 17 GB after a long LTX video, until the next job or Evict, so other apps on the GPU had no room.
+- SeedVR2 upscale and SDR to HDR now unload FUK's cached models first, as they were always meant to. A model loaded with offloading off could take most of the card from them. The next generation loads its model again.
 - Qwen images: when the final decode runs out of memory, the tiled second try now starts with that memory free.
 - PhotoCraft panel: switching the seed to Fixed takes the selected result layer's seed, or the last run's. With an empty seed box it used to pick a random one.
 - PhotoCraft panel: a result no longer lands underneath the picture when a `_ref` or `_mask` layer at the bottom is selected.

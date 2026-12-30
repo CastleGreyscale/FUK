@@ -504,38 +504,39 @@ def _target_short_side(width: int, height: int, scale: int) -> int:
     return short - short % 2
 
 
+# Drops the server's cached models. The server registers it (set_evictor); it is
+# None in scripts and tests, which have none.
+_evict_models: Optional[Callable[[], Any]] = None
+
+
+def set_evictor(fn: Optional[Callable[[], Any]]) -> None:
+    """Have fn() unload the cached models before a subprocess needs the GPU.
+
+    The server hands this over because it can't be looked up from here. It runs
+    as a script, so its module is `__main__`, and importing fuk_web_server would
+    execute the server a second time. The lookup this replaces searched
+    sys.modules for it, never found it, and so never unloaded anything.
+    """
+    global _evict_models
+    _evict_models = fn
+
+
 def _free_vram_for_seedvr2(log: Callable[[str], None]) -> None:
     """
-    Evict cached DiffSynth pipelines before the subprocess launches.
+    Unload FUK's cached models before the subprocess launches.
 
-    Mirrors ThreeDPipelineRunner._free_vram_for_reconstruction. The previous
-    SeedVR2 integration skipped this entirely, so a resident Wan pipeline was
-    still holding most of the card when the upscaler started — which is a
-    plausible share of why it never fit.
+    Also used by the SDR -> HDR pass. Mirrors
+    ThreeDPipelineRunner._free_vram_for_reconstruction: a resident pipeline
+    takes VRAM from the engine when offloading is off, and tens of GB of system
+    RAM when it is on. The next generation loads its model again.
     """
     try:
-        import torch
+        import torch  # noqa: F401
     except ImportError:
         return
 
-    # Reach the live backend through the web server's already-imported module.
-    # sys.modules rather than an import: importing fuk_web_server here would
-    # re-execute the server module and reset its cache root, which has caused a
-    # double-load bug before.
-    backend = None
-    for mod_name in ("fuk_web_server", "ui.fuk_web_server"):
-        mod = sys.modules.get(mod_name)
-        if mod is not None:
-            backend = getattr(mod, "diffsynth_backend", None)
-            if backend is not None:
-                break
-
-    if backend is not None:
-        cached = list(getattr(backend, "pipelines", {}).keys())
-        if cached:
-            log(f"Evicting {len(cached)} cached pipeline(s) to free VRAM")
-            for key in cached:
-                backend._evict_pipeline(key)
+    if _evict_models is not None:
+        _evict_models()
 
     gc.collect()
     gc.collect()

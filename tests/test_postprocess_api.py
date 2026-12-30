@@ -4,6 +4,7 @@ complete with its result. No GPU, no weights."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import subprocess
 import sys
@@ -66,6 +67,30 @@ def test_run_once_stops_when_cancelled(backend, monkeypatch, tmp_path):
     out = backend._run_once(SLEEPER, "test", None, 0.0, 1.0, timeout=60, cancelled=flag)
     assert out["cancelled"] and not out["timed_out"]
     assert time.monotonic() - began < 10
+
+
+@pytest.mark.parametrize("backend", [seedvr2, hdr], ids=["seedvr2", "ltx_hdr"])
+def test_cached_models_are_unloaded_before_the_engine_starts(backend, monkeypatch):
+    monkeypatch.setattr(seedvr2.accel, "is_accelerated", lambda: False)
+    unloaded = []
+    monkeypatch.setattr(seedvr2, "_evict_models", None)      # put back afterwards
+    seedvr2.set_evictor(lambda: unloaded.append(True))
+    backend._free_vram_for_seedvr2(lambda _msg: None)
+    assert unloaded == [True]
+
+
+def test_freeing_vram_works_without_a_server(monkeypatch):
+    monkeypatch.setattr(seedvr2.accel, "is_accelerated", lambda: False)
+    monkeypatch.setattr(seedvr2, "_evict_models", None)
+    seedvr2._free_vram_for_seedvr2(lambda _msg: None)
+
+
+def test_the_server_hands_over_its_unload():
+    """It used to be looked up from the backend, which never found it. Read from
+    the source: importing the server starts the generation backend."""
+    source = (REPO / "fuk" / "ui" / "fuk_web_server.py").read_text(encoding="utf-8")
+    calls = [ast.unparse(n.value) for n in ast.parse(source).body if isinstance(n, ast.Expr)]
+    assert "seedvr2_backend.set_evictor(_evict_all_models)" in calls
 
 
 def run(gen, work):

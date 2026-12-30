@@ -1080,6 +1080,10 @@ def _evict_all_models() -> dict:
     }
 
 
+# SeedVR2 and the SDR -> HDR pass run in a subprocess that needs the GPU to itself.
+seedvr2_backend.set_evictor(_evict_all_models)
+
+
 @app.post("/api/system/evict")
 async def evict_all_models():
     """Evict all loaded pipelines and preprocessor caches from VRAM."""
