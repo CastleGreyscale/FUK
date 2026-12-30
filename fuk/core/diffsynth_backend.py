@@ -60,6 +60,7 @@ from pipeline_base import cancel_between_steps
 # from asking for a 20 GiB im2col workspace. Lives here so every entry point
 # that touches a Qwen VAE picks it up, not just the image pipeline.
 import qwen_vae_patch  # noqa: F401
+import ltx_memory  # noqa: F401
 from core import fp8_compute
 
 

@@ -31,6 +31,7 @@ publishes the section for that version as the GitHub release notes.
 - Restart asks first when jobs are running, and Evict is disabled during a local job.
 
 ### Fixed
+- LTX: long 1080p clips with a control video need less VRAM. The model's feed-forward step now runs in slices above 43,000 tokens (just over 1920x1088 at 161 frames), which takes 3.5 GB off it at the same speed. Smaller jobs are unchanged; larger ones differ slightly from before with the same seed.
 - PhotoCraft panel: switching the seed to Fixed takes the selected result layer's seed, or the last run's. With an empty seed box it used to pick a random one.
 - PhotoCraft panel: a result no longer lands underneath the picture when a `_ref` or `_mask` layer at the bottom is selected.
 - PhotoCraft panel: inpainting with an edit model (Qwen Edit, FLUX.2) now shows the model the document. It used to repaint the mask without seeing the scene around it.
