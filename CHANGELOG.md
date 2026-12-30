@@ -22,6 +22,8 @@ publishes the section for that version as the GitHub release notes.
 
 - **Mask reach in the PhotoCraft panel.** An inpaint may now work a little past a rough mask, and only what really changed there is kept, so the edge follows the picture and no fringe of the old background is left. 0 keeps strictly to the mask. Mask feather is in the panel too.
 
+- **Pull from PhotoCraft in the Video tab.** Start Image, End Image and each LTX keyframe can take the open document or one of its layers. Video inpaint can take its mask from the selection or a `_mask` layer.
+
 ### Changed
 - Image, Video and Post-Processors settings stay editable while a job runs.
 - Restart asks first when jobs are running, and Evict is disabled during a local job.

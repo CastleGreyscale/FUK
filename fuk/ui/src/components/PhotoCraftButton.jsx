@@ -1,10 +1,11 @@
 /**
- * "From PhotoCraft" button for Image tab inputs.
+ * "From PhotoCraft" button for Image and Video tab inputs.
  *
  * mode:
  *   image   – menu: Composite / Active layer / any layer; onPulled(url)
  *   inpaint – composite + mask (selection, else `_mask`); onPulled({image, mask})
  *   mask    – same pull, for the mask slot only; onPulled({image, mask})
+ * An error thrown by onPulled is shown under the button.
  *
  * The layer list is fetched when the menu opens, so nothing polls PhotoCraft
  * while the button sits idle.

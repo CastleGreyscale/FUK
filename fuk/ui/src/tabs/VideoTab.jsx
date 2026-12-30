@@ -22,6 +22,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Film, CheckCircle, AlertCircle, Info } from '../../src/components/Icons';
 import MediaUploader from '../components/MediaUploader.jsx';
 import MaskPainter from '../components/MaskPainter';
+import PhotoCraftButton from '../components/PhotoCraftButton';
 import SeedControl from '../components/SeedControl';
 import { useRuns, useRunResult } from '../hooks/useRuns';
 import { useLocalStorage } from '../../src/hooks/useLocalStorage';
@@ -770,6 +771,18 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     setFormData(prev => ({ ...prev, end_image_path: paths[0] || null }));
   };
 
+  // A still mask is stretched over the clip, so one drawn on a differently
+  // shaped document would land in the wrong place. Thrown errors show under the button.
+  const handlePhotoCraftMask = ({ image, mask }) => {
+    const clip = sourceVideoInfo;
+    if (clip?.width && clip?.height
+        && Math.abs((image.width / image.height) / (clip.width / clip.height) - 1) > 0.02) {
+      throw new Error(`The PhotoCraft document (${image.width}×${image.height}) isn't the clip's shape `
+        + `(${clip.width}×${clip.height}). Paint the mask on a frame of the clip.`);
+    }
+    setFormData(prev => ({ ...prev, inpaint_mask_path: mask.url }));
+  };
+
   const updateExtraFrame = (i, patch) => {
     setFormData(prev => ({
       ...prev,
@@ -1503,6 +1516,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                   >
                     {formData.inpaint_mask_path && !maskIsVideo ? 'Edit Mask' : 'Paint Mask'}
                   </button>
+                  <PhotoCraftButton mode="mask" onPulled={handlePhotoCraftMask} />
                 </div>
                 <p className="fuk-help-text">
                   Prompt: describe what belongs in the masked area, as if
@@ -1712,6 +1726,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     multiple={false}
                     accept="all"
                   />
+                  <PhotoCraftButton onPulled={(url) => handleStartImageChange([url])} />
                   {formData.source_width && (
                     <p className="fuk-help-text">
                       Detected: {formData.source_width} × {formData.source_height}
@@ -1733,6 +1748,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       multiple={false}
                       accept="all"
                     />
+                    <PhotoCraftButton onPulled={(url) => handleEndImageChange([url])} />
                     {supportsFrameIndexes && formData.end_image_path && (
                       <div className="fuk-form-group-compact fuk-mt-2">
                         <label className="fuk-label" title="Which frame the end image lands on. Leave empty for the last frame. Anywhere but frame 0 it is a soft target the clip moves toward, not a pinned frame.">
@@ -1800,6 +1816,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                           multiple={false}
                           accept="all"
                         />
+                        <PhotoCraftButton onPulled={(url) => updateExtraFrame(i, { path: url })} />
                         {Number.isInteger(f.frame) && (
                           <p className="fuk-help-text">
                             {f.frame > lastFrameIndex

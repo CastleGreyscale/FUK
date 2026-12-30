@@ -4,7 +4,7 @@ Moves images between FUK and [PhotoCraft](https://getartcraft.com/apps), ArtCraf
 MIT/Apache image editor:
 
 - **Pull:** a document's composite, one of its layers, a selection or `_mask`, or its
-  `@` entity layers, into the Image tab's inputs.
+  `@` entity layers, into the Image tab's inputs. Stills and masks for the Video tab too.
 - **Place:** any FUK result or history entry back into the document as a new layer.
 - **Depth:** a depth map of the composite, placed back as a layer for slap comps.
 - **Panel and hotkeys:** generate from inside PhotoCraft, like the Blender add-on.
@@ -82,6 +82,10 @@ groups are read too, including `@` layers.
 - **From PhotoCraft (inpaint):** sets the composite as the inpaint image and the
   selection or `_mask` as its mask, in one step. "Mask from PhotoCraft" fills only the
   mask.
+- **From PhotoCraft (Video tab):** the same menu under Start Image, End Image and each
+  LTX keyframe. Pulling a layer lets one document hold several frames of a shot.
+  Video inpaint has "Mask from PhotoCraft": the still mask covers every frame, and the
+  document must have the clip's proportions, so paint it on a frame of the clip.
 - **@ layers → EliGen:** writes `import_###/eligen/NN_<prompt>.png` and switches the tab
   to the EliGen model with that folder as `eligen_source`. The server sizes the
   generation from the mask folder, a fix added with this bridge.

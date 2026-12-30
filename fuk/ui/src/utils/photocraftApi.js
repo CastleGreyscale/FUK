@@ -3,7 +3,7 @@
  *
  * PhotoCraft can't call out, so the FUK server drives it over its control
  * channel. Pulls copy the document into an import entry and return an
- * `api/project/cache/...` URL the Image tab inputs take directly; nothing here
+ * `api/project/cache/...` URL the Image and Video tab inputs take directly; nothing here
  * starts a generation.
  */
 

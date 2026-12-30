@@ -15,7 +15,7 @@ these routes and the FUK server talks to PhotoCraft's control channel itself
 
 Pulled files are copied into an `import_###` history entry (the exchange
 folder is reused), so the inputs survive and show up in History. Pulls never
-start a generation: they fill the Image tab's inputs and you press Generate.
+start a generation: they fill the Image or Video tab's inputs and you press Generate.
 """
 
 from __future__ import annotations
