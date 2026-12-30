@@ -17,7 +17,13 @@ Union Control carries the strength the user chose, and a bypassed row is how to
 turn this off. Extend and Inpaint use control_path as the clip to work on, not as
 a reference, so they are skipped too.
 
-VideoTab.jsx mirrors this rule (autoControlLora) to show what will be added.
+A job with Union Control also runs two-stage unless the request says otherwise
+(ltx2_pipeline.py). In one stage at 1920x1088 it left a few 32-pixel cells of
+garbage per clip, at the same cells in FP8 and bf16; two-stage, which is how
+Lightricks run it, had none on the same seed.
+
+VideoTab.jsx mirrors both rules (autoControlLora, unionControlOn) to show what
+will happen.
 """
 
 import re
@@ -28,6 +34,7 @@ CONTROL_LORA = "ltx2/IC_Union_Control"
 # FUK's curated names (ltx2/IC_Clean_Plate) and Lightricks' file names
 # (ltx2/ltx-2.5-22b-ic-lora-clean-plate-1.0).
 _IN_CONTEXT = re.compile(r"(^|/)IC_|ic-lora", re.IGNORECASE)
+_UNION_CONTROL = re.compile(r"union[-_]control", re.IGNORECASE)
 
 
 def _identifiers(entry: Any) -> List[str]:
@@ -39,6 +46,15 @@ def _identifiers(entry: Any) -> List[str]:
 def is_in_context(entry: Any) -> bool:
     """True if a LoRA row (or bare name) is an in-context LoRA."""
     return any(_IN_CONTEXT.search(i) for i in _identifiers(entry))
+
+
+def uses_union_control(lora: Optional[str] = None,
+                       loras: Optional[List[Dict[str, Any]]] = None) -> bool:
+    """True if Union Control is among the LoRAs that will be loaded."""
+    return any(_UNION_CONTROL.search(i)
+               for e in [lora, *(loras or [])]
+               if not (isinstance(e, dict) and e.get("bypass"))
+               for i in _identifiers(e))
 
 
 def needs_control_lora(supports: List[str], control_path: Optional[str],

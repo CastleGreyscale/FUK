@@ -120,3 +120,60 @@ def test_shipped_config_has_the_lora_and_the_tab_mirrors_the_rule():
     tab = (ROOT / "fuk/ui/src/tabs/VideoTab.jsx").read_text(encoding="utf-8")
     assert f"const CONTROL_LORA = '{lc.CONTROL_LORA}';" in tab
     assert "/" + lc._IN_CONTEXT.pattern.replace("/", "\\/") + "/i.test(" in tab
+
+
+# ── two-stage ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("lora,loras,expected", [
+    (None, [{"key": lc.CONTROL_LORA, "multiplier": 1.0, "auto": True}], True),
+    (None, [{"key": "ltx2/Cinemagraph"}, {"key": lc.CONTROL_LORA}], True),
+    (None, [{"key": "ltx2/ltx-2.3-22b-ic-lora-union-control-ref0.5"}], True),
+    ("IC_Union_Control", None, True),
+    (None, [{"key": lc.CONTROL_LORA, "bypass": True}], False),
+    (None, [{"key": "ltx2/IC_Clean_Plate"}, {"key": ""}], False),
+    (None, None, False),
+])
+def test_uses_union_control(lora, loras, expected):
+    assert lc.uses_union_control(lora, loras) is expected
+
+
+UNION = [{"key": lc.CONTROL_LORA, "multiplier": 1.0}]
+
+
+@pytest.mark.parametrize("kwargs,two_stage", [
+    ({"loras": UNION}, True),
+    ({"loras": UNION, "use_two_stage_pipeline": False}, False),   # the off switch
+    ({"loras": UNION, "control_path": None}, False),
+    ({"loras": UNION, "extend": True}, False),
+    ({"loras": [{"key": "ltx2/IC_Clean_Plate"}]}, False),
+    ({"loras": None}, False),
+])
+def test_runner_picks_two_stage_for_union_control(kwargs, two_stage, monkeypatch, tmp_path):
+    """Two-stage snaps the size to /64 rather than /32: stop there and look."""
+    sys.path.insert(0, str(ROOT / "fuk" / "core"))
+    import ltx2_pipeline
+
+    class Snapped(Exception):
+        pass
+
+    def snap(_w, _h, _n, _entry, spatial):
+        raise Snapped(spatial)
+
+    clip = tmp_path / "clip.mp4"
+    clip.touch()
+    monkeypatch.setattr(ltx2_pipeline.ltx_extend, "source_fps", lambda _p: 24)
+    runner = ltx2_pipeline.LTX2PipelineRunner(SimpleNamespace())
+    monkeypatch.setattr(runner, "resolve_model_type", lambda t: t)
+    monkeypatch.setattr(runner, "get_model_entry", lambda _t: {"supports": LTX})
+    monkeypatch.setattr(runner, "get_family_defaults", dict)
+    monkeypatch.setattr(runner, "get_constraints", lambda _e=None: {})
+    monkeypatch.setattr(runner, "snap_to_grid", snap)
+    with pytest.raises(Snapped) as stop:
+        runner.generate(**{"prompt": "x", "output_path": tmp_path / "o.mp4",
+                           "control_path": str(clip), **kwargs})
+    assert stop.value.args[0] == (64 if two_stage else 32)
+
+
+def test_tab_mirrors_the_two_stage_rule():
+    tab = (ROOT / "fuk/ui/src/tabs/VideoTab.jsx").read_text(encoding="utf-8")
+    assert f"const UNION_CONTROL = /{lc._UNION_CONTROL.pattern}/i;" in tab

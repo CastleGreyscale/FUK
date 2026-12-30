@@ -58,6 +58,8 @@ const FALLBACK_RESOLUTION_PRESETS = [
 // Added by the server to an LTX job with a control video and no IC-LoRA
 // (CONTROL_LORA in core/ltx_control.py).
 const CONTROL_LORA = 'ltx2/IC_Union_Control';
+// Our name for it, or Lightricks' file name (is_union_control there).
+const UNION_CONTROL = /union[-_]control/i;
 
 // The frame lattice, latent grid and shift knob all differ per model — Wan is
 // 4n+1 on a /16 grid with sigma_shift, LTX-2 is 8n+1 on /32 with no shift knob
@@ -248,14 +250,6 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   );
   const shiftParam = constraints.shift_param ?? null;
   const audioShiftParam = constraints.audio_shift_param ?? null;
-  // Two-stage halves the request before running its own /32 check, so the size
-  // the user asks for has to be /64 or stage 1 gets rounded up inside the
-  // pipeline and the clip comes back a different size than the tab displayed.
-  // The runner snaps either way; matching it here keeps the number honest.
-  const twoStage = constraints.supports_two_stage && !!formData.use_two_stage_pipeline;
-  const spatialMultiple = (twoStage
-    ? constraints.spatial_multiple_two_stage ?? constraints.spatial_multiple
-    : constraints.spatial_multiple) ?? 16;
   const modelFps = constraints.fps ?? 24;
   const lattice = useMemo(() => frameLattice(constraints), [constraints]);
 
@@ -376,6 +370,32 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   const supportsExtend = !!videoModels.find(m => m.key === formData.task)
     ?.supports?.includes('in_context_videos');
   const extendOn = supportsExtend && !!formData.extend && !inpaintOn;
+
+  // Union Control on this job, from a LoRA row or added by the server (see
+  // autoControlLora). In one stage it leaves small blocky patches, so it runs
+  // two-stage unless that was switched off here: its own flag, because the
+  // plain checkbox starts off and can't say whether anyone chose that.
+  const followsControlClip = !!videoModels.find(m => m.key === formData.task)
+    ?.supports?.includes('in_context_videos')
+    && !!formData.control_path && !outpaintOn && !extendOn && !inpaintOn;
+  // The server adds Union Control to an LTX job that has a control video and no
+  // IC-LoRA row, bypassed ones included (core/ltx_control.py). Same test here,
+  // to show it before the run. null = nothing is added.
+  const autoControlLora = followsControlClip
+    && !effectiveLoras.some(l => /(^|\/)IC_|ic-lora/i.test(l.key || l.name || l.path || ''))
+    ? { key: CONTROL_LORA, known: config?.models?.loras?.find(l => l.key === CONTROL_LORA) }
+    : null;
+  const unionControlOn = followsControlClip && (!!autoControlLora?.known
+    || effectiveLoras.some(l => !l.bypass && UNION_CONTROL.test(l.key || l.name || l.path || '')));
+  // Two-stage halves the request before running its own /32 check, so the size
+  // the user asks for has to be /64 or stage 1 gets rounded up inside the
+  // pipeline and the clip comes back a different size than the tab displayed.
+  // The runner snaps either way; matching it here keeps the number honest.
+  const twoStage = !!constraints.supports_two_stage
+    && (unionControlOn ? !formData.control_one_stage : !!formData.use_two_stage_pipeline);
+  const spatialMultiple = (twoStage
+    ? constraints.spatial_multiple_two_stage ?? constraints.spatial_multiple
+    : constraints.spatial_multiple) ?? 16;
 
   // Metadata reload from history drag
   const [metaDragOver, setMetaDragOver] = useState(false);
@@ -670,7 +690,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       // null, not false: false would override a model entry that ships
       // two-stage on by default in its pipeline_kwargs.
       use_two_stage_pipeline: constraints.supports_two_stage
-        ? !!formData.use_two_stage_pipeline
+        ? twoStage
         : null,
       // Frame placement is LTX-2 only, and an end frame means nothing
       // without an end image. Rows still waiting for an image are left out.
@@ -958,13 +978,6 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   // already inherited from it.
   const startImageOrVideo = modelSupports.includes('in_context_videos') && !outpaintOn && !extendOn && !inpaintOn;
   const hasStartImageOrVideo = !!formData.image_path || !!formData.control_path;
-  // The server adds Union Control to an LTX job that has a control video and no
-  // IC-LoRA row, bypassed ones included (core/ltx_control.py). Same test here,
-  // to show it before the run. null = nothing is added.
-  const autoControlLora = startImageOrVideo && !!formData.control_path
-    && !effectiveLoras.some(l => /(^|\/)IC_|ic-lora/i.test(l.key || l.name || l.path || ''))
-    ? { key: CONTROL_LORA, known: config?.models?.loras?.find(l => l.key === CONTROL_LORA) }
-    : null;
   const startImageReady = imageInputsOptional
     || !requiresStartImage
     || !!formData.image_path
@@ -1096,7 +1109,11 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
       // The runner records which schedule ran, not the flag that asked for it,
       // so a recalled generation restores the mode even when it came from the
       // model entry rather than this control.
-      if ('sampling_mode' in meta) updates.use_two_stage_pipeline = meta.sampling_mode === 'two-stage';
+      if ('sampling_mode' in meta) {
+        updates.use_two_stage_pipeline = meta.sampling_mode === 'two-stage';
+        updates.control_one_stage = meta.sampling_mode !== 'two-stage'
+          && !!meta.loras?.some(l => UNION_CONTROL.test(l.key || l.name || ''));
+      }
       if (meta.seed != null) {
         updates.seed     = meta.seed;
         updates.seedMode = SEED_MODES.FIXED;
@@ -2297,8 +2314,10 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 <input
                   type="checkbox"
                   className="fuk-checkbox"
-                  checked={!!formData.use_two_stage_pipeline}
-                  onChange={(e) => setFormData({...formData, use_two_stage_pipeline: e.target.checked})}
+                  checked={twoStage}
+                  onChange={(e) => setFormData({...formData, ...(unionControlOn
+                    ? { control_one_stage: !e.target.checked }
+                    : { use_two_stage_pipeline: e.target.checked })})}
                 />
                 <div>
                   <span className="fuk-label" title="Denoise at half width and height, upscale the latent, then refine at full size for a fixed 3 steps at CFG 1.0 through the distilled LoRA. Roughly 3x faster than one-stage at the same requested size. Not a free win: the refine pass gives the picture a different character, so A/B it against a one-stage run on the same seed before using it on a final.">
@@ -2312,7 +2331,15 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
               <p className="fuk-help-text fuk-help-text--info">
                 Output size snaps to /{spatialMultiple}; stage 1 renders at half
                 of it, then a 3-step refine at CFG 1.0 runs through the distilled
-                LoRA. Faster, but a different look — A/B on the same seed first.
+                LoRA. {unionControlOn
+                  ? 'On because of Union Control, which can leave small blocky patches in one stage.'
+                  : 'Faster, but a different look — A/B on the same seed first.'}
+              </p>
+            )}
+            {constraints.supports_two_stage && unionControlOn && !twoStage && (
+              <p className="fuk-help-text fuk-help-text--warning">
+                Union Control can leave small blocky patches in one stage. If you see
+                them, tick Two-Stage or lower its strength to about 0.5.
               </p>
             )}
 

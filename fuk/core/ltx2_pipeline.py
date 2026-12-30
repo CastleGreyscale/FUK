@@ -53,9 +53,10 @@ runner only turns one window into frames (_generate_inpaint).
 Three sampling modes, selected per model entry or per call:
   - one-stage (default): plain denoise at the requested size.
   - distilled: few-step, needs the distilled DiT weights.
-  - two-stage: denoise small, then spatially upscale and refine. Needs the
-    stage2 distilled LoRA, declared as "stage2_lora" on the model entry —
-    with its "strength", which 2.5 wants at 1.0 rather than DiffSynth's 0.8.
+  - two-stage: denoise small, then spatially upscale and refine. The default
+    for inpainting and for Union Control. Needs the stage2 distilled LoRA,
+    declared as "stage2_lora" on the model entry — with its "strength", which
+    2.5 wants at 1.0 rather than DiffSynth's 0.8.
 """
 
 from __future__ import annotations
@@ -69,6 +70,7 @@ from typing import Optional, Dict, Any, List
 from PIL import Image
 
 from pipeline_base import PipelineRunner, _log
+import ltx_control
 import ltx_extend
 import video_inpaint
 
@@ -182,6 +184,12 @@ class LTX2PipelineRunner(PipelineRunner):
                 distilled=distilled, lora=lora, lora_multiplier=lora_multiplier,
                 loras=loras, progress_callback=progress_callback,
                 vram_preset=vram_preset, start_time=start_time)
+
+        # Union Control leaves blocky patches in one stage (ltx_control.py).
+        if (use_two_stage_pipeline is None and not two_stage and control_path and not extend
+                and ltx_control.uses_union_control(lora, loras)):
+            _log(self.log_prefix, "  Union Control: running two-stage")
+            two_stage, distilled = True, False
 
         # LTX-2's VAE is 8x spatial / 8x temporal with a 32-pixel patch grid, and
         # num_frames must land on 8n+1. Snapping here rather than letting the
