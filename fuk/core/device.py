@@ -21,8 +21,10 @@ compute the same answer.
 """
 
 import os
+import sys
+import traceback
 from functools import lru_cache
-from typing import Tuple
+from typing import Optional, Tuple
 
 import torch
 
@@ -75,6 +77,30 @@ def empty_cache() -> None:
         torch.cuda.empty_cache()
     elif kind == "mps":
         torch.mps.empty_cache()
+
+
+def release_failed_frames(exc: Optional[BaseException] = None) -> None:
+    """Drop what a caught exception's frames still hold, so empty_cache() can free it.
+
+    While an exception is being handled, its traceback keeps the locals of every
+    frame it passed through alive. After an out-of-memory error those are the
+    failed step's tensors (17 GB for a long LTX job), and an empty_cache() inside
+    the `except` block returns none of them.
+
+    Defaults to the exception being handled. Follows __cause__ and __context__.
+    Frames that are still running keep their locals, and the traceback still
+    prints: only the variables go. Don't call it on an error some frame below
+    will recover from.
+    """
+    todo = [exc if exc is not None else sys.exc_info()[1]]
+    seen = set()
+    while todo:
+        e = todo.pop()
+        if e is None or id(e) in seen:
+            continue
+        seen.add(id(e))
+        traceback.clear_frames(e.__traceback__)
+        todo += (e.__cause__, e.__context__)
 
 
 def synchronize() -> None:

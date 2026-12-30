@@ -972,7 +972,9 @@ def clear_vram(full: bool = False):
     reserved memory stays reusable and fragmentation is contained).
     full: also demote every cached pipeline's weights back to CPU, then
     empty_cache + synchronize — for failures, cancellations and pipeline
-    evictions, where actually returning memory to the driver matters.
+    evictions, where actually returning memory to the driver matters. Called
+    from an `except` or `finally` block, it first drops the failed job's
+    tensors, which the exception would otherwise keep alive until later.
     """
     try:
         import torch
@@ -980,6 +982,7 @@ def clear_vram(full: bool = False):
 
         _t0 = time.perf_counter()
         if full:
+            accel.release_failed_frames()
             _offload_cached_pipelines()
         # GC first — release Python objects that hold GPU tensor refs
         gc.collect()

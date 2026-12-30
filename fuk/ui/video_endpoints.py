@@ -740,9 +740,9 @@ def setup_video_routes(
         except Exception as e:
             if gen_dir:
                 cleanup_failed_generation(gen_dir, reason=str(e))
-            # Clear caches on error too
+            # Clear caches on error too (full: the failure may be an OOM)
             preprocessor_manager.clear_caches([request.method])
-            clear_vram()
+            clear_vram(full=True)
             log.exception("VideoPreprocess", e)
             raise HTTPException(status_code=500, detail=str(e))
     

@@ -8,6 +8,7 @@ while the DiffSynthBackend hub manages pipeline lifecycle, VRAM, and LoRA state.
 
 from __future__ import annotations
 
+import gc
 import threading
 import time
 from contextlib import contextmanager
@@ -456,8 +457,12 @@ class PipelineRunner:
             try:
                 return original_decode(latent, *args, **kwargs)
             except torch.cuda.OutOfMemoryError:
-                accel.empty_cache()
-                return _tiled("recovering from OOM")
+                pass
+            # Outside the handler: while the exception is live it keeps the
+            # failed decode's tensors, so there would be no room to retry in.
+            gc.collect()
+            accel.empty_cache()
+            return _tiled("recovering from OOM")
 
         vae.decode = guarded_decode
 
