@@ -19,6 +19,15 @@ os.environ['PYTHONUNBUFFERED'] = '1'
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(line_buffering=True)
 
+# imageio-ffmpeg (every clip DiffSynth reads or writes) starts ffmpeg with a
+# preexec_fn, which makes Python fork a full copy of this process. With CUDA
+# and dozens of threads running, that fork can deadlock: the job hangs, and a
+# frozen copy can outlive the server, ignoring SIGTERM while it holds the port
+# and tens of GB of RAM. This is the library's own switch to launch without it;
+# the only loss is that Ctrl+C in the terminal also reaches ffmpeg. Set here so
+# the programs the server starts (SeedVR2, HDR, training) inherit it.
+os.environ.setdefault('IMAGEIO_FFMPEG_NO_PREVENT_SIGINT', '1')
+
     # Determine base directory (where this script is located)
 BASE_DIR = Path(__file__).parent
 
