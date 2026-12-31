@@ -53,7 +53,7 @@ who has a proxy URL can reach it. That matters for client footage.
    read-only token from an account that has accepted the licences of any gated
    repos.
 
-5. **Create a network volume**, about 150GB, in a datacenter that has the GPUs
+5. **Create a network volume**, about 200GB, in a datacenter that has the GPUs
    you want. Weights, configs and projects live on it between pods.
 
 6. **Create a pod template**

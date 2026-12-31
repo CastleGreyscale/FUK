@@ -216,9 +216,9 @@ need your HF account.
 |---|---|
 | Datacenter | One that lists the GPU you want (H100 80GB is the target) **with good availability**. This is the most important choice: pods using this volume can only run there. |
 | Name | `fuk` |
-| Size | **150 GB**: the LTX set (~75–95GB) plus room for projects and outputs. You can grow it later; you can't shrink it. |
+| Size | **200 GB**: the LTX set (~95GB), a second video model or the SDR→HDR transformer (42GB), and room for projects and outputs. 150 GB fills up with that much on it. You can grow it later; you can't shrink it. |
 
-Cost: about $0.07/GB/month, so ~$10.50/month for 150GB, whether or not a pod
+Cost: about $0.07/GB/month, so ~$14/month for 200GB, whether or not a pod
 is running. Check RunPod's pricing page for current rates.
 
 ### 2.10 Connect FUK to your RunPod account
@@ -226,8 +226,17 @@ is running. Check RunPod's pricing page for current rates.
 This lets FUK start and stop pods itself and create a correct template for
 you. You can then skip 2.11.
 
-1. **Create an API key:** RunPod → **Settings** → **API Keys** → create one
-   with **read and write** access. Copy it; RunPod shows it once.
+1. **Create an API key:** RunPod → **Credentials** → **API Keys** → **Create
+   API Key**. Name it `fuk`, choose **Restricted**, and set:
+
+   | Permission | Access | What FUK uses it for |
+   |---|---|---|
+   | Pods | **Read/Write** | Start a pod, watch it come up, terminate it |
+   | Templates | **Read/Write** | **Create template** |
+   | Secrets | **Read Only** | Find your registry credential (2.8) by name when creating the template. RunPod never returns the saved username or password. |
+   | Everything else | **None** | Not used, including GraphQL, Serverless, Volumes and Billing |
+
+   Copy the key; RunPod shows it once.
 2. In FUK, open **Utilities → Pod**. The **RunPod** card opens its settings the
    first time.
 3. **Fill in:**
@@ -248,6 +257,10 @@ you. You can then skip 2.11.
 4. **Save settings**, then **Create template**. FUK creates it with TCP port
    22, no HTTP ports, its own SSH key, your `HF_TOKEN` secret, the prefetch
    list and a CUDA 13.2 driver floor: everything 2.11 does by hand.
+
+**Replacing the key later:** create the new one with the same permissions,
+paste it into the RunPod card's settings and **Save settings**. Your template
+keeps working, so don't create it again. Then delete the old key on RunPod.
 
 FUK uses its **own SSH key** for pods (`~/.config/fukpod/id_ed25519`, made on
 first use, no passphrase). That's why the FUK server can connect without your
@@ -476,7 +489,7 @@ so the pod holds nothing you need. A stopped pod is tied to its machine, which
 may not have the GPU free when you want to restart it, whereas a fresh deploy
 can use any machine in the datacenter.
 
-The volume keeps billing (about $10/month), but nothing else does.
+The volume keeps billing (about $14/month), but nothing else does.
 
 ### Session cheat sheet
 
@@ -531,7 +544,7 @@ Rough figures; check RunPod's pricing page for current rates.
 | Item | Rate | When it bills |
 |---|---|---|
 | H100 80GB, Secure Cloud | a few $/hour | Only while a pod exists |
-| Network volume, 150GB | ~$10.50/month | Always |
+| Network volume, 200GB | ~$14/month | Always |
 | GHCR storage | free | |
 | Data in/out of RunPod | free | |
 
