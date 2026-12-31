@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Body, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pathlib import Path, PurePosixPath
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Optional, Dict, Any, List
 from pydantic import BaseModel
@@ -193,12 +194,23 @@ def pin_shot(filename: Optional[str] = None) -> bool:
         if path is None or not _is_shot_file(path):
             return False
         try:
-            state = json.loads(path.read_text(encoding="utf-8"))
+            with _shot_write_lock:      # a save rewrites the file in place
+                state = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
     _pinned.set({"state": copy.deepcopy(state), "folder": _project_folder,
                  "cache_root": _cache_root})
     return True
+
+
+@contextmanager
+def pinned_shot(filename: Optional[str] = None):
+    """pin_shot() for the length of a with block. Yields whether it worked."""
+    token = _pinned.set(_pinned.get())
+    try:
+        yield pin_shot(filename)
+    finally:
+        _pinned.reset(token)
 
 
 def get_current_project_info() -> Optional[Dict[str, str]]:

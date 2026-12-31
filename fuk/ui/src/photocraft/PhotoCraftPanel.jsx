@@ -3,7 +3,8 @@
  * PhotoCraft, as the Blender addon's panel sits beside the viewport.
  *
  * Everything lives on the server (fuk/ui/photocraft_session.py): the run, the
- * hotkey watcher and the settings, which are the open shot's image-model slot.
+ * hotkey watcher and the settings, which are a shot's image-model slot: the
+ * shot open in FUK, or one picked here so it stays put while FUK moves on.
  * This page polls GET /api/photocraft/session and sends edits and buttons;
  * closing it stops nothing, and the PhotoCraft hotkeys work without it.
  */
@@ -13,11 +14,13 @@ import MarkerTextarea from '../components/MarkerTextarea';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { fetchConfig } from '../utils/api';
 import { buildImageUrl } from '../utils/constants';
+import { listProjectFiles } from '../utils/projectApi';
+import { parseProjectFilename } from '../utils/projectManager';
 import { fetchPromptTokens } from '../utils/promptApi';
 import { setUiDefaults, uiDefault } from '../utils/uiDefaults';
 import {
   cancelPanelRun, getPanelState, installPanelActions, launchPhotoCraft,
-  savePanelPreview, setPanelRerun, setPanelWatch, startPanelRun, updatePanelSettings,
+  savePanelPreview, setPanelRerun, setPanelShot, setPanelWatch, startPanelRun, updatePanelSettings,
 } from '../utils/photocraftApi';
 
 const INPUTS = [
@@ -43,6 +46,11 @@ const PROMPT_FONT_MAX = 22;
 
 const isActive = (run) => !!run && !['done', 'failed', 'cancelled'].includes(run.status);
 
+function shotLabel(filename) {
+  const p = parseProjectFilename(filename);
+  return p ? `${p.projectName} · ${p.shotNumber} · ${p.version}` : filename;
+}
+
 function numberOrNull(v) {
   if (v === '' || v == null) return null;
   const n = Number(v);
@@ -61,6 +69,7 @@ export default function PhotoCraftPanel() {
   const [models, setModels] = useState([]);
   const [tokens, setTokens] = useState([]);
   const [draft, setDraft] = useState({});           // edits not yet confirmed by the server
+  const [shots, setShots] = useState([]);           // the open project's shot files
   const [message, setMessage] = useState(null);     // {kind, text}
   const [busy, setBusy] = useState(null);
   const [conflicts, setConflicts] = useState(null);
@@ -112,6 +121,12 @@ export default function PhotoCraftPanel() {
     tick();
     return () => { stop = true; clearTimeout(timer); };
   }, [runActive]);
+
+  const loadShots = useCallback(() => {
+    listProjectFiles().then(d => setShots((d.files || []).map(f => f.name))).catch(() => {});
+  }, []);
+  const openShot = state?.open_shot;
+  useEffect(loadShots, [loadShots, openShot]);      // also when FUK opens or creates one
 
   const settings = state?.settings ? { ...state.settings, ...draft } : null;
   const model = settings?.model;
@@ -199,6 +214,15 @@ export default function PhotoCraftPanel() {
     if (!(await flush())) return;
     const res = await updatePanelSettings({ edit: name });
     setState(s => (s ? { ...s, settings: res.settings } : s));
+  });
+
+  // A half-typed prompt belongs to the shot being left, so it is saved first.
+  const pickShot = (filename) => act('shot', async () => {
+    if (!(await flush())) return;
+    const s = await setPanelShot(filename || null);
+    shotRef.current = s.shot?.filename || null;
+    setDraft({});
+    setState(s);
   });
 
   const rerunLayer = (on) => act('rerun', async () => {
@@ -291,11 +315,26 @@ export default function PhotoCraftPanel() {
             </button>
           </>
         )}
-        <p className="fuk-pc-sub">
-          {state.shot
-            ? <>Shot: <strong>{state.shot.name} · {state.shot.shot} · {state.shot.version}</strong> (the shot open in FUK)</>
-            : <span className="fuk-pc-warn">No shot open in FUK. Open or create one in the main window.</span>}
-        </p>
+        {state.shot ? (
+          <>
+            <div className="fuk-pc-row">
+              <label htmlFor="pc-shot">Shot</label>
+              <select id="pc-shot" className="fuk-select" value={state.shot.picked ? state.shot.filename : ''}
+                      onFocus={loadShots} onChange={e => pickShot(e.target.value)} disabled={!!busy}
+                      title="The shot whose prompt and settings this panel uses, and whose History gets the results">
+                <option value="">{openShot ? `Follow FUK (${shotLabel(openShot)})` : 'Follow FUK'}</option>
+                {[...new Set([...(state.shot.picked ? [state.shot.filename] : []), ...shots])].sort().map(f => (
+                  <option key={f} value={f}>{shotLabel(f)}</option>
+                ))}
+              </select>
+            </div>
+            {state.shot.picked && (
+              <p className="fuk-pc-sub">The panel and hotkeys stay on this shot, whatever FUK has open.</p>
+            )}
+          </>
+        ) : (
+          <p className="fuk-pc-sub fuk-pc-warn">No shot open in FUK. Open or create one in the main window.</p>
+        )}
       </div>
 
       {settings && (

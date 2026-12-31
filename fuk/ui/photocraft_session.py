@@ -23,8 +23,10 @@ works with the panel closed. A run:
      writes the seed back to the shot; a quick preview parks its entry, and
      Save to History brings it back.
 
-PhotoCraft runs follow the shot open in FUK: new entries go to that shot's
-cache, the same as anything else generated. The panel's own settings sit in
+PhotoCraft runs follow the shot open in FUK, or stay on one picked in the panel
+(POST session/shot) whatever FUK has open. New entries go to that shot's cache,
+the same as anything else generated, and a run keeps the shot it started in.
+The pick lasts until the server restarts or another project is opened. The panel's own settings sit in
 the shot under `tabs.image.photocraft`; prompt, seed, steps and guidance are
 read from and written to `tabs.image.modelSettings[<panel model>]`, and
 `activeModel` is never rewritten.
@@ -36,6 +38,7 @@ settings, and stands in for the slot and the document until it is stopped.
 
     GET  /api/photocraft/session               state for the panel (no PhotoCraft calls)
     POST /api/photocraft/session/settings      patch the panel's settings in the shot
+    POST /api/photocraft/session/shot          {filename}: work on this shot; null follows FUK
     POST /api/photocraft/session/run           {mode: full|preview, input?}
     POST /api/photocraft/session/cancel
     POST /api/photocraft/session/rerun         {on}: run the selected result layer again / stop
@@ -103,11 +106,14 @@ from project_endpoints import (
     get_current_project_info,
     get_generation_output_dir,
     get_project_cache_dir,
+    get_project_folder,
     get_project_relative_url,
     get_project_state,
     patch_shot_file,
+    pinned_shot,
 )
 from pydantic import BaseModel
+from shot_files import is_shot_file
 
 router = APIRouter(prefix="/api/photocraft/session", tags=["photocraft"])
 
@@ -131,6 +137,7 @@ _state: dict[str, Any] = {
     "actions": None,            # actions_status(), refreshed now and then
     "run": None,                # the current or last run
     "parked": None,             # the last quick preview's entry, for Save to History
+    "pick": None,               # {folder, filename}: the shot picked in the panel; None follows FUK
 }
 _stop = threading.Event()
 _watcher: threading.Thread | None = None
@@ -429,11 +436,41 @@ def apply_settings(state: dict, patch: dict) -> None:
         panel["edit"] = str(patch["edit"] or "")
 
 
+def _picked_shot() -> str | None:
+    """The shot picked in the panel, while its project is open and it exists."""
+    pick, folder = _state["pick"], get_project_folder()
+    if pick and folder and pick["folder"] == str(folder) and (Path(folder) / pick["filename"]).is_file():
+        return pick["filename"]
+    return None
+
+
+def pick_shot(filename: str | None) -> None:
+    """Keep the panel and the hotkeys on one shot; None follows FUK again."""
+    pick = None
+    if filename:
+        folder = get_project_folder()
+        path = Path(folder) / Path(filename).name if folder else None
+        if path is None or not is_shot_file(path) or not path.is_file():
+            raise RunError(f"{filename} isn't a shot in the open project")
+        pick = {"folder": str(folder), "filename": path.name}
+    _bump(pick=pick)
+
+
 def _current_shot() -> str:
-    filename = get_current_filename()
+    filename = _picked_shot() or get_current_filename()
     if not filename:
         raise RunError("No shot is open in FUK")
     return filename
+
+
+@contextmanager
+def _in_shot(filename: str | None = None):
+    """Point the project functions at a shot (default: the panel's), as it is now."""
+    filename = filename or _current_shot()
+    with pinned_shot(filename) as found:
+        if not found:
+            raise RunError(f"{filename} isn't in the open project any more")
+        yield filename
 
 
 # ============================================================================
@@ -546,7 +583,7 @@ def _entry_meta(entry: str) -> tuple[Path, dict]:
     try:
         meta = json.loads((folder / "metadata.json").read_text())
     except (OSError, json.JSONDecodeError):
-        raise RunError(f"{entry} isn't in the History of the shot open in FUK") from None
+        raise RunError(f"{entry} isn't in this shot's History; pick the shot it was made in") from None
     if not (meta.get("photocraft") or {}).get("kind"):
         raise RunError(f"{entry} wasn't generated from this panel, so it can't be run again here")
     return folder, meta
@@ -554,7 +591,11 @@ def _entry_meta(entry: str) -> tuple[Path, dict]:
 
 def load_rerun() -> dict:
     """Take the selected result layer's run as the panel's settings."""
-    filename = _current_shot()
+    with _in_shot() as filename:
+        return _load_rerun(filename)
+
+
+def _load_rerun(filename: str) -> dict:
     with _photocraft() as pc:
         doc = resolve_document(pc)
         info = pc.execute("document.inspect", document=doc["index"]) or {}
@@ -563,8 +604,8 @@ def load_rerun() -> dict:
         raise RunError("Select a layer named 'FUK img_gen_… s…' in PhotoCraft first")
     _, meta = _entry_meta(result["entry"])
     if int(meta.get("seed") or 0) != result["seed"]:
-        raise RunError(f"The open shot's {result['entry']} is a different picture; "
-                       "open the shot this layer was made in")
+        raise RunError(f"This shot's {result['entry']} is a different picture; "
+                       "pick the shot this layer was made in")
     origin = meta["photocraft"]
     slot = {
         "prompt": meta.get("prompt_source") or meta.get("prompt") or "",
@@ -704,6 +745,15 @@ def _shot_label(filename: str) -> str:
 
 
 def _run_thread(run: dict) -> None:
+    """One run, in the shot it was started for whatever is opened or picked meanwhile."""
+    try:
+        with _in_shot(run["shot"]):
+            _run(run)
+    except RunError as e:       # the shot went away before the run began
+        _run_update(status="failed", phase="failed", error=str(e), finished_at=time.time())
+
+
+def _run(run: dict) -> None:
     preview: PreviewLayer | None = None
     label = "Quick preview" if run["mode"] == "preview" else "Generate"
     try:
@@ -765,6 +815,7 @@ def _run_thread(run: dict) -> None:
             if reach:
                 grown = grow_mask(read_image(inputs["mask"]), reach)
                 payload["inpaint_mask_path"] = str(write_png(run_dir / "mask_reach.png", grown))
+        payload["shot_file"] = run["shot"]
         gen_id = _ctx["start_generation"](payload)
         _run_update(generation_id=gen_id, status="running")
         _log(f"{label} from {doc.get('name')}: {model}, {kind}, seed {seed} ({gen_id})")
@@ -992,6 +1043,11 @@ def save_preview() -> dict:
         parked = _state["parked"]
     if not parked or not Path(parked["dir"]).is_dir():
         raise RunError("There is no quick preview to save")
+    with _in_shot(parked["shot"]):      # the shot it was made in, not the one open now
+        return _save_preview(parked)
+
+
+def _save_preview(parked: dict) -> dict:
     src = Path(parked["dir"])
     new_dir = get_generation_output_dir("img_gen")
     for item in src.iterdir():
@@ -1158,6 +1214,10 @@ class WatchRequest(BaseModel):
     on: bool
 
 
+class ShotRequest(BaseModel):
+    filename: str | None = None
+
+
 class RerunRequest(BaseModel):
     on: bool = True
 
@@ -1179,12 +1239,17 @@ def _public_run(run: dict | None) -> dict | None:
 @router.get("")
 async def session_state():
     with _lock:
-        state = {k: v for k, v in _state.items() if k not in ("run", "parked")}
+        state = {k: v for k, v in _state.items() if k not in ("run", "parked", "pick")}
         state["run"] = _public_run(_state["run"])
         state["parked"] = bool(_state["parked"])
-    filename = get_current_filename()
-    state["shot"] = {"filename": filename, **(get_current_project_info() or {})} if filename else None
-    state["settings"] = settings_view() if filename else None
+    state["open_shot"] = get_current_filename()
+    try:
+        with _in_shot() as filename:
+            state["shot"] = {"filename": filename, "picked": _picked_shot() is not None,
+                             **(get_current_project_info() or {})}
+            state["settings"] = settings_view()
+    except RunError:
+        state["shot"] = state["settings"] = None
     state["keys"] = {**DEFAULT_KEYS, **(_cfg().get("keys") or {})}
     state["actions_names"] = ACTIONS
     return state
@@ -1195,12 +1260,20 @@ async def update_settings(req: SettingsPatch):
     try:
         filename = _current_shot()
         await asyncio.to_thread(patch_shot_file, filename, lambda s: apply_settings(s, req.values))
+        _bump()
+        with _in_shot(filename):
+            return {"settings": settings_view()}
+    except (RunError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/shot")
+async def shot_route(req: ShotRequest):
+    try:
+        pick_shot(req.filename)
     except RunError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    _bump()
-    return {"settings": settings_view()}
+    return await session_state()
 
 
 @router.post("/run")
@@ -1220,12 +1293,13 @@ async def cancel():
 async def rerun_route(req: RerunRequest):
     try:
         await asyncio.to_thread(load_rerun if req.on else stop_rerun)
+        _bump()
+        with _in_shot():
+            return {"settings": settings_view()}
     except RunError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except PhotoCraftError as e:
         raise HTTPException(status_code=pce._STATUS_CODES.get(e.kind, 502), detail=str(e))
-    _bump()
-    return {"settings": settings_view()}
 
 
 @router.post("/save-preview")

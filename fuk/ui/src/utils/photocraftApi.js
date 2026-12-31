@@ -60,6 +60,9 @@ export const getPanelState = () => call('session');
 /** Patch prompt/seed/model (to the shot's model slot) or panel options. */
 export const updatePanelSettings = (values) => call('session/settings', { values });
 
+/** Keep the panel and the hotkeys on one shot file; null follows the shot open in FUK. */
+export const setPanelShot = (filename) => call('session/shot', { filename });
+
 /** @param {'full'|'preview'} mode */
 export const startPanelRun = (mode) => call('session/run', { mode });
 

@@ -25,6 +25,8 @@ publishes the section for that version as the GitHub release notes.
 - **LTX control videos get Union Control by themselves.** Load a depth, canny or pose clip in the Video tab with no in-context LoRA and `IC_Union_Control` is added to the job, here or on a pod. Without one LTX mostly ignored the clip, yet used far more VRAM. The LoRA list shows it before you generate; Edit makes it a normal row to change its strength or bypass it. Any other IC-LoRA you add is used instead.
   - **Two-Stage Sampling turns on with it**, whether FUK or you added it. In one stage it could leave small blocky patches at 1080p; two-stage had none in our test and took under half the time. Untick Two-Stage to go back to one stage.
 
+- **Pick a shot in the PhotoCraft panel.** The panel can stay on one shot while FUK has another open, so you can keep painting on a still while a video runs. Follow FUK, the default, works as before.
+
 - **Pull from PhotoCraft in the Video tab.** Start Image, End Image and each LTX keyframe can take the open document or one of its layers. Video inpaint can take its mask from the selection or a `_mask` layer.
 
 ### Changed

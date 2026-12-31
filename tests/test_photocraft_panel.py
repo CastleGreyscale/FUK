@@ -605,7 +605,9 @@ class FakeGenerator:
     def __call__(self, payload):
         self.payloads.append(payload)
         gen_id = f"g{len(self.payloads)}"
-        gen_dir = pe.get_generation_output_dir("img_gen")
+        with pe.pinned_shot(payload["shot_file"]) as found:     # what _claim_job does
+            assert found
+            gen_dir = pe.get_generation_output_dir("img_gen")
         self.gens[gen_id] = {"type": "image", "status": "queued", "phase": "queued", "gen_dir": str(gen_dir)}
         threading.Thread(target=self._run, args=(gen_id, gen_dir, payload), daemon=True).start()
         return gen_id
@@ -657,6 +659,7 @@ def session(fake, project, monkeypatch):
                                      "model_supports": lambda m: ["context_image", "inpaint", "negative_prompt"]})
     monkeypatch.setitem(ps._state, "run", None)
     monkeypatch.setitem(ps._state, "parked", None)
+    monkeypatch.setitem(ps._state, "pick", None)
     monkeypatch.setitem(ps.PANEL_DEFAULTS, "mask_reach", 0)     # most tests check the plain mask
     return server, ex, gen, project
 
@@ -928,6 +931,91 @@ def test_preview_run_parks_its_entry_and_save_brings_it_back(session):
         "paths in the metadata follow the entry"
     with pytest.raises(ps.RunError):
         ps.save_preview()
+
+
+OTHER = "demo_02_v1.json"
+
+
+def _add_shot(folder, prompt="the other shot"):
+    """A second shot in the project, with its own prompt."""
+    state = _shot()
+    state["project"] = {"name": "demo", "shot": "02", "version": "v1"}
+    ps.apply_settings(state, {"prompt": prompt})
+    (folder / OTHER).write_text(json.dumps(state))
+
+
+def _open_in_fuk(folder, filename):
+    import asyncio
+    asyncio.run(pe.load_file(filename))
+
+
+def test_a_picked_shot_gets_the_run_while_fuk_has_another_open(session):
+    _, _, gen, (folder, filename) = session
+    _add_shot(folder)
+    before = (folder / filename).read_text()
+    ps.pick_shot(OTHER)
+    ps.start_run("full")
+    assert _wait(_run_done)
+    run = ps._state["run"]
+    assert run["status"] == "done", run["error"]
+    assert run["shot"] == gen.payloads[0]["shot_file"] == OTHER
+    assert gen.payloads[0]["prompt"] == "the other shot"
+    assert run["entry"].startswith("demo_02_v1/")
+    slot = json.loads((folder / OTHER).read_text())["tabs"]["image"]["modelSettings"]["qwen_image"]
+    assert slot["lastUsedSeed"] == 1234
+    assert (folder / filename).read_text() == before, "the shot open in FUK is left alone"
+    assert pe.get_current_filename() == filename
+
+
+def test_the_panel_shows_and_edits_the_picked_shot(session):
+    import asyncio
+
+    _, _, _, (folder, filename) = session
+    _add_shot(folder)
+
+    async def go():
+        assert (await ps.session_state())["shot"] == {
+            "filename": filename, "picked": False, **pe.get_current_project_info()}
+        state = await ps.shot_route(ps.ShotRequest(filename=OTHER))
+        assert state["shot"]["filename"] == OTHER and state["shot"]["picked"] and state["shot"]["shot"] == "02"
+        assert state["open_shot"] == filename and state["settings"]["prompt"] == "the other shot"
+        out = await ps.update_settings(ps.SettingsPatch(values={"prompt": "edited"}))
+        assert out["settings"]["prompt"] == "edited", "the answer is the shot as just written"
+        assert pe._external_edits == {OTHER: 1}
+        state = await ps.shot_route(ps.ShotRequest(filename=None))
+        assert state["shot"]["filename"] == filename and not state["shot"]["picked"]
+
+    asyncio.run(go())
+
+
+def test_a_pick_must_be_a_shot_and_ends_with_its_file_or_project(session, monkeypatch, tmp_path):
+    _, _, _, (folder, filename) = session
+    _add_shot(folder)
+    for bad in ("nope_01_v1.json", "demo_storyboard.json", "../../etc/passwd"):
+        with pytest.raises(ps.RunError):
+            ps.pick_shot(bad)
+    ps.pick_shot(OTHER)
+    assert ps._current_shot() == OTHER
+    (folder / OTHER).rename(folder / "gone.txt")
+    assert ps._current_shot() == filename
+    (folder / "gone.txt").rename(folder / OTHER)
+    other_project = tmp_path / "second"
+    other_project.mkdir()
+    (other_project / OTHER).write_text((folder / OTHER).read_text())
+    monkeypatch.setattr(pe, "_project_folder", other_project)
+    assert ps._current_shot() == filename, "a pick doesn't carry over to another project's shot of the same name"
+
+
+def test_a_run_and_its_saved_preview_stay_in_the_shot_they_started_in(session):
+    _, _, _, (folder, _) = session
+    _add_shot(folder)
+    home = pe.get_project_cache_dir().name
+    ps.start_run("preview")
+    _open_in_fuk(folder, OTHER)
+    assert _wait(_run_done)
+    assert ps._state["run"]["status"] == "done", ps._state["run"]["error"]
+    assert ps.save_preview()["entry"].startswith(f"{home}/")
+    assert not list(pe.get_project_cache_dir().glob("img_gen_*")), "nothing lands in the shot opened meanwhile"
 
 
 def test_cancel_stops_the_run_and_removes_the_preview(session):

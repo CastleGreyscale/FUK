@@ -3363,7 +3363,8 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
                 <p>Pulls never start a generation. Each one creates an <code>import_###</code> entry in the Generation History, and you press Generate when ready.</p>
 
                 <h3 id="photocraft-panel">Panel and Hotkeys</h3>
-                <p>Press <strong>Pop-out panel</strong> on the PhotoCraft card to open a narrow FUK window. Keep it beside PhotoCraft. It has the prompt, negative prompt, model, seed, steps and CFG, the input mode, and the run buttons. The prompt and settings are the open shot's, the same ones the Image tab shows for that model, so editing either place changes both.</p>
+                <p>Press <strong>Pop-out panel</strong> on the PhotoCraft card to open a narrow FUK window. Keep it beside PhotoCraft. It has the prompt, negative prompt, model, seed, steps and CFG, the input mode, and the run buttons. The prompt and settings are the shot's, the same ones the Image tab shows for that model, so editing either place changes both.</p>
+                <p>The panel follows the shot open in FUK. To work on a different one, pick it under <strong>Shot</strong> at the top of the panel. The panel and the hotkeys then stay on that shot, for example while you set up a video in another. Results go to its History. Choose <strong>Follow FUK</strong> to go back. A restart of FUK or opening another project also goes back to following.</p>
                 <p>The panel is a page of FUK itself, at FUK's address with <code>/photocraft</code> on the end: <code>http://127.0.0.1:8000/photocraft</code> on the default port, or <code>http://localhost:3000/photocraft</code> under <code>fuk dev</code>. Pop-out panel opens it for you. You can also bookmark it and open it directly, as long as FUK is running.</p>
                 <p>Press <strong>Install PhotoCraft actions</strong> once. It adds a <em>FUK</em> set to PhotoCraft's Actions panel and binds these keys:</p>
                 <table class="wiki-table">
@@ -3383,7 +3384,7 @@ fuk/plugins/photocraft/launch_photocraft.sh --persist  # also: flatpak override 
                     <li><strong>Result.</strong> The result lands as a new layer, for example <code>FUK img_gen_012 s1234</code>. It is kept in the Generation History, and the seed is written back to the shot as the Image tab would.</li>
                     <li><strong>Notices.</strong> PhotoCraft shows a notice when a run starts, finishes or fails.</li>
                 </ul>
-                <p>The hotkeys work with the panel closed. Runs go to the shot open in FUK. If a key is already used by PhotoCraft, it is left unbound and the panel says so. Bind another in PhotoCraft's Keyboard Shortcuts.</p>
+                <p>The hotkeys work with the panel closed. Runs go to the panel's shot. If a key is already used by PhotoCraft, it is left unbound and the panel says so. Bind another in PhotoCraft's Keyboard Shortcuts.</p>
 
                 <h3>Known Limitations</h3>
                 <ul>
