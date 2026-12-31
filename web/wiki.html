@@ -1495,6 +1495,7 @@ venv/bin/fuk dev    # backend + Vite with hot reload (or ./start.sh)</code></pre
                     </tbody>
                 </table>
                 <p>Progress shows in the job's console, and as <em>Preparing models</em> on the Pod panel. A half-uploaded file is never treated as present, and an interrupted upload resumes. Your own LoRAs are sent the same way when a job uses them.</p>
+                <p>A model that won't fit on the pod's disk or volume is refused before it starts, with how much it needs and how much is free. LTX-2.5 and the SDR &rarr; HDR transformer take about 140GB together, so give a network volume 200GB.</p>
 
                 <details class="wiki-more">
                     <summary><span class="wiki-more-label">Learn more</span><span class="wiki-more-topics">How It Works</span></summary>

@@ -29,11 +29,16 @@ publishes the section for that version as the GitHub release notes.
 
 - **Pull from PhotoCraft in the Video tab.** Start Image, End Image and each LTX keyframe can take the open document or one of its layers. Video inpaint can take its mask from the selection or a `_mask` layer.
 
+- **Model downloads check for room first.** A model that won't fit is refused with how much it needs and how much is free, in the Models panel, on a pod job and next to the pod's prefetch list. Other downloads that are still running count too.
+
 ### Changed
 - Image, Video and Post-Processors settings stay editable while a job runs.
 - Restart asks first when jobs are running, and Evict is disabled during a local job.
 
 ### Fixed
+- A disk that filled up during a model download could freeze that download until FUK was restarted, even after making room. Downloads now run in their own process and stop at 1 GB free, deleting their unfinished files.
+- Downloads that were cut off left files behind, 42 GB in one case, that nothing reused or deleted. FUK clears them out when it next downloads from the same repo, and a pod does it at every start.
+- The same model could download twice at once, for example from the pod's prefetch and a job. The second request now follows the first, and downloads that share a file take turns.
 - LTX: long 1080p clips with a control video need less VRAM. The model's feed-forward step now runs in slices above 43,000 tokens (just over 1920x1088 at 161 frames), which takes 3.5 GB off it at the same speed. Smaller jobs are unchanged; larger ones differ slightly from before with the same seed.
 - Jobs that read or save a video clip could hang for good while starting ffmpeg. That could also leave a frozen copy of the server behind after you closed FUK, holding its port and up to 67 GB of RAM until it was force-killed.
 - A job that runs out of memory gives its VRAM back straight away. It used to stay reserved, about 17 GB after a long LTX video, until the next job or Evict, so other apps on the GPU had no room.

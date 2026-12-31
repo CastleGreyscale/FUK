@@ -221,6 +221,9 @@ function AddonLoras({ model, job, sizes, sizesLoading, onDownload, onExpand, bus
               links above.
             </div>
           )}
+          {job && job.status === 'failed' && (
+            <div className="mm-model-missing">Download failed — {job.error}</div>
+          )}
 
           <button
             className="fuk-btn fuk-btn-secondary fuk-btn-sm mm-dl"
@@ -317,6 +320,9 @@ function ModelRow({ model, job, loraJob, size, loraSizes, sizesLoading, loraSize
               {job.failed.length} component(s) failed — retry, or fetch them by hand from the
               links below.
             </div>
+          )}
+          {job && job.status === 'failed' && (
+            <div className="mm-model-missing">Download failed — {job.error}</div>
           )}
 
           <button className="mm-disclose" onClick={() => setOpen((v) => !v)}>

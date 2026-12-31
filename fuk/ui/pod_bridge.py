@@ -479,7 +479,7 @@ async def _wait_download(client: httpx.AsyncClient, job: _Job, label: str, job_i
         if r.get("status") != "running":
             if r.get("status") != "completed":
                 raise PodError(f"download of {label} ended '{r.get('status')}': "
-                               f"{r.get('error') or r.get('failed')}")
+                               f"{r.get('error') or _failed_parts(r)}")
             return
 
 
@@ -599,10 +599,11 @@ async def _upload_locked(job: "_Job", local: Path, remote: str) -> None:
     job.say(f"uploaded {name} in {(time.time() - t0) / 60:.1f} min")
 
 
-async def _fetch_model(client: httpx.AsyncClient, job: "_Job", row: dict, wait: bool = True) -> None:
+async def _fetch_model(client: httpx.AsyncClient, job: "_Job", row: dict,
+                       wait: bool = True) -> Optional[str]:
     """Get a model's missing components onto the pod: upload ModelScope-only parts, download the rest.
 
-    wait=False (the prefetch) starts the pod-side downloads and returns.
+    wait=False (the prefetch) starts the pod-side downloads and returns their job id.
     """
     missing = [c for c in row.get("components", []) if not c.get("present")]
     uploaded = set()
@@ -622,8 +623,20 @@ async def _fetch_model(client: httpx.AsyncClient, job: "_Job", row: dict, wait: 
                 f"(~{row.get('size_gb_estimate') or '?'} GB for the whole model)",
                 phase="pod: downloading models")
         r = await client.post(f"/api/models/manage/{row['key']}/download", json={"patterns": rest})
-        if r.status_code == 200 and wait:
-            await _wait_download(client, job, row["key"], r.json()["job_id"])
+        if r.status_code != 200:
+            raise PodError(f"the pod wouldn't download {row['key']}: {_detail(r)}")
+        job_id = r.json()["job_id"]
+        if not wait:
+            return job_id
+        await _wait_download(client, job, row["key"], job_id)
+    return None
+
+
+def _detail(r: httpx.Response) -> str:
+    try:
+        return str(r.json().get("detail") or r.text[:300])
+    except (ValueError, AttributeError):
+        return r.text[:300]
 
 
 # ---------------------------------------------------------------------------
@@ -656,21 +669,65 @@ def start_prefetch() -> None:
     if not items:
         return
     prefetch_state.update(running=True, detail="starting", error=None)
+    global _prefetch_run
+    _prefetch_run += 1
+    this_run = _prefetch_run
 
     def run():
+        started: Dict[str, str] = {}
         try:
-            asyncio.run(_prefetch(items))
+            asyncio.run(_prefetch(items, started))
             prefetch_state["detail"] = "uploads done; any Hugging Face downloads continue on the pod"
         except Exception as exc:          # noqa: BLE001 — shown in the panel
             prefetch_state["error"] = str(exc)
             _log(f"prefetch failed: {exc}", "warning")
         finally:
             prefetch_state["running"] = False
+        # Not counted as running: a config sync restarts the pod's FUK, which
+        # ends these downloads, and then has to be able to start a new prefetch.
+        _follow_prefetch(started, lambda: _prefetch_run != this_run)
 
     threading.Thread(target=run, name="pod-prefetch", daemon=True).start()
 
 
-async def _prefetch(items: List[str]) -> None:
+_prefetch_run = 0
+
+
+def _follow_prefetch(started: Dict[str, str], superseded) -> None:
+    """Watch the downloads a prefetch started ({item: job id}) and show what failed.
+
+    Nothing waits for them, so a failure (a full volume, say) used to show only
+    in the pod's own Models panel. Ends when they do, when a newer prefetch
+    takes over, or when the pod stops answering.
+    """
+    problems, silent = [], 0
+    while started and silent < 20 and not superseded():
+        time.sleep(15)
+        for item, job_id in list(started.items()):
+            try:
+                r = httpx.get(_api_url(f"/api/models/manage/jobs/{job_id}"), timeout=10)
+                job = r.json() if r.status_code == 200 else {}
+            except (httpx.HTTPError, ValueError):
+                silent += 1
+                continue
+            silent = 0
+            if job.get("status") == "running":
+                continue
+            del started[item]                 # finished, or the pod's FUK restarted
+            if job.get("status") in ("failed", "partial"):
+                problems.append(f"{item}: {job.get('error') or _failed_parts(job)}")
+                _log(f"prefetch: {problems[-1]}", "warning")
+                if not superseded():
+                    prefetch_state["error"] = " · ".join(problems)
+
+
+def _failed_parts(job: dict) -> str:
+    parts = [str(f.get("label") or f.get("pattern")) for f in job.get("failed") or []]
+    return f"couldn't download {', '.join(parts)}"
+
+
+async def _prefetch(items: List[str], started: Dict[str, str]) -> None:
+    """Start each item's downloads, filling `started` with {item: job id}."""
     job = _PrefetchJob()
     async with httpx.AsyncClient(base_url=_api_url(""), timeout=60) as client:
         manage = (await client.get("/api/models/manage")).json()
@@ -678,11 +735,17 @@ async def _prefetch(items: List[str]) -> None:
         for item in items:
             if item.startswith("tool:"):
                 # Tools' weights are all on Hugging Face: the pod downloads them.
-                await client.post(f"/api/models/manage/tools/{item[5:]}/download", json={})
+                r = await client.post(f"/api/models/manage/tools/{item[5:]}/download", json={})
             elif item.endswith(":loras"):
-                await client.post(f"/api/models/manage/{item[:-6]}/loras/download", json={})
-            elif item in models and not models[item].get("downloaded"):
-                await _fetch_model(client, job, models[item], wait=False)
+                r = await client.post(f"/api/models/manage/{item[:-6]}/loras/download", json={})
+            else:
+                if item in models and not models[item].get("downloaded"):
+                    job_id = await _fetch_model(client, job, models[item], wait=False)
+                    if job_id:
+                        started[item] = job_id
+                continue
+            if r.status_code == 200:          # 400: already there
+                started[item] = r.json()["job_id"]
 
 
 async def _ensure_models(client: httpx.AsyncClient, job: _Job, body: dict, task_type: str) -> None:

@@ -85,6 +85,8 @@ stop() {
     # The SeedVR2 / LTX-HDR engines run as children; don't leave one holding VRAM.
     pkill -f "ltx_hdr_runner.py" 2>/dev/null
     pkill -f "inference_cli.py" 2>/dev/null
+    # Exits by itself when the server goes, unless a full disk has it stuck.
+    pkill -9 -f "download_worker.py" 2>/dev/null
     sleep 2
     return 0
 }

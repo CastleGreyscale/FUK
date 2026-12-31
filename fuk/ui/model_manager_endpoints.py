@@ -60,6 +60,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 import hf_token
+import model_downloads
 
 
 # ---------------------------------------------------------------------------
@@ -115,12 +116,24 @@ class DeleteRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 _jobs: Dict[str, dict] = {}
+_job_targets: Dict[str, set] = {}
 _jobs_lock = threading.Lock()
 
 
-def _new_job(model_key: str, targets: List[tuple]) -> str:
+def _new_job(model_key: str, targets: List[tuple]) -> tuple:
+    """(job id, joined). joined means a running job already covers these targets.
+
+    The pod prefetch, a pod job and a click in the panel can all ask for the
+    same model; they follow one download instead of starting three.
+    """
     job_id = uuid.uuid4().hex[:12]
+    wanted = set(targets)
     with _jobs_lock:
+        for job in _jobs.values():
+            if (job["model"] == model_key and job["status"] == "running"
+                    and wanted <= _job_targets.get(job["id"], set())):
+                return job["id"], True
+        _job_targets[job_id] = wanted
         _jobs[job_id] = {
             "id": job_id,
             "model": model_key,
@@ -132,7 +145,7 @@ def _new_job(model_key: str, targets: List[tuple]) -> str:
             "failed": [],
             "error": None,
         }
-    return job_id
+    return job_id, False
 
 
 def _update_job(job_id: str, **fields):
@@ -149,45 +162,66 @@ def _run_download_job(job_id: str, job_key: str, targets: List[tuple],
     Shared by registry models and the tools that carry their own weights, so
     both report through the same job shape the panel already polls.
     """
-    # download_models lives in fuk/utils and imports diffsynth directly.
-    utils_dir = str(Path(__file__).resolve().parent.parent / "utils")
-    if utils_dir not in sys.path:
-        sys.path.insert(0, utils_dir)
-    os.environ["DIFFSYNTH_MODEL_BASE_PATH"] = str(models_root)
+    # HuggingFace first — faster and steadier — with a per-component fallback
+    # to ModelScope inside the worker for the repos HF does not carry.
+    _run_fetches(job_id, job_key, [
+        {"label": label, "model_id": model_id, "pattern": pattern, "file": pattern,
+         "request": {"op": "component", "label": label,
+                     "model_id": model_id, "pattern": pattern}}
+        for label, model_id, pattern in targets], models_root, log)
 
+
+def _run_fetches(job_id: str, job_key: str, steps: List[dict], models_root: Path, log) -> None:
+    """Run one job's downloads: check they fit, then fetch them one by one.
+
+    Each step carries label / model_id / pattern (how a failure is listed),
+    file (its path or glob inside the repo) and the request for the worker
+    process. See model_downloads for the safeguards.
+    """
+    _update_job(job_id, current="checking sizes and free space")
+    done, failed, error = 0, [], None
     try:
-        from download_models import download_model_component, clear_dangling_link
-    except Exception as e:
-        _update_job(job_id, status="failed", error=f"downloader unavailable: {e}")
+        roots = [models_root / m for m in {s["model_id"] for s in steps if s["model_id"]}]
+        freed = sum(model_downloads.sweep_leftovers(r) for r in roots)
+        if freed:
+            log.info("ModelManager",
+                     f"{job_key}: deleted {freed / 1e9:.1f} GB of unfinished downloads")
+        files: Dict[Path, int] = {}
+        for s in steps:
+            if s["model_id"]:
+                for path, size in (_pattern_matches(s["model_id"], s["file"]) or {}).items():
+                    files[models_root / s["model_id"] / path] = size
+        model_downloads.check_space(job_id, job_key, files, roots)
+
+        with model_downloads.Downloader(models_root) as downloader:
+            for s in steps:
+                repo = s["model_id"] or ""
+                current = f"{s['label']}: {repo or s['file']} → {s['file']}"
+                waiting = f"{s['label']}: waiting for another download from {repo}"
+                with model_downloads.repo_lock(
+                        repo, lambda text=waiting: _update_job(job_id, current=text)):
+                    _update_job(job_id, current=current)
+                    result = downloader.fetch(s["request"], models_root / repo)
+                if result.get("error"):
+                    log.warning("ModelManager", f"{job_key} {s['label']}: {result['error']}")
+                # An empty path covers a source that resolved without producing
+                # files, and that is not a success.
+                if result.get("path"):
+                    done += 1
+                else:
+                    failed.append({k: s[k] for k in ("label", "model_id", "pattern")})
+                _update_job(job_id, completed=done, failed=failed)
+    except model_downloads.DiskFull as e:
+        error = str(e)
+    except Exception as e:  # noqa: BLE001 — a job must never be left "running"
+        error = f"{type(e).__name__}: {e}"
+    finally:
+        model_downloads.release_space(job_id)
+
+    if error:
+        _update_job(job_id, status="failed", error=error, current=None, finished_at=time.time())
+        log.warning("ModelManager", f"{job_key} download failed: {error}")
         return
-
-    done, failed = 0, []
-    for label, model_id, pattern in targets:
-        _update_job(job_id, current=f"{label}: {model_id} → {pattern}")
-        try:
-            # Weights linked in from another tool's folder go dead when that
-            # folder is cleaned out; a download through the dead link fails.
-            # Only literal paths can be links — a glob pattern names no file.
-            if not any(ch in pattern for ch in "*?["):
-                clear_dangling_link(models_root / model_id / pattern)
-            # HuggingFace first — faster and steadier — with a per-component
-            # fallback to ModelScope inside the helper for the repos HF does
-            # not carry. Passed explicitly rather than via
-            # DIFFSYNTH_DOWNLOAD_SOURCE, which is process-global and would leak
-            # out of this worker thread.
-            path = download_model_component(
-                model_id, pattern, component_name=label, prefer="huggingface")
-        except Exception as e:
-            path = None
-            log.warning("ModelManager", f"{job_key} {label} raised: {e}")
-        # Falsy covers both None and the empty-glob case: a source can resolve
-        # without producing files, and that is not a success.
-        if not path:
-            failed.append({"label": label, "model_id": model_id, "pattern": pattern})
-        else:
-            done += 1
-        _update_job(job_id, completed=done, failed=failed)
-
     _update_job(
         job_id,
         status="completed" if not failed else "partial",
@@ -195,7 +229,7 @@ def _run_download_job(job_id: str, job_key: str, targets: List[tuple],
         finished_at=time.time(),
     )
     log.info("ModelManager",
-             f"{job_key} download finished: {done}/{len(targets)}"
+             f"{job_key} download finished: {done}/{len(steps)}"
              + (f", {len(failed)} failed" if failed else ""))
 
 
@@ -636,6 +670,15 @@ def _run_seedvr2_job(job_id: str, job_key: str, targets: List[tuple],
     from core import seedvr2_backend
     by_file = {f["filename"]: f["key"] for f in seedvr2_backend.download_files()}
     done, failed = 0, []
+    folder = seedvr2_backend.weights_dir()
+    files = {folder / f["filename"]: size for f in seedvr2_backend.download_files()
+             for size in (_pattern_matches(f["repo"], f["filename"]) or {}).values()}
+    try:
+        model_downloads.check_space(job_id, job_key, files, [])
+    except model_downloads.DiskFull as e:
+        _update_job(job_id, status="failed", error=str(e), finished_at=time.time())
+        log.warning("ModelManager", f"{job_key} download failed: {e}")
+        return
     for label, model_id, filename in targets:
         _update_job(job_id, current=f"{label}: {filename}")
         # Every engine download also fetches the VAE, so a VAE-only gap goes
@@ -665,6 +708,7 @@ def _run_seedvr2_job(job_id: str, job_key: str, targets: List[tuple],
         else:
             failed.append({"label": label, "model_id": model_id, "pattern": filename})
         _update_job(job_id, completed=done, failed=failed)
+    model_downloads.release_space(job_id)
     _update_job(job_id, status="completed" if not failed else "partial",
                 current=None, finished_at=time.time())
     log.info("ModelManager", f"{job_key} download finished: {done}/{len(targets)}"
@@ -980,6 +1024,17 @@ def setup_model_manager_routes(
         with open(Path(config_dir) / "defaults.json") as f:
             return Path(json.load(f).get("models_root", "./models")).expanduser()
 
+    if model_downloads.on_pod():
+        # A pod that was stopped mid-download leaves its partial files on the
+        # network volume, and nothing else on a pod downloads.
+        def sweep():
+            try:
+                model_downloads.sweep_all_leftovers(_models_root(), log)
+            except Exception as e:  # noqa: BLE001 — cleaning up must not stop the server
+                log.warning("ModelManager", f"leftover sweep: {e}")
+
+        threading.Thread(target=sweep, name="dl-sweep", daemon=True).start()
+
     @app.get("/api/models/manage")
     async def list_managed_models():
         """Everything the Models panel renders: tools, models, and where they live."""
@@ -1056,7 +1111,9 @@ def setup_model_manager_routes(
             )
 
         root = _models_root()
-        job_id = _new_job(model_key, targets)
+        job_id, joined = _new_job(model_key, targets)
+        if joined:
+            return {"success": True, "job_id": job_id, "total": len(targets), "joined": True}
 
         threading.Thread(target=_run_download_job,
                          args=(job_id, model_key, targets, root, log),
@@ -1083,7 +1140,9 @@ def setup_model_manager_routes(
 
         job_key = f"tool:{tool_key}"
         root = _models_root()
-        job_id = _new_job(job_key, targets)
+        job_id, joined = _new_job(job_key, targets)
+        if joined:
+            return {"success": True, "job_id": job_id, "total": len(targets), "joined": True}
         threading.Thread(target=_TOOL_RUNNERS.get(tool_key, _run_download_job),
                          args=(job_id, job_key, targets, root, log),
                          name=f"dl-{job_key}", daemon=True).start()
@@ -1132,51 +1191,20 @@ def setup_model_manager_routes(
         entries = [by_path[r["path"]] for r in wanted]
 
         root = _models_root()
-        job_id = _new_job(f"{model_key}:loras", [(r["name"], r["repo"], r["path"])
-                                                 for r in wanted])
+        job_key = f"{model_key}:loras"
+        job_id, joined = _new_job(job_key, [(r["name"], r["repo"], r["path"]) for r in wanted])
+        if joined:
+            return {"success": True, "job_id": job_id, "total": len(entries), "joined": True}
 
-        def worker():
-            utils_dir = str(Path(__file__).resolve().parent.parent / "utils")
-            if utils_dir not in sys.path:
-                sys.path.insert(0, utils_dir)
-            os.environ["DIFFSYNTH_MODEL_BASE_PATH"] = str(root)
+        # Downloaded into the model cache like any component, then linked into
+        # the LoRA folder.
+        steps = [{"label": e.get("name") or e["path"], "model_id": e.get("repo"),
+                  "pattern": e["path"], "file": Path(e["path"]).name,
+                  "request": {"op": "lora", "entry": e, "base": str(base)}}
+                 for e in entries]
 
-            try:
-                from download_models import fetch_addon_lora
-            except Exception as e:
-                _update_job(job_id, status="failed", error=f"downloader unavailable: {e}")
-                return
-
-            done, failed = 0, []
-            for entry in entries:
-                name = entry.get("name") or entry["path"]
-                _update_job(job_id, current=f"{name}: {entry.get('repo') or entry['path']}")
-                try:
-                    # HuggingFace first, for the same reason as the model
-                    # components: these repos all exist there, and the helper
-                    # falls back to ModelScope on its own if one does not.
-                    dest = fetch_addon_lora(entry, base, prefer="huggingface")
-                except Exception as e:
-                    dest = None
-                    log.warning("ModelManager", f"{model_key} LoRA {name} raised: {e}")
-                if dest is None:
-                    failed.append({"label": name, "model_id": entry.get("repo"),
-                                   "pattern": entry["path"]})
-                else:
-                    done += 1
-                _update_job(job_id, completed=done, failed=failed)
-
-            _update_job(
-                job_id,
-                status="completed" if not failed else "partial",
-                current=None,
-                finished_at=time.time(),
-            )
-            log.info("ModelManager",
-                     f"{model_key} LoRA download finished: {done}/{len(entries)}"
-                     + (f", {len(failed)} failed" if failed else ""))
-
-        threading.Thread(target=worker, name=f"dl-{model_key}-loras", daemon=True).start()
+        threading.Thread(target=_run_fetches, args=(job_id, job_key, steps, root, log),
+                         name=f"dl-{model_key}-loras", daemon=True).start()
         log.info("ModelManager",
                  f"{model_key} LoRA download started ({len(entries)} LoRAs)")
         return {"success": True, "job_id": job_id, "total": len(entries)}
