@@ -740,7 +740,7 @@
     },
     "enabled": false
   },
-  "_minimax_h3_comment": "MiniMax-H3 is a joint audio-video model — one denoise produces picture and synchronized sound at 32kHz (LTX-2.5 hands back 48kHz, hence audio_sample_rate being per-model; note the ltx2 runner reads the true rate off its vocoder and treats the registry value as a fallback, because that rate changed between LTX-2 and 2.5). Two DiT checkpoints are registered as separate models because they take different conditioning and ship their own processors: fl2va takes a first and/or last frame, ref2va takes reference media that the prompt addresses positionally as <Subject 1>, <Video 1>, <Audio 1>. They share the text encoder and both VAEs, so the second model costs only its own DiT. Sizes below are the NF4 pruned weights: fl2va or ref2va DiT 9.76GB each, text encoder 14.27GB, video VAE 1.50GB, audio VAE 0.26GB — about 25.8GB for the first model and +9.76GB for the second. Unpruned NF4 DiTs (15.98GB) and bf16/fp8/int8-convrot variants also exist upstream if you have the headroom.",
+  "_minimax_h3_comment": "MiniMax-H3 is a joint audio-video model — one denoise produces picture and synchronized sound at 32kHz (LTX-2.5 hands back 48kHz, hence audio_sample_rate being per-model; note the ltx2 runner reads the true rate off its vocoder and treats the registry value as a fallback, because that rate changed between LTX-2 and 2.5). Two DiT checkpoints are registered as separate models because they take different conditioning and ship their own processors: fl2va takes a first and/or last frame, ref2va takes reference media that the prompt addresses positionally as <Picture 1>, <Video 1>, <Audio 1>, and (with FUK's DiffSynth patch 0007) a first and/or last frame alongside them, which are numbered first. They share the text encoder and both VAEs, so the second model costs only its own DiT. Sizes below are the NF4 pruned weights: fl2va or ref2va DiT 9.76GB each, text encoder 14.27GB, video VAE 1.50GB, audio VAE 0.26GB — about 25.8GB for the first model and +9.76GB for the second. Unpruned NF4 DiTs (15.98GB) and bf16/fp8/int8-convrot variants also exist upstream if you have the headroom.",
   "_minimax_h3_quant_comment": "These are pre-quantized checkpoints, not online quantization. DiffSynth resolves them by hash and applies the authors' own quant_config — bitsandbytes NF4 with load_prequantized and a calibrated exclude list covering time_embedder, the patch projections and the final layers — so quality is nothing like the online NF4 measured in defaults_vram.json. Do NOT also select a quant_* VRAM preset for these: the _should_quantize pattern heuristic in diffsynth_backend.py deliberately does not match these filenames, and forcing it with a component-level \"quantize\": true would quantize already-quantized weights.",
   "minimax_h3_fl2va": {
     "model_id": "DiffSynth-Studio/MiniMax-H3-NF4",
@@ -790,7 +790,7 @@
     "model_id": "DiffSynth-Studio/MiniMax-H3-NF4",
     "pipeline": "minimax_h3",
     "category": "video",
-    "description": "MiniMax-H3 Ref2VA (NF4 pruned) — reference image/video/audio to video with synchronized audio",
+    "description": "MiniMax-H3 Ref2VA (NF4 pruned) — reference video/image, with optional first/last frame, to video with synchronized audio",
     "aliases": [
       "ref2va",
       "minimax-ref"

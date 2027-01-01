@@ -1,0 +1,115 @@
+diff --git a/diffsynth/pipelines/minimax_h3_audio_video.py b/diffsynth/pipelines/minimax_h3_audio_video.py
+index a26cd05..ff6f87e 100644
+--- a/diffsynth/pipelines/minimax_h3_audio_video.py
++++ b/diffsynth/pipelines/minimax_h3_audio_video.py
+@@ -194,11 +194,16 @@ class MiniMaxH3Pipeline(BasePipeline):
+         `references` (Ref2AV) is a list of dicts in request order:
+ 
+             {"type": "image",       "image": PIL.Image}
++            {"type": "image",       "image": PIL.Image, "pin": 0 | -1}   # first / last frame
+             {"type": "video",       "video": list[PIL.Image]}   # silent
+             {"type": "audio",       "audio": Tensor[C, L], "sample_rate": int}
+             {"type": "video_audio", "video": list[PIL.Image],
+                                     "audio": Tensor[C, L], "sample_rate": int}
+ 
++        An image with `pin` is not a loose reference: it is encoded at the target size and
++        placed on the first (0) or last (-1) target frame, the way FL2AV places keyframes. It
++        is still <Picture N> in the prompt, numbered in request order with the other images.
++
+         Input contract: `video` frame lists must ALREADY. be 24fps the pipeline never resamples frame rate.
+ 
+         `controlnet_compress_config` compresses the ControlNet hint tensors, which are the largest
+@@ -548,9 +553,11 @@ class MiniMaxH3Unit_KeyframeEncoder(PipelineUnit):
+ 
+ 
+ class MiniMaxH3Unit_ReferenceEncoder(PipelineUnit):
++    supports_pinned_images = True   # checked by FUK: without it `pin` would be ignored silently
++
+     def __init__(self):
+         super().__init__(
+-            input_params=("references", "seed", "video_latents", "num_frames", "ref_image_short_edge", "ref_video_short_edge", "ref_video_max_pixels", "tile_encode_batch_size", "codecopsd"),
++            input_params=("references", "seed", "video_latents", "num_frames", "ref_image_short_edge", "ref_video_short_edge", "ref_video_max_pixels", "tile_encode_batch_size", "codecopsd", "height", "width"),
+             output_params=("ref_blocks", "ref_visual_anchor", "ref_audio_anchor", "codecopsd_visual_blocks", "codecopsd_ref_keep"),
+             onload_model_names=("video_vae", "audio_vae")
+         )
+@@ -603,11 +610,17 @@ class MiniMaxH3Unit_ReferenceEncoder(PipelineUnit):
+         assert value is not None, f"reference type {kind!r} requires field {key!r}"
+         return value
+ 
+-    def _build_block(self, pipe, ref, target_frame_count, ref_image_short_edge, ref_video_short_edge, ref_video_max_pixels, tile_encode_batch_size=4):
++    def _build_block(self, pipe, ref, target_frame_count, ref_image_short_edge, ref_video_short_edge, ref_video_max_pixels, tile_encode_batch_size=4, target_size=None):
+         kind = ref["type"]
++        pin = ref.get("pin")
++        if pin is not None and (kind != "image" or pin not in (0, -1)):
++            raise ValueError(f"`pin` takes 0 or -1 on an image reference, got {pin!r} on {kind!r}")
+         if kind == "image":
+-            rows, lh, lw, prepared = self._encode_image_ref(pipe, self._require(ref, "image", kind), ref_image_short_edge, tile_encode_batch_size)
+-            return {"kind": kind, "visual_clean": rows, "latent_t": 1, "latent_h": lh, "latent_w": lw, "prepared_image": prepared, "ref_audio_t": 0}
++            image = self._require(ref, "image", kind)
++            if pin is not None:
++                image, ref_image_short_edge = image.convert("RGB").resize(target_size, Image.LANCZOS), min(target_size)
++            rows, lh, lw, prepared = self._encode_image_ref(pipe, image, ref_image_short_edge, tile_encode_batch_size)
++            return {"kind": kind, "visual_clean": rows, "latent_t": 1, "latent_h": lh, "latent_w": lw, "prepared_image": prepared, "ref_audio_t": 0, "pin": pin}
+         if kind in ("video", "video_audio"):
+             if kind == "video" and ref.get("audio") is not None:
+                 raise ValueError("reference type 'video' is silent; use 'video_audio' to pass a soundtrack")
+@@ -624,7 +637,7 @@ class MiniMaxH3Unit_ReferenceEncoder(PipelineUnit):
+             rows, ref_audio_t = self._encode_audio_ref(pipe, self._require(ref, "audio", kind), int(self._require(ref, "sample_rate", kind)))
+             return {"kind": kind, "audio_clean": rows, "ref_audio_t": ref_audio_t}
+ 
+-    def process(self, pipe: MiniMaxH3Pipeline, references, seed, video_latents, num_frames, ref_image_short_edge, ref_video_short_edge, ref_video_max_pixels, tile_encode_batch_size=4, codecopsd=False):
++    def process(self, pipe: MiniMaxH3Pipeline, references, seed, video_latents, num_frames, ref_image_short_edge, ref_video_short_edge, ref_video_max_pixels, tile_encode_batch_size=4, codecopsd=False, height=None, width=None):
+         if not references:
+             return {}
+         pipe.load_models_to_device(self.onload_model_names)
+@@ -632,7 +645,7 @@ class MiniMaxH3Unit_ReferenceEncoder(PipelineUnit):
+         tile_encode_batch_size = 4 if tile_encode_batch_size is None else tile_encode_batch_size
+         device = pipe.device
+ 
+-        ref_blocks_out = [self._build_block(pipe, ref, num_frames, ref_image_short_edge, ref_video_short_edge, ref_video_max_pixels, tile_encode_batch_size) for ref in references]
++        ref_blocks_out = [self._build_block(pipe, ref, num_frames, ref_image_short_edge, ref_video_short_edge, ref_video_max_pixels, tile_encode_batch_size, target_size=(width, height)) for ref in references]
+         visual_blocks = [b for b in ref_blocks_out if "visual_clean" in b]
+         imgvid_cond_num_frames = len(visual_blocks)
+         visual_parts = []
+@@ -802,7 +815,7 @@ class MiniMaxH3Unit_PackedSequenceBuilder(PipelineUnit):
+         block_dims, total_ref_visual_rows, total_ref_audio_rows = [], 0, 0
+         for b in ref_blocks:
+             kind = b["kind"]
+-            info = {"kind": kind, "visual_rows": 0, "audio_rows": 0, "ref_audio_t": int(b.get("ref_audio_t", 0))}
++            info = {"kind": kind, "visual_rows": 0, "audio_rows": 0, "ref_audio_t": int(b.get("ref_audio_t", 0)), "pin": b.get("pin")}
+             if kind in ("image", "video", "video_audio"):
+                 lt_r, lh_r, lw_r = int(b["latent_t"]), int(b["latent_h"]), int(b["latent_w"])
+                 info.update(visual_rows=lt_r * (lh_r // 2) * (lw_r // 2), latent_t=lt_r, latent_h=lh_r, latent_w=lw_r)
+@@ -827,6 +840,7 @@ class MiniMaxH3Unit_PackedSequenceBuilder(PipelineUnit):
+         # Iterate through ref blocks, placing them contiguously.
+         cursor, t_cursor = text_len, float(text_len)
+         ref_visual_pos_parts, ref_audio_pos_parts = [], []
++        pinned = []
+         # Target w_grid used for audio W-axis (channel separation)
+         target_sqrt_area = float(np.sqrt(latent_h * latent_w))
+         target_w_grid = self._axis_from_sqrt_area(latent_w, 2, target_sqrt_area)
+@@ -844,7 +858,13 @@ class MiniMaxH3Unit_PackedSequenceBuilder(PipelineUnit):
+                 token_tags[sl] = 0
+                 ref_visual_pos_parts.append(torch.arange(sl.start, sl.stop))
+                 cursor += v_rows
+-                t_cursor += 1.0
++                if info["pin"] is None:
++                    t_cursor += 1.0
++                else:
++                    # A pinned frame sits on the target's timeline, which is only known
++                    # once every reference is placed, and takes no time slot of its own.
++                    assert (lh_r, lw_r) == (latent_h, latent_w), "a pinned image must be encoded at the target size"
++                    pinned.append((sl, info["pin"]))
+ 
+             elif kind in ("video", "video_audio"):
+                 a_rows, v_rows, ref_at = info["audio_rows"], info["visual_rows"], info["ref_audio_t"]
+@@ -889,6 +909,9 @@ class MiniMaxH3Unit_PackedSequenceBuilder(PipelineUnit):
+         # Target spatial grid (own)
+         frame_t, w_grid_t = self._frame_grid(latent_h, latent_w, target_sqrt_area)
+         g[target_video_sl] = self._video_grid(latent_t, frame_t, t_cursor)
++        for sl, pin in pinned:
++            # The same time FL2AV gives its keyframes: the first frame, or the last frame.
++            g[sl, 0] = t_cursor if pin == 0 else t_cursor + self._temporal_position_span(latent_t) - self._FRAME_RESCALE
+ 
+         target_audio_t_grid = t_cursor + torch.arange(audio_t, dtype=torch.float64)
+         g[target_audio_sl, 0] = target_audio_t_grid.repeat(audio_channel)

@@ -173,6 +173,31 @@ silently ran on the CPU. Adds `IS_MPS_AVAILABLE`, checked only after CUDA and NP
 on NVIDIA and AMD (ROCm reports as CUDA) is unchanged. `get_device_id()` returns 0 on MPS,
 which has no `current_device()`. Part of the platform work in `docs/PLATFORM_SUPPORT_PLAN.md`.
 
+### `0007-minimax-h3-pinned-reference-frames.patch`
+
+`diffsynth/pipelines/minimax_h3_audio_video.py` — a feature, not a fix: a first and/or last
+frame on the Ref2VA checkpoint, next to its reference video, image or audio. Upstream
+offers `keyframes` (FL2VA) or `references` (Ref2VA); passed both, it uses the references
+and drops the keyframes without a word.
+
+An image reference may now carry `"pin": 0` (first frame) or `"pin": -1` (last frame). It is
+encoded at the target size instead of 2048 px, and `_build_packed_ref2va` gives it the
+position FL2VA gives a keyframe: the target's own spatial grid, at the time of the first or
+last target frame. It takes no time slot of its own, so the other references and the target
+sit exactly where they would without it. To the text encoder it is an ordinary
+`<Picture N>`. Without `pin`, nothing changes.
+
+Nothing was retrained. That the Ref2VA weights honour frames placed this way is a
+measurement: on 2027-01-01 an X-ray wipe was carried from one clip to another first/last
+pair, with the reveal within about 4 points of the reference clip at every sampled frame.
+
+`MiniMaxH3Unit_ReferenceEncoder.supports_pinned_images` marks the patch. The runner checks
+it and raises, since an unpatched tree would ignore `pin` and use the frames as loose
+references.
+
+Regression signal when upgrading: `tests/test_minimax_h3_pinned_frames.py`, which compares
+the pinned positions with FL2VA's. Drop the patch if upstream lets Ref2VA take keyframes.
+
 ## Active patches — Depth-Anything-3
 
 Base commit: `2c21ea849ceec7b469a3e62ea0c0e270afc3281a`. Applied from

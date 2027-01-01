@@ -13,8 +13,11 @@ different conditioning and ship their own processors:
                      (`keyframes` with `keyframe_indices` in {0, -1})
   minimax_h3_ref2va  reference media -> video + audio
                      (`references`, a list of image / video / audio / video_audio
-                     dicts that the prompt refers to as <Subject 1>, <Video 1>,
-                     <Audio 1> and so on)
+                     dicts that the prompt refers to as <Picture 1>, <Video 1>,
+                     <Audio 1> and so on). A first and/or last frame can go in
+                     with them: FUK's DiffSynth patch 0007 pins an image
+                     reference to an end of the clip, so an effect can be taken
+                     from a reference video and applied to a new pair of frames.
 
   minimax_h3_control FL2VA plus the PAI Fun ControlNet-Union weights: a control
                      video (`control_video`, at `control_scale`) in canny /
@@ -75,7 +78,8 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
         # FL2VA: keyframes
         image_path: Optional[Path] = None,
         end_image_path: Optional[Path] = None,
-        # Ref2VA: reference media
+        # Ref2VA: reference media. image_path / end_image_path are the first and
+        # last frame here too; the subject image is reference_image.
         reference_image: Optional[Any] = None,
         reference_video: Optional[Path] = None,
         reference_audio: Optional[Path] = None,
@@ -171,18 +175,22 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
                 pipe_kwargs["keyframe_indices"] = indices
 
         if "references" in supports:
-            # The video tab has one image slot and posts it as image_path, so on
-            # a Ref2VA model that is the subject reference. An explicit
-            # reference_image (from the API or a chained call) still wins.
-            ref_img = reference_image or image_path
+            pinned = self._build_pinned_frames(
+                image_path, end_image_path, width, height)
             # control_path is the tab's video slot; for Ref2VA it is a reference
             # clip rather than a control signal.
             ref_vid = reference_video or kwargs.get("control_path")
-            references = self._build_references(
-                ref_img, ref_vid, reference_audio,
+            references = pinned + self._build_references(
+                reference_image, ref_vid, reference_audio,
                 width, height, num_frames, fps, pipe)
             if references:
                 pipe_kwargs["references"] = references
+                _log(self.log_prefix,
+                     "  In the prompt: " + ", ".join(self._prompt_labels(references)))
+            if pinned:
+                # The clip is read at the output size, so the pipeline's own 768
+                # short edge would only enlarge it: same detail, more tokens.
+                pipe_kwargs["ref_video_short_edge"] = min(768, width, height)
 
         if "control_video" in supports:
             # The tab's video slot is the control signal here, the same field
@@ -285,6 +293,39 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
                  f"  Keyframes → indices {indices} at {width}x{height}")
         return frames, indices
 
+    def _build_pinned_frames(self, image_path, end_image_path, width, height):
+        """Ref2VA first and/or last frame: image references pinned to the clip's ends."""
+        frames, indices = self._build_keyframes(image_path, end_image_path, width, height)
+        if frames:
+            from diffsynth.pipelines.minimax_h3_audio_video import (
+                MiniMaxH3Unit_ReferenceEncoder as encoder)
+            if not getattr(encoder, "supports_pinned_images", False):
+                raise RuntimeError(
+                    "A start or end frame on MiniMax-H3 Ref2VA needs FUK's DiffSynth patch "
+                    "0007-minimax-h3-pinned-reference-frames, which this install's "
+                    "fuk/vendor/DiffSynth-Studio doesn't have.")
+        return [{"type": "image", "image": img, "pin": i} for img, i in zip(frames, indices)]
+
+    @staticmethod
+    def _prompt_labels(references):
+        """What the prompt calls each reference, numbered as DiffSynth numbers them."""
+        labels, count = [], {"Picture": 0, "Video": 0, "Audio": 0}
+
+        def add(tag, what):
+            count[tag] += 1
+            labels.append(f"<{tag} {count[tag]}> = {what}")
+
+        for r in references:
+            if r["type"] == "image":
+                add("Picture", {0: "first frame", -1: "last frame"}.get(r.get("pin"), "reference image"))
+            if r["type"] == "video_audio":
+                add("Audio", "the reference video's sound")
+            if r["type"] in ("video", "video_audio"):
+                add("Video", "reference video")
+            if r["type"] == "audio":
+                add("Audio", "reference audio")
+        return labels
+
     def _build_control_video(self, source, width, height, num_frames):
         """ControlNet-Union conditioning: the control clip as PIL frames.
 
@@ -329,9 +370,10 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
                           width, height, num_frames, fps, pipe):
         """Ref2VA conditioning.
 
-        Order matters: the prompt refers to these positionally as <Subject 1>,
+        Order matters: the prompt refers to these by position as <Picture 1>,
         <Video 1>, <Audio 1>, so they are appended image -> video -> audio and
-        that order must match how the prompt was written.
+        that order must match how the prompt was written. Pinned first and last
+        frames go ahead of them and take the first <Picture N> numbers.
         """
         references = []
 

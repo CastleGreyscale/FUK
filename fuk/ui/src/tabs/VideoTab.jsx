@@ -137,6 +137,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     end_image_path: videoDefaults.end_image_path ?? null,
     end_image_frame: videoDefaults.end_image_frame ?? null,
     extra_frames: videoDefaults.extra_frames ?? [],
+    reference_image_path: videoDefaults.reference_image_path ?? null,
     animate_pose_video: videoDefaults.animate_pose_video ?? null,
     animate_face_video: videoDefaults.animate_face_video ?? null,
     animate_inpaint_video: videoDefaults.animate_inpaint_video ?? null,
@@ -225,7 +226,13 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     const tabState = project?.projectState?.tabs?.video;
     if (tabState?.modelSettings) {
       const activeModel = tabState.activeModel || initialDefaults.task;
-      const modelData = tabState.modelSettings[activeModel] || {};
+      let modelData = tabState.modelSettings[activeModel] || {};
+      // A shot saved before Ref2VA took a first frame has its reference image
+      // in image_path, which now means the start image.
+      if (modelData.image_path && !('reference_image_path' in modelData)
+          && config?.models?.video_models?.find(m => m.key === activeModel)?.supports?.includes('references')) {
+        modelData = { ...modelData, reference_image_path: modelData.image_path, image_path: null };
+      }
       // Family defaults sit between the global shape and this model's own saved
       // settings, so a model picked for the first time opens on its own numbers
       // while anything the user has already tuned still wins.
@@ -235,7 +242,7 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       return { ...initialDefaults, ...familyDefaultsFor(tabState.task ?? initialDefaults.task), ...tabState };
     }
     return { ...initialDefaults, ...familyDefaultsFor(localFormData?.task ?? initialDefaults.task), ...localFormData };
-  }, [project?.projectState?.tabs?.video, localFormData, initialDefaults, familyDefaultsFor]);
+  }, [project?.projectState?.tabs?.video, localFormData, initialDefaults, familyDefaultsFor, config?.models?.video_models]);
 
   // The selected model's hard parameter limits. Drives the frame lattice, the
   // resolution grid, which sampling controls render at all, and their ranges.
@@ -455,9 +462,16 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   useRunResult(runs.local, project?.currentFilename, onRunResult);
   useRunResult(runs.pod, project?.currentFilename, onRunResult);
 
-  // Load image dimensions when image_path changes
+  // The picture the output size comes from: the start image, or a Ref2VA model's
+  // reference image when there is none.
+  const supportsReferences = !!videoModels.find(m => m.key === formData.task)
+    ?.supports?.includes('references');
+  const sizeImage = formData.image_path
+    || (supportsReferences ? formData.reference_image_path : null);
+
+  // Load image dimensions when that picture changes
   useEffect(() => {
-    if (formData.image_path) {
+    if (sizeImage) {
       const img = new Image();
       img.onload = () => {
         // Snap up to the selected model's latent grid (/16 Wan, /32 LTX-2 and
@@ -487,9 +501,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       img.onerror = () => {
         console.warn('Could not load image for dimension detection');
       };
-      img.src = buildImageUrl(formData.image_path);
+      img.src = buildImageUrl(sizeImage);
     }
-  }, [formData.image_path, setFormData, spatialMultiple]);
+  }, [sizeImage, setFormData, spatialMultiple]);
 
   // Fetch video info when control_path changes — drives frame count inheritance
   useEffect(() => {
@@ -520,7 +534,8 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
           // scaled. A start image stays the authority when the model has one
           // (Wan i2v, VACE with a reference), so this only takes over for the
           // models whose conditioning *is* the video, like Qwen-Video-Edit.
-          if (!outpaintOnRef.current && !prev.image_path && info.width && info.height) {
+          if (!outpaintOnRef.current && !prev.image_path
+              && !(supportsReferences && prev.reference_image_path) && info.width && info.height) {
             const out = applyResolutionPreset(
               info.width, info.height, prev.resolution_preset, spatialMultiple);
             next.source_width = snapDimension(info.width, spatialMultiple);
@@ -661,6 +676,10 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       ...formData,
       image_path: formData.image_path ? formData.image_path.replace(/^\/outputs\//, '') : null,
       end_image_path: formData.end_image_path ? formData.end_image_path.replace(/^\/outputs\//, '') : null,
+      // Sent only to a model that reads it: the slot is hidden on the others.
+      reference_image_path: supportsReferences && formData.reference_image_path
+        ? formData.reference_image_path.replace(/^\/outputs\//, '')
+        : null,
       control_path: formData.control_path ? formData.control_path.replace(/^\/outputs\//, '') : null,
       animate_pose_video: formData.animate_pose_video ? formData.animate_pose_video.replace(/^\/outputs\//, '') : null,
       animate_face_video: formData.animate_face_video ? formData.animate_face_video.replace(/^\/outputs\//, '') : null,
@@ -795,6 +814,10 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     setFormData(prev => ({ ...prev, end_image_path: paths[0] || null }));
   };
 
+  const handleReferenceImageChange = (paths) => {
+    setFormData(prev => ({ ...prev, reference_image_path: paths[0] || null }));
+  };
+
   // A still mask is stretched over the clip, so one drawn on a differently
   // shaped document would land in the wrong place. Thrown errors show under the button.
   const handlePhotoCraftMask = ({ image, mask }) => {
@@ -863,7 +886,8 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   //   Wan      input_image / vace_reference_image / vace_video / end_image
   //   LTX-2    input_images (first + optional last frame) /
   //            in_context_videos (IC-LoRA driver)
-  //   MiniMax  keyframes (first+last) / references (Ref2VA subject) /
+  //   MiniMax  keyframes (first+last) / references (Ref2VA: first+last, a
+  //            reference clip, and a subject image in reference_image_path) /
   //            control_video (Fun ControlNet-Union)
   //   Qwen-VE  edit_video (the clip being edited — the only truly mandatory one)
   const requiresControlVideo = modelSupports.includes('vace_video')
@@ -921,8 +945,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     ? {
         label: 'Reference Video',
         required: false,
-        help: 'Reference clip the prompt can address as <Video 1>. Its own '
-            + 'soundtrack comes along as <Audio 1> when it has one.',
+        help: 'A clip to take motion, an effect or a look from: <Video 1> in the '
+            + 'prompt, and <Audio 1> for its sound. Add a Start and End Image to '
+            + 'apply its effect to them, and say in the prompt what to take.',
       }
     : modelSupports.includes('control_video')
     ? {
@@ -948,9 +973,10 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     || formData.task?.includes('inp')
     || modelSupports.includes('animate_pose_video');
   // MiniMax FL2VA interpolates between a first and last frame, the same shape
-  // as Wan's flf2v. LTX-2 takes a last frame too, as a soft target.
+  // as Wan's flf2v, and Ref2VA can do so alongside its references. LTX-2 takes a last frame too, as a soft target.
   const requiresEndImage = modelSupports.includes('end_image')
     || modelSupports.includes('keyframes')
+    || modelSupports.includes('references')
     || modelSupports.includes('input_images')
     || formData.task?.includes('flf2v');
 
@@ -1048,9 +1074,20 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     { label: '4:5 (Portrait)', ratio: 0.8 },
     { label: '9:16 (Vertical)', ratio: 0.5625 },
   ];
-  const startImageLabel = (modelSupports.includes('references') || requiresAnimatePoseVideo)
-    ? 'Reference Image'
-    : 'Start Image';
+  const startImageLabel = requiresAnimatePoseVideo ? 'Reference Image' : 'Start Image';
+
+  // What a Ref2VA prompt calls each input. The runner numbers them in this order
+  // (MiniMaxH3PipelineRunner._prompt_labels), so the numbers move as slots fill.
+  const promptLabels = supportsReferences
+    ? [
+        ...[
+          [formData.image_path, 'Start Image'],
+          [formData.end_image_path, 'End Image'],
+          [formData.reference_image_path, 'Reference Image'],
+        ].filter(([path]) => path).map(([, name], i) => `${name} = <Picture ${i + 1}>`),
+        ...(formData.control_path ? ['Reference Video = <Video 1>'] : []),
+      ]
+    : [];
   
   // Calculate whether current frame input sits on the selected model's lattice
   const parsedFrames = parseInt(frameInput);
@@ -1741,9 +1778,29 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                 Hidden while extending: the source clip is the only input then. */}
             {(extendOn || inpaintOn) ? null : (requiresStartImage || isFunControl) ? (
               <>
+                {/* MiniMax-H3 Ref2VA — a picture of the subject, apart from the clip's own frames */}
+                {supportsReferences && (
+                  <div className="fuk-form-group-compact fuk-mt-4">
+                    <label className="fuk-label">
+                      Reference Image{' '}
+                      <span className="fuk-label-description">(Optional)</span>
+                    </label>
+                    <MediaUploader
+                      images={formData.reference_image_path ? [formData.reference_image_path] : []}
+                      onImagesChange={handleReferenceImageChange}
+                      multiple={false}
+                      accept="all"
+                    />
+                    <PhotoCraftButton onPulled={(url) => handleReferenceImageChange([url])} />
+                    <p className="fuk-help-text">
+                      A subject or look to use, not a frame of the clip
+                    </p>
+                  </div>
+                )}
+
                 <div className={`fuk-form-group-compact ${(requiresControlVideo || requiresAnimatePoseVideo) ? 'fuk-mt-4' : ''}`}>
                   <label className="fuk-label">
-                    {startImageLabel}
+                    {startImageLabel}{' '}
                     {startImageOrVideo
                       ? eitherOrTag('an In-Context Video')
                       : (isFunControl || imageInputsOptional)
@@ -1803,6 +1860,12 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                       </div>
                     )}
                   </div>
+                )}
+
+                {promptLabels.length > 0 && (
+                  <p className="fuk-help-text fuk-mt-2">
+                    In the prompt: {promptLabels.join(', ')}
+                  </p>
                 )}
 
                 {/* LTX-2 extra keyframes — images pinned to frames in between */}

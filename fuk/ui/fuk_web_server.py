@@ -791,6 +791,9 @@ class VideoGenerationRequest(BaseModel):
     # own frame index. Other families ignore both.
     end_image_frame: Optional[int] = None
     extra_frames: Optional[List[ExtraFrame]] = None
+    # MiniMax-H3 Ref2VA: a picture of the subject or look. image_path and
+    # end_image_path are the first and last frame there, as on every model.
+    reference_image_path: Optional[str] = None
     control_path: Optional[str] = None
     # Outpainting (Wan VACE). control_path is then the clip being extended and
     # width/height the new canvas; the source is contain-fitted into it, shrunk
@@ -1685,6 +1688,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
         # Resolve image paths
         image_path_abs = resolve_input_path(request.image_path)
         end_image_path_abs = resolve_input_path(request.end_image_path)
+        reference_image_abs = resolve_input_path(request.reference_image_path)
         control_path_abs = resolve_input_path(request.control_path)
         animate_abs = {
             name: resolve_input_path(getattr(request, name))
@@ -1701,21 +1705,20 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             "image_path": f"{request.image_path} -> {image_path_abs}",
             "end_image_path": f"{request.end_image_path} -> {end_image_path_abs}",
             **{f"extra_frame@{f['frame']}": str(f["path"]) for f in extra_frames_abs},
+            "reference_image_path": f"{request.reference_image_path} -> {reference_image_abs}",
             "control_path": f"{request.control_path} -> {control_path_abs}",
             **{name: str(path) for name, path in animate_abs.items()},
         })
         
         # Copy control inputs for reference
-        if image_path_abs:
-            control_dir = gen_dir / "control"
-            control_dir.mkdir(exist_ok=True)
-            
-            if image_path_abs.exists():
+        for src, name in ((image_path_abs, "start_image.png"),
+                          (end_image_path_abs, "end_image.png"),
+                          (reference_image_abs, "reference_image.png")):
+            if src and src.exists():
                 import shutil
-                shutil.copy(image_path_abs, control_dir / "start_image.png")
-            
-            if end_image_path_abs and end_image_path_abs.exists():
-                shutil.copy(end_image_path_abs, control_dir / "end_image.png")
+                control_dir = gen_dir / "control"
+                control_dir.mkdir(exist_ok=True)
+                shutil.copy(src, control_dir / name)
 
         for extra in extra_frames_abs:
             if extra["path"] and extra["path"].exists():
@@ -1775,6 +1778,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             end_image_path=end_image_path_abs,
             end_image_frame=request.end_image_frame,
             extra_frames=extra_frames_abs or None,
+            reference_image=reference_image_abs,
             control_path=control_path_abs,
             outpaint=request.outpaint,
             outpaint_scale=request.outpaint_scale,
@@ -1895,6 +1899,7 @@ async def run_video_generation(generation_id: str, request: VideoGenerationReque
             extra_frames=[f.model_dump() for f in request.extra_frames] if request.extra_frames else None,
             # Where each image actually landed — clamped to the snapped length.
             input_frame_indexes=eff.get("input_frame_indexes"),
+            reference_image=request.reference_image_path,
             control_path=request.control_path,
             # Where the source landed on the canvas, from the runner: the rect
             # is snapped to the VAE grid, so it is not derivable from the request.
