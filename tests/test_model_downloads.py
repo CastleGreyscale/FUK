@@ -51,7 +51,7 @@ def download_model_component(model_id, pattern, component_name=None, prefer=None
         time.sleep(600)
     if pattern == "slow":
         time.sleep(1)
-    partial.rename(root / pattern)
+    partial.replace(root / pattern)       # rename() refuses an existing file on Windows
     return [str(root / pattern)]
 
 def fetch_addon_lora(entry, base, prefer=None):
