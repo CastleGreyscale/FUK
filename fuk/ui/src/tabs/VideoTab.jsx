@@ -711,8 +711,8 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
       use_two_stage_pipeline: constraints.supports_two_stage
         ? twoStage
         : null,
-      // Frame placement is LTX-2 only, and an end frame means nothing
-      // without an end image. Rows still waiting for an image are left out.
+      // Only LTX-2 and MiniMax FL2VA / Control place frames, and an end frame
+      // means nothing without an end image. Rows still waiting for an image are left out.
       end_image_frame: supportsFrameIndexes && formData.end_image_path
         ? (formData.end_image_frame ?? null)
         : null,
@@ -886,8 +886,9 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
   //   Wan      input_image / vace_reference_image / vace_video / end_image
   //   LTX-2    input_images (first + optional last frame) /
   //            in_context_videos (IC-LoRA driver)
-  //   MiniMax  keyframes (first+last) / references (Ref2VA: first+last, a
-  //            reference clip, and a subject image in reference_image_path) /
+  //   MiniMax  keyframes (first+last, and frames between) / references
+  //            (Ref2VA: first+last, a reference clip, and a subject image in
+  //            reference_image_path) /
   //            control_video (Fun ControlNet-Union)
   //   Qwen-VE  edit_video (the clip being edited — the only truly mandatory one)
   const requiresControlVideo = modelSupports.includes('vace_video')
@@ -1014,12 +1015,14 @@ export default function VideoTab({ config, activeTab, setActiveTab, project, pla
     ? <span className="fuk-label-description">(Optional)</span>
     : <span className="fuk-label-required">(Required, or {otherName})</span>);
 
-  // LTX-2 places each conditioning image on a frame of its own: the start
-  // image is always frame 0, the end image defaults to the last frame but can
+  // LTX-2 and MiniMax FL2VA place each conditioning image on its own frame: the
+  // start image is always frame 0, the end image defaults to the last frame but can
   // move, and extra keyframes go wherever they are put. Indexes are clamped
   // into the clip the same way the runner clamps them, so a clash shown here
   // is exactly the one the runner would refuse.
-  const supportsFrameIndexes = modelSupports.includes('input_images') && !extendOn && !inpaintOn;
+  const supportsFrameIndexes = (modelSupports.includes('input_images')
+    || modelSupports.includes('keyframes')) && !extendOn && !inpaintOn;
+  const isLtxFrames = modelSupports.includes('input_images');
   const lastFrameIndex = Math.max(0, (formData.video_length ?? 1) - 1);
   const clampFrame = (f) => Math.min(Math.max(f, 0), lastFrameIndex);
   const placedExtraFrames = (formData.extra_frames || [])
@@ -1838,7 +1841,7 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                     <PhotoCraftButton onPulled={(url) => handleEndImageChange([url])} />
                     {supportsFrameIndexes && formData.end_image_path && (
                       <div className="fuk-form-group-compact fuk-mt-2">
-                        <label className="fuk-label" title="Which frame the end image lands on. Leave empty for the last frame. Anywhere but frame 0 it is a soft target the clip moves toward, not a pinned frame.">
+                        <label className="fuk-label" title={`Which frame the end image lands on. Leave empty for the last frame.${isLtxFrames ? ' Anywhere but frame 0 it is a soft target the clip moves toward, not a pinned frame.' : ' The clip carries on by itself after it.'}`}>
                           End Frame <Info className="fuk-label-info" />
                         </label>
                         <input
@@ -1868,10 +1871,10 @@ if (meta.denoising_strength != null) updates.denoising_strength  = meta.denoisin
                   </p>
                 )}
 
-                {/* LTX-2 extra keyframes — images pinned to frames in between */}
+                {/* LTX-2 and MiniMax extra keyframes — images pinned to frames in between */}
                 {supportsFrameIndexes && (
                   <div className="fuk-form-group-compact fuk-mt-4">
-                    <label className="fuk-label" title="More images for the clip to pass through, each on its own frame. Like the end image they steer rather than pin, so expect the clip to land near them, not on them exactly.">
+                    <label className="fuk-label" title={`More images for the clip to pass through, each on its own frame.${isLtxFrames ? ' Like the end image they steer rather than pin, so expect the clip to land near them, not on them exactly.' : ''}`}>
                       Keyframes <span className="fuk-label-description">(Optional)</span>{' '}
                       <Info className="fuk-label-info" />
                     </label>

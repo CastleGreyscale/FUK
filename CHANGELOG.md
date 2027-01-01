@@ -29,6 +29,8 @@ publishes the section for that version as the GitHub release notes.
 
 - **Pull from PhotoCraft in the Video tab.** Start Image, End Image and each LTX keyframe can take the open document or one of its layers. Video inpaint can take its mask from the selection or a `_mask` layer.
 
+- **Keyframes on any frame for MiniMax-H3 (FL2VA and Control).** As with LTX: add images in the Video tab and give each one its frame, or move the End Image off the last frame. Start and End Image stay optional.
+
 - **First and last frame with a reference video (MiniMax-H3 Ref2VA).** Put a Start and End Image next to the Reference Video, and its motion or effect is applied between your frames. Say in the prompt what to take from the clip, for example `<Video 1>: only the reveal effect and its timing`. The tab lists what the prompt calls each input. Either frame also works alone.
   - **The Reference Image has its own slot now.** In the API it is `reference_image_path`; `image_path` is the first frame on this model too.
 

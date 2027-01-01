@@ -1,0 +1,56 @@
+diff --git a/diffsynth/pipelines/minimax_h3_audio_video.py b/diffsynth/pipelines/minimax_h3_audio_video.py
+index ff6f87e..45d5048 100644
+--- a/diffsynth/pipelines/minimax_h3_audio_video.py
++++ b/diffsynth/pipelines/minimax_h3_audio_video.py
+@@ -188,8 +188,9 @@ class MiniMaxH3Pipeline(BasePipeline):
+         drives every downstream shape (video/audio latent lengths, reference video
+         capping), so the returned clip may be slightly longer than requested.
+ 
+-        `keyframes` (FL2AV) is a list of PIL images with `keyframe_indices` in
+-        {0, -1}; both are resized onto the target canvas.
++        `keyframes` (FL2AV) is a list of PIL images, resized onto the target canvas, with
++        one `keyframe_indices` entry each: a frame number in the clip, or -1 for the last
++        frame. The model was trained on the first and last frame.
+ 
+         `references` (Ref2AV) is a list of dicts in request order:
+ 
+@@ -515,6 +516,8 @@ class MiniMaxH3Unit_AudioRetakeEmbedder(PipelineUnit):
+ 
+ 
+ class MiniMaxH3Unit_KeyframeEncoder(PipelineUnit):
++    supports_any_keyframe_index = True   # checked by FUK: without it only 0 and -1 are accepted
++
+     def __init__(self):
+         super().__init__(
+             input_params=("keyframes", "keyframe_indices", "video_latents", "rand_device", "seed", "height", "width"),
+@@ -526,7 +529,8 @@ class MiniMaxH3Unit_KeyframeEncoder(PipelineUnit):
+         if keyframes is None:
+             return {}
+         assert keyframe_indices is not None and len(keyframes) == len(keyframe_indices), "keyframe_indices must be provided when keyframes is not None"
+-        assert all(idx in (0, -1) for idx in keyframe_indices), "keyframe_indices must be within the range of keyframes (0 or -1)"
++        # The upper end is checked where the clip's length is known, in _build_packed_fl2va.
++        assert all(isinstance(idx, int) and idx >= -1 for idx in keyframe_indices), "keyframe_indices must be frame numbers, or -1 for the last frame"
+         pipe.load_models_to_device(self.onload_model_names)
+         # Encode keyframes
+         all_cond_rows = []
+@@ -771,13 +775,17 @@ class MiniMaxH3Unit_PackedSequenceBuilder(PipelineUnit):
+         frame, w_grid = self._frame_grid(latent_h, latent_w, sqrt_area)
+ 
+         # Condition rows: temporal position depends on frame_index
++        # (every pixel frame is _FRAME_RESCALE apart, whichever latent it falls in)
+         temporal_span = self._temporal_position_span(latent_t)
++        last_frame = round(temporal_span / self._FRAME_RESCALE) - 1
+         for i, idx in enumerate(keyframe_indices):
+             sl = slice(i * frame_rows, (i + 1) * frame_rows)
+-            if idx == 0:
+-                cond_t = float(text_len)
+-            else:  # idx == -1
++            if idx > last_frame:
++                raise ValueError(f"keyframe index {idx} is past the last frame ({last_frame})")
++            if idx == -1:
+                 cond_t = float(text_len) + temporal_span - self._FRAME_RESCALE
++            else:
++                cond_t = float(text_len) + idx * self._FRAME_RESCALE
+             cond_g = torch.empty(frame_rows, 3, dtype=torch.float64)
+             cond_g[:, 0] = cond_t
+             cond_g[:, 1:] = frame

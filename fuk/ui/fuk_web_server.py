@@ -786,9 +786,9 @@ class VideoGenerationRequest(BaseModel):
     seed: Optional[int] = None
     image_path: Optional[str] = None
     end_image_path: Optional[str] = None
-    # LTX-2 frame placement. end_image_frame moves the end image off the last
-    # frame (None = last); extra_frames adds more images, each pinned to its
-    # own frame index. Other families ignore both.
+    # LTX-2 and MiniMax FL2VA / Control frame placement. end_image_frame moves
+    # the end image off the last frame (None = last); extra_frames adds more
+    # images, each pinned to its own frame index. Other families ignore both.
     end_image_frame: Optional[int] = None
     extra_frames: Optional[List[ExtraFrame]] = None
     # MiniMax-H3 Ref2VA: a picture of the subject or look. image_path and

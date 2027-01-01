@@ -193,6 +193,56 @@ class PipelineRunner:
                  f"(/{div}, {factor}n+{remainder})")
         return w, h, n
 
+    def _build_input_images(self, image_path, end_image_path, width, height, num_frames,
+                            end_image_frame=None, extra_frames=None):
+        """Frame conditioning: first frame at index 0, the rest where asked.
+
+        Any of them may be omitted — a first frame alone is ordinary
+        image-to-video, a last frame alone drives toward a target, and more
+        images pin poses in between. The end image defaults to num_frames - 1:
+        spelled out because LTX-2 does not take negative indexes, and it has
+        to be the snapped frame count.
+
+        Requested indexes are clamped into the snapped clip, since the frame
+        count can move under them (8n+1 snapping, or the length being cut
+        after the keyframes were placed). Two images on one frame is an error
+        rather than a silent drop — the pipeline would refuse it anyway, but
+        only after the model had loaded.
+        """
+        last = num_frames - 1
+        wanted = [(image_path, 0, "start image")]
+        if end_image_path:
+            wanted.append((end_image_path,
+                           last if end_image_frame is None else end_image_frame,
+                           "end image"))
+        for i, extra in enumerate(extra_frames or []):
+            if extra.get("path"):
+                wanted.append((extra["path"], extra.get("frame", 0), f"keyframe {i + 1}"))
+
+        frames, indexes, owners = [], [], {}
+        for path, index, label in wanted:
+            if not path:
+                continue
+            index = int(index)
+            clamped = min(max(index, 0), last)
+            if clamped != index:
+                _log(self.log_prefix,
+                     f"  {label}: frame {index} is outside 0-{last}, using {clamped}",
+                     "warning")
+            if clamped in owners:
+                raise ValueError(
+                    f"{label} and {owners[clamped]} are both on frame {clamped} "
+                    f"— each conditioning image needs its own frame")
+            img = self.load_image(path, width=width, height=height)
+            if img is not None:
+                frames.append(img)
+                indexes.append(clamped)
+                owners[clamped] = label
+        if frames:
+            _log(self.log_prefix,
+                 f"  Input images → frame indexes {indexes} at {width}x{height}")
+        return frames, indexes
+
     # ------------------------------------------------------------------
     # Pipeline + LoRA access (delegates to hub)
     # ------------------------------------------------------------------

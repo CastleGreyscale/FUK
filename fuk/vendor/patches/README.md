@@ -198,6 +198,24 @@ references.
 Regression signal when upgrading: `tests/test_minimax_h3_pinned_frames.py`, which compares
 the pinned positions with FL2VA's. Drop the patch if upstream lets Ref2VA take keyframes.
 
+### `0008-minimax-h3-keyframe-index.patch`
+
+`diffsynth/pipelines/minimax_h3_audio_video.py` — a feature, not a fix: `keyframe_indices`
+takes any frame number, where upstream asserts 0 or -1. A keyframe's position is a time on
+the clip's own axis, one step per frame, so frame `k` is `k` steps after the first. Frames 0
+and -1 get exactly the positions they had. A frame past the end raises.
+
+Nothing was retrained, and MiniMax only trained the first and last frame. That others are
+honoured is a measurement: on 2027-01-01 (FL2VA NF4 pruned, 640x352, 124 frames, 8 steps) a
+half-finished X-ray wipe placed on frame 30, 62 or 95 was in each case closest to exactly
+that frame, as near to the picture as the trained first frame is, with no jump around it.
+
+`MiniMaxH3Unit_KeyframeEncoder.supports_any_keyframe_index` marks the patch. The runner
+checks it and names the patch in its error.
+
+Regression signal when upgrading: `tests/test_minimax_h3_keyframe_index.py`. Drop the patch
+if upstream accepts other indices. Applies on top of 0007.
+
 ## Active patches — Depth-Anything-3
 
 Base commit: `2c21ea849ceec7b469a3e62ea0c0e270afc3281a`. Applied from

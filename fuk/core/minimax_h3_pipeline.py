@@ -10,7 +10,9 @@ Two DiT checkpoints, registered as separate FUK models because they take
 different conditioning and ship their own processors:
 
   minimax_h3_fl2va   first and/or last frame -> video + audio
-                     (`keyframes` with `keyframe_indices` in {0, -1})
+                     (`keyframes`, each with its frame in `keyframe_indices`).
+                     FUK's DiffSynth patch 0008 lets them sit on any frame, so
+                     `end_image_frame` and `extra_frames` work as on LTX-2.
   minimax_h3_ref2va  reference media -> video + audio
                      (`references`, a list of image / video / audio / video_audio
                      dicts that the prompt refers to as <Picture 1>, <Video 1>,
@@ -78,6 +80,8 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
         # FL2VA: keyframes
         image_path: Optional[Path] = None,
         end_image_path: Optional[Path] = None,
+        end_image_frame: Optional[int] = None,
+        extra_frames: Optional[List[Dict[str, Any]]] = None,
         # Ref2VA: reference media. image_path / end_image_path are the first and
         # last frame here too; the subject image is reference_image.
         reference_image: Optional[Any] = None,
@@ -143,6 +147,9 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
             "seed": seed,
             "first_frame": str(image_path) if image_path else None,
             "last_frame": str(end_image_path) if end_image_path else None,
+            "end_image_frame": end_image_frame,
+            "extra_frames": [f"{f.get('path')} @ frame {f.get('frame')}"
+                             for f in (extra_frames or [])] or None,
             "reference_image": str(reference_image) if reference_image else None,
             "reference_video": str(reference_video) if reference_video else None,
             "reference_audio": str(reference_audio) if reference_audio else None,
@@ -152,6 +159,13 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
             log_params["control_video"] = str(control_src) if control_src else None
             log_params["control_scale"] = c_scale if control_src else None
         self.log_generation_header("MINIMAX-H3 GENERATION", model_type, entry, log_params)
+
+        # Before the model loads: two images on one frame is refused here.
+        keyframes, indices = [], []
+        if "keyframes" in supports:
+            keyframes, indices = self._build_keyframes(
+                image_path, end_image_path, width, height, num_frames,
+                end_image_frame, extra_frames)
 
         pipe = self.get_pipeline(model_type, vram_preset=vram_preset)
 
@@ -168,15 +182,13 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
             audio_flow_shift=a_shift,
         )
 
-        if "keyframes" in supports:
-            keyframes, indices = self._build_keyframes(image_path, end_image_path, width, height)
-            if keyframes:
-                pipe_kwargs["keyframes"] = keyframes
-                pipe_kwargs["keyframe_indices"] = indices
+        if keyframes:
+            pipe_kwargs["keyframes"] = keyframes
+            pipe_kwargs["keyframe_indices"] = indices
 
         if "references" in supports:
             pinned = self._build_pinned_frames(
-                image_path, end_image_path, width, height)
+                image_path, end_image_path, width, height, num_frames)
             # control_path is the tab's video slot; for Ref2VA it is a reference
             # clip rather than a control signal.
             ref_vid = reference_video or kwargs.get("control_path")
@@ -251,6 +263,8 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
                     "size": f"{width}x{height}", "frames": num_frames, "fps": fps,
                     "cfg_scale": effective_cfg, "flow_shift": shift,
                     "audio_flow_shift": a_shift,
+                    "input_frame_indexes": [
+                        num_frames - 1 if i == -1 else i for i in indices] or None,
                     **({"control_scale": c_scale}
                        if "control_video" in pipe_kwargs else {}),
                 },
@@ -271,31 +285,34 @@ class MiniMaxH3PipelineRunner(PipelineRunner):
     # Helpers
     # ------------------------------------------------------------------
 
-    def _build_keyframes(self, image_path, end_image_path, width, height):
-        """FL2VA conditioning: first frame at index 0, last frame at index -1.
+    def _build_keyframes(self, image_path, end_image_path, width, height, num_frames,
+                         end_image_frame=None, extra_frames=None):
+        """FL2VA conditioning: pictures on frames of the clip, in the order they play.
 
-        Either may be omitted — a first frame alone is ordinary image-to-video,
-        a last frame alone drives toward a target, and both together interpolate.
+        Any of them may be omitted: a first frame alone is ordinary image-to-video,
+        a last frame alone drives toward a target, and more images are passed on
+        the way. The last frame goes in as -1, DiffSynth's own name for it.
         """
-        frames, indices = [], []
-        if image_path:
-            img = self.load_image(image_path, width=width, height=height)
-            if img is not None:
-                frames.append(img)
-                indices.append(0)
-        if end_image_path:
-            img = self.load_image(end_image_path, width=width, height=height)
-            if img is not None:
-                frames.append(img)
-                indices.append(-1)
-        if frames:
-            _log(self.log_prefix,
-                 f"  Keyframes → indices {indices} at {width}x{height}")
-        return frames, indices
+        images, frames = self._build_input_images(
+            image_path, end_image_path, width, height, num_frames,
+            end_image_frame=end_image_frame, extra_frames=extra_frames)
+        placed = sorted(zip(frames, images), key=lambda p: p[0])
+        images = [img for _, img in placed]
+        indices = [-1 if f == num_frames - 1 else f for f, _ in placed]
+        if any(i not in (0, -1) for i in indices):
+            from diffsynth.pipelines.minimax_h3_audio_video import (
+                MiniMaxH3Unit_KeyframeEncoder as encoder)
+            if not getattr(encoder, "supports_any_keyframe_index", False):
+                raise RuntimeError(
+                    "A MiniMax-H3 image on a frame between the first and last needs FUK's "
+                    "DiffSynth patch 0008-minimax-h3-keyframe-index, which this install's "
+                    "fuk/vendor/DiffSynth-Studio doesn't have.")
+        return images, indices
 
-    def _build_pinned_frames(self, image_path, end_image_path, width, height):
+    def _build_pinned_frames(self, image_path, end_image_path, width, height, num_frames):
         """Ref2VA first and/or last frame: image references pinned to the clip's ends."""
-        frames, indices = self._build_keyframes(image_path, end_image_path, width, height)
+        frames, indices = self._build_keyframes(
+            image_path, end_image_path, width, height, num_frames)
         if frames:
             from diffsynth.pipelines.minimax_h3_audio_video import (
                 MiniMaxH3Unit_ReferenceEncoder as encoder)
