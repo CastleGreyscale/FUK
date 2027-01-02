@@ -434,6 +434,10 @@ You're ready when it says `all jobs finished`. Without `FUK_PREFETCH`, either
 run `fukpod prefetch ltx2 ltx2:loras tool:ltx_hdr`, or use the Models tab in
 the UI.
 
+To see what is on the volume, or to swap models when it's full, open
+**Utilities → Models** in your local FUK and click **Pod** at the top. Models on
+the prefetch list are downloaded again the next time FUK connects.
+
 On later pods with the same volume, the weights are already there, and this
 step takes seconds.
 

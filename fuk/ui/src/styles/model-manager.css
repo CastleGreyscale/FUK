@@ -33,6 +33,19 @@
   gap: var(--spacing-md);
 }
 
+.mm-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-md);
+}
+
+/* This machine | Pod */
+.mm-target {
+  display: flex;
+  gap: var(--spacing-xs);
+}
+
 .mm-sub {
   font-size: var(--font-size-sm);
   color: var(--color-gray-400);

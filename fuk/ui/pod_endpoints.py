@@ -1,8 +1,8 @@
 """
 Pod endpoints — /api/pod/*
 
-Backs the Pod panel and the "Run on pod" checkboxes. The work is in
-pod_bridge.py; these routes only expose it. The same code runs on the pod
+Backs the Pod panel, the "Run on pod" checkboxes and the Models tab's Pod view.
+The work is in pod_bridge.py and pod_models.py; these routes only expose it. The same code runs on the pod
 itself, where only /api/pod/rescan-loras matters (the workstation calls it after
 adding a LoRA there).
 """
@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 import pod_bridge
+import pod_models
 import runpod_api
 
 
@@ -47,6 +48,24 @@ class RunPodSettings(BaseModel):
     personal_public_key: Optional[str] = None
     idle_minutes: Optional[int] = None
     pod_idle_minutes: Optional[int] = None
+
+
+class PodLoraDownload(BaseModel):
+    paths: Optional[list] = None
+
+
+class PodModelDelete(BaseModel):
+    confirm: bool = False
+
+
+async def _models(coro, activity: bool = False):
+    """Await a pod_models call; a failure comes back as readable text."""
+    if activity:
+        runpod_api._touch_activity()         # someone is using the pod: restart the auto-stop clock
+    try:
+        return await coro
+    except pod_bridge.PodError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 async def _call(fn, *args):
@@ -121,6 +140,49 @@ def setup_pod_routes(app, *, generation_backend, log) -> None:
     async def pod_key():
         """The pod-only public key, created on first call. Goes in the pod template."""
         return {"public_key": await asyncio.to_thread(pod_bridge.ensure_key)}
+
+    # The Models tab's Pod view. Same paths and answers as /api/models/manage,
+    # minus what makes no sense for a pod (HF token, storage check) and the
+    # enabled switch, which the next config sync would overwrite.
+
+    @app.get("/api/pod/models")
+    async def pod_model_list():
+        return await _models(pod_models.listing())
+
+    @app.get("/api/pod/models/sizes")
+    async def pod_model_sizes(keys: str = ""):
+        return await _models(pod_models.call("GET", "/sizes", params={"keys": keys}))
+
+    @app.get("/api/pod/models/jobs")
+    async def pod_model_jobs():
+        return await _models(pod_models.jobs())
+
+    @app.get("/api/pod/models/jobs/{job_id}")
+    async def pod_model_job(job_id: str):
+        return await _models(pod_models.job(job_id))
+
+    @app.post("/api/pod/models/tools/{key}/download")
+    async def pod_tool_download(key: str):
+        return await _models(pod_models.call(
+            "POST", f"/tools/{pod_models._key(key)}/download"), activity=True)
+
+    @app.get("/api/pod/models/{key}/loras/sizes")
+    async def pod_lora_sizes(key: str):
+        return await _models(pod_models.call("GET", f"/{pod_models._key(key)}/loras/sizes"))
+
+    @app.post("/api/pod/models/{key}/loras/download")
+    async def pod_lora_download(key: str, request: PodLoraDownload):
+        return await _models(pod_models.call(
+            "POST", f"/{pod_models._key(key)}/loras/download",
+            json=request.model_dump(exclude_none=True)), activity=True)
+
+    @app.post("/api/pod/models/{key}/download")
+    async def pod_model_download(key: str):
+        return await _models(pod_models.download(key), activity=True)
+
+    @app.post("/api/pod/models/{key}/delete")
+    async def pod_model_delete(key: str, request: PodModelDelete):
+        return await _models(pod_models.delete(key, request.confirm), activity=True)
 
     @app.post("/api/pod/rescan-loras")
     async def rescan_loras():

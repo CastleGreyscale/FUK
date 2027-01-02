@@ -34,6 +34,8 @@ publishes the section for that version as the GitHub release notes.
 - **First and last frame with a reference video (MiniMax-H3 Ref2VA).** Put a Start and End Image next to the Reference Video, and its motion or effect is applied between your frames. Say in the prompt what to take from the clip, for example `<Video 1>: only the reveal effect and its timing`. The tab lists what the prompt calls each input. Either frame also works alone.
   - **The Reference Image has its own slot now.** In the API it is `reference_image_path`; `image_path` is the first frame on this model too.
 
+- **Manage the pod's models from the Models tab.** While a pod is connected, the **Pod** button at the top of Utilities → Models shows what is on its volume and how much room is left. Download and delete there as you do on this machine, to swap one model for another. Deleting waits until the pod has no job running, and says when a model is on the pod's prefetch list and would be downloaded again.
+
 - **Model downloads check for room first.** A model that won't fit is refused with how much it needs and how much is free, in the Models panel, on a pod job and next to the pod's prefetch list. Other downloads that are still running count too.
 
 ### Changed

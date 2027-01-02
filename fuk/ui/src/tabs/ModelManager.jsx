@@ -26,6 +26,11 @@
  *            charge, so files written once and never touched read slower every
  *            month; rewriting them restores full speed.
  *
+ * "This machine | Pod" in the header switches the whole panel to the connected
+ * pod's volume, through /api/pod/models (pod_models.py). Same rows, downloads
+ * and deletes; the token, the storage check and the active checkbox belong to
+ * this machine and are left out.
+ *
  * Downloads prefer HuggingFace, with a per-component fallback to ModelScope for
  * the repos HF does not carry.
  */
@@ -34,6 +39,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Download, CheckCircle, AlertCircle, Loader2, RefreshCw, Link, Info, Trash2, Zap,
 } from '../components/Icons';
+import { usePod } from '../hooks/usePod';
 
 const API_URL = '/api';
 
@@ -245,7 +251,8 @@ function AddonLoras({ model, job, sizes, sizesLoading, onDownload, onExpand, bus
 }
 
 function ModelRow({ model, job, loraJob, size, loraSizes, sizesLoading, loraSizesLoading,
-                    onToggle, onDownload, onDownloadLoras, onExpandLoras, onDelete, busy }) {
+                    onToggle, onDownload, onDownloadLoras, onExpandLoras, onDelete, busy,
+                    pod, prefetched }) {
   const [open, setOpen] = useState(false);
   // Delete is two-step: the server returns a plan, the row shows it, and only
   // an explicit second click removes anything.
@@ -260,18 +267,20 @@ function ModelRow({ model, job, loraJob, size, loraSizes, sizesLoading, loraSize
   const running = job && job.status === 'running';
 
   return (
-    <div className={`mm-model ${model.enabled ? '' : 'mm-model--off'}`}>
+    <div className={`mm-model ${model.enabled || pod ? '' : 'mm-model--off'}`}>
       <div className="mm-model-main">
         {/* Active checkbox — controls whether this appears in the dropdowns */}
-        <label className="mm-check" title={model.enabled ? 'Registered' : 'Unregistered'}>
-          <input
-            type="checkbox"
-            className="fuk-checkbox"
-            checked={model.enabled}
-            disabled={busy}
-            onChange={(e) => onToggle(model.key, e.target.checked)}
-          />
-        </label>
+        {!pod && (
+          <label className="mm-check" title={model.enabled ? 'Registered' : 'Unregistered'}>
+            <input
+              type="checkbox"
+              className="fuk-checkbox"
+              checked={model.enabled}
+              disabled={busy}
+              onChange={(e) => onToggle(model.key, e.target.checked)}
+            />
+          </label>
+        )}
 
         <div className="mm-model-body">
           <div className="mm-model-head">
@@ -408,9 +417,16 @@ function ModelRow({ model, job, loraJob, size, loraSizes, sizesLoading, loraSize
         <div className="mm-delete-plan">
           <div className="mm-delete-head">
             <AlertCircle className="fuk-icon--sm" />
-            Delete {fmtBytes(plan.reclaim_bytes)} from disk? This cannot be undone —
-            only re-downloaded.
+            Delete {fmtBytes(plan.reclaim_bytes)} from {pod ? 'the pod' : 'disk'}? This cannot
+            be undone — only re-downloaded.
           </div>
+          {prefetched && plan.removable.length > 0 && (
+            <div className="mm-model-missing">
+              On this pod&apos;s prefetch list, so FUK downloads it again the next time it
+              connects or syncs configs. To keep it off, take it out of Prefetch in the Pod
+              tab, create the template again and start a new pod.
+            </div>
+          )}
           {plan.removable.length > 0 && (
             <ul className="mm-delete-list">
               {plan.removable.map((r) => (
@@ -821,6 +837,37 @@ function HfTokenCard({ onChanged }) {
 // ============================================================================
 
 export default function ModelManager() {
+  const pod = usePod();
+  const [target, setTarget] = useState('local');
+
+  // No pod was ever set up (or this is the pod's own FUK): nothing to switch to.
+  const offer = pod.configured || pod.api_key_set || target === 'pod';
+  const button = (key, label, props) => (
+    <button
+      className={`fuk-btn fuk-btn-sm ${target === key ? 'fuk-btn-primary' : 'fuk-btn-secondary'}`}
+      aria-pressed={target === key}
+      onClick={() => setTarget(key)}
+      {...props}
+    >
+      {label}
+    </button>
+  );
+  const switcher = offer && (
+    <div className="mm-target">
+      {button('local', 'This machine')}
+      {button('pod', 'Pod', {
+        disabled: !pod.connected && target !== 'pod',
+        title: pod.connected ? "Models on the pod's volume" : 'No pod connected',
+      })}
+    </div>
+  );
+
+  // Keyed, so the two never mix: switching starts the panel afresh.
+  return <ModelPanel key={target} pod={target === 'pod'} switcher={switcher} />;
+}
+
+function ModelPanel({ pod, switcher }) {
+  const base = pod ? `${API_URL}/pod/models` : `${API_URL}/models/manage`;
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -842,36 +889,48 @@ export default function ModelManager() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/models/manage`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch(base);
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
       setData(await res.json());
       setError(null);
     } catch (e) {
-      setError(String(e));
+      setError(String(e.message || e));
     }
-  }, []);
+    // Downloads already running: started before the panel was opened, or by the
+    // pod's prefetch or a job.
+    try {
+      const res = await fetch(`${base}/jobs`);
+      if (!res.ok) return;
+      const running = (await res.json()).jobs.filter((j) => j.status === 'running');
+      setJobs((prev) => {
+        const fresh = running.filter((j) => prev[j.model]?.status !== 'running');
+        return fresh.length
+          ? { ...prev, ...Object.fromEntries(fresh.map((j) => [j.model, j])) } : prev;
+      });
+    } catch { /* progress is a bonus; the list stands without it */ }
+  }, [base]);
 
   const loadSizes = useCallback(async (keys) => {
     if (!keys.length) return;
     setSizesLoading(true);
     try {
-      const res = await fetch(`${API_URL}/models/manage/sizes?keys=${keys.join(',')}`);
+      const res = await fetch(`${base}/sizes?keys=${keys.join(',')}`);
       if (res.ok) {
         const { sizes: fresh } = await res.json();
         setSizes((prev) => ({ ...prev, ...fresh }));
       }
     } catch { /* sizes are advisory — a failure just leaves them blank */ }
     finally { setSizesLoading(false); }
-  }, []);
+  }, [base]);
 
   const loadMaint = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/models/manage/maintenance`);
+      const res = await fetch(`${base}/maintenance`);
       if (res.ok) setMaint(await res.json());
     } catch { /* the card just does not render — never blocks the panel */ }
-  }, []);
+  }, [base]);
 
-  useEffect(() => { load(); loadMaint(); }, [load, loadMaint]);
+  useEffect(() => { load(); if (!pod) loadMaint(); }, [load, loadMaint, pod]);
 
   // A sweep started before this tab was opened — or in another browser tab —
   // is still running server-side, so the card picks it up rather than looking idle.
@@ -917,7 +976,7 @@ export default function ModelManager() {
       for (const [key, job] of Object.entries(jobs)) {
         if (!job || job.status !== 'running') continue;
         try {
-          const res = await fetch(`${API_URL}/models/manage/jobs/${job.id}`);
+          const res = await fetch(`${base}/jobs/${job.id}`);
           if (!res.ok) continue;
           const fresh = await res.json();
           updates[key] = fresh;
@@ -931,7 +990,7 @@ export default function ModelManager() {
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
-  }, [jobs, load]);
+  }, [jobs, load, base]);
 
   const handleToggle = async (key, enabled) => {
     setBusy(true);
@@ -941,7 +1000,7 @@ export default function ModelManager() {
       models: d.models.map((m) => (m.key === key ? { ...m, enabled } : m)),
     }));
     try {
-      const res = await fetch(`${API_URL}/models/manage/${key}/enabled`, {
+      const res = await fetch(`${base}/${key}/enabled`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled }),
@@ -959,7 +1018,7 @@ export default function ModelManager() {
   const handleDelete = async (key, confirm) => {
     if (confirm) setBusy(true);
     try {
-      const res = await fetch(`${API_URL}/models/manage/${key}/delete`, {
+      const res = await fetch(`${base}/${key}/delete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirm }),
@@ -978,7 +1037,7 @@ export default function ModelManager() {
       }
       return result;
     } catch (e) {
-      setError(`Delete failed for ${key}: ${e}`);
+      setError(`Delete failed for ${key}: ${e.message || e}`);
       return null;
     } finally {
       if (confirm) setBusy(false);
@@ -987,7 +1046,7 @@ export default function ModelManager() {
 
   const handleDownload = async (key) => {
     try {
-      const res = await fetch(`${API_URL}/models/manage/${key}/download`, {
+      const res = await fetch(`${base}/${key}/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
@@ -999,7 +1058,7 @@ export default function ModelManager() {
         [key]: { id: job_id, status: 'running', completed: 0, total, current: null, failed: [] },
       }));
     } catch (e) {
-      setError(`Download failed to start for ${key}: ${e}`);
+      setError(`Download failed to start for ${key}: ${e.message || e}`);
     }
   };
 
@@ -1007,7 +1066,7 @@ export default function ModelManager() {
   // progress bar with a registry model of the same name.
   const handleDownloadTool = async (key) => {
     try {
-      const res = await fetch(`${API_URL}/models/manage/tools/${key}/download`, {
+      const res = await fetch(`${base}/tools/${key}/download`, {
         method: 'POST',
       });
       if (!res.ok) throw new Error((await res.json()).detail || `HTTP ${res.status}`);
@@ -1019,7 +1078,7 @@ export default function ModelManager() {
         },
       }));
     } catch (e) {
-      setError(`Download failed to start for ${key}: ${e}`);
+      setError(`Download failed to start for ${key}: ${e.message || e}`);
     }
   };
 
@@ -1027,7 +1086,7 @@ export default function ModelManager() {
   // run at once without one overwriting the other's bar.
   const handleDownloadLoras = async (key, paths) => {
     try {
-      const res = await fetch(`${API_URL}/models/manage/${key}/loras/download`, {
+      const res = await fetch(`${base}/${key}/loras/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paths }),
@@ -1041,13 +1100,13 @@ export default function ModelManager() {
         },
       }));
     } catch (e) {
-      setError(`LoRA download failed to start for ${key}: ${e}`);
+      setError(`LoRA download failed to start for ${key}: ${e.message || e}`);
     }
   };
 
   const handleMaintStart = async (mode) => {
     try {
-      const res = await fetch(`${API_URL}/models/manage/maintenance/start`, {
+      const res = await fetch(`${base}/maintenance/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode }),
@@ -1065,7 +1124,7 @@ export default function ModelManager() {
 
   const handleMaintCancel = async () => {
     try {
-      await fetch(`${API_URL}/models/manage/maintenance/cancel`, { method: 'POST' });
+      await fetch(`${base}/maintenance/cancel`, { method: 'POST' });
     } catch { /* the sweep either stops or it does not; the poll will say */ }
     loadMaint();
   };
@@ -1074,20 +1133,21 @@ export default function ModelManager() {
     if (loraSizes[key]) return;
     setLoraSizesLoading((prev) => ({ ...prev, [key]: true }));
     try {
-      const res = await fetch(`${API_URL}/models/manage/${key}/loras/sizes`);
+      const res = await fetch(`${base}/${key}/loras/sizes`);
       if (res.ok) {
         const { sizes: fresh } = await res.json();
         setLoraSizes((prev) => ({ ...prev, [key]: fresh }));
       }
     } catch { /* advisory, same as the model sizes */ }
     finally { setLoraSizesLoading((prev) => ({ ...prev, [key]: false })); }
-  }, [loraSizes]);
+  }, [loraSizes, base]);
 
   // Wrapped in .mm-panel so these inherit the same padding and scroll container
   // as the loaded state — otherwise they render flush against the tab edge.
   if (error && !data) {
     return (
       <div className="mm-panel">
+        {switcher}
         <div className="mm-error"><AlertCircle className="fuk-icon--sm" /> {error}</div>
       </div>
     );
@@ -1095,6 +1155,7 @@ export default function ModelManager() {
   if (!data) {
     return (
       <div className="mm-panel">
+        {switcher}
         <div className="mm-loading"><Loader2 className="fuk-icon--sm mm-spin" /> Loading…</div>
       </div>
     );
@@ -1106,6 +1167,7 @@ export default function ModelManager() {
   }, {});
 
   const enabledCount = data.models.filter((m) => m.enabled).length;
+  const downloadedCount = data.models.filter((m) => m.downloaded).length;
 
   return (
     <div className="mm-panel">
@@ -1117,22 +1179,37 @@ export default function ModelManager() {
         <div>
           <span className="fuk-label">Models &amp; Tools</span>
           <div className="mm-sub">
-            {enabledCount} of {data.models.length} models registered · downloads prefer
-            {' '}{data.download_source}
+            {pod ? (
+              <>
+                {downloadedCount} of {data.models.length} models on the pod
+                {data.total_bytes > 0 && (
+                  <> · <b>{fmtBytes(data.free_bytes)} free</b> of {fmtBytes(data.total_bytes)}</>
+                )}
+              </>
+            ) : (
+              <>
+                {enabledCount} of {data.models.length} models registered · downloads prefer
+                {' '}{data.download_source}
+              </>
+            )}
           </div>
         </div>
-        <button className="fuk-btn fuk-btn-secondary fuk-btn-sm" onClick={load}>
-          <RefreshCw className="fuk-icon--sm" /> Refresh
-        </button>
+        <div className="mm-header-actions">
+          {switcher}
+          <button className="fuk-btn fuk-btn-secondary fuk-btn-sm" onClick={load}>
+            <RefreshCw className="fuk-icon--sm" /> Refresh
+          </button>
+        </div>
       </div>
 
-      <HfTokenCard onChanged={load} />
+      {!pod && <HfTokenCard onChanged={load} />}
 
       {/* Tools */}
       <div className="fuk-card mm-card">
         <span className="fuk-label">Tools</span>
         <div className="mm-sub mm-sub--card">
-          Installed by <code>fuk setup</code>, not from here. Status comes from each
+          {pod ? <>Installed in the pod&apos;s image.</>
+            : <>Installed by <code>fuk setup</code>, not from here.</>} Status comes from each
           feature&apos;s own check. Tools with weights nothing else fetches can
           download them here.
         </div>
@@ -1172,21 +1249,25 @@ export default function ModelManager() {
                 onExpandLoras={handleExpandLoras}
                 onDelete={handleDelete}
                 busy={busy}
+                pod={pod}
+                prefetched={!!data.prefetch?.includes(m.key)}
               />
             ))}
           </div>
         </div>
       ))}
 
-      <StorageCard
-        state={maint}
-        onStart={handleMaintStart}
-        onCancel={handleMaintCancel}
-        busy={busy}
-      />
+      {!pod && (
+        <StorageCard
+          state={maint}
+          onStart={handleMaintStart}
+          onCancel={handleMaintCancel}
+          busy={busy}
+        />
+      )}
 
       <div className="mm-footnote">
-        Weights live under <code>{data.models_root}</code>. Sizes are per model, so
+        Weights live under <code>{data.models_root}</code>{pod && ' on the pod'}. Sizes are per model, so
         models sharing a repo — the Qwen text encoder, the Wan VAE — report the same
         files more than once.
         {data.loras_root && (
