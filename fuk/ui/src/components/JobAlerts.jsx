@@ -9,24 +9,16 @@ import { X } from './Icons';
 import { SLOT_NAMES, SoundToggle } from './JobStrip';
 import { useJobs } from '../hooks/useJobs';
 import { useRuns } from '../hooks/useRuns';
-import { batchItem, startedHere, wasSeen } from '../utils/jobRegistry';
+import { openResult, tabFor } from '../hooks/useOpenResult';
+import { batchItem, isOurs, isUtilityJob, noteOpened, wasSeen } from '../utils/jobRegistry';
 import { armJobSound, playJobSound } from '../utils/jobSound';
 import { formatTime } from '../utils/helpers';
 
 const SHOW_MS = 8000;
 
-const tabFor = (type) => {
-  if (type === 'image' || type === 'video') return type;
-  if (type === 'dataset' || type === 'training' || type === 'threed_reconstruct') return 'utilities';
-  if (type.startsWith('preprocess')) return 'preprocess';
-  if (type.startsWith('layers')) return 'layers';
-  if (type.startsWith('export')) return 'export';
-  return 'postprocess';
-};
-
 export default function JobAlerts({ setActiveTab }) {
   const jobs = useJobs();
-  const { list, openJob } = useRuns();
+  const { openJob } = useRuns();
   const [alerts, setAlerts] = useState([]);
   const handledRef = useRef(null);    // ids already dealt with; null until the first poll
 
@@ -42,17 +34,23 @@ export default function JobAlerts({ setActiveTab }) {
     if (!jobs.loaded) return;
     if (handledRef.current === null) {
       handledRef.current = new Set(jobs.recent.map(j => j.id));   // ended before this page opened
+      jobs.recent.filter(j => isUtilityJob(j.type)).forEach(j => noteOpened(j.id));
       return;
     }
+    // A failure seen in its popup is dealt with, also after a reload.
+    jobs.recent.filter(j => j.status === 'failed' && wasSeen(j.id)).forEach(j => noteOpened(j.id));
     for (const job of jobs.recent) {
       if (handledRef.current.has(job.id)) continue;
       handledRef.current.add(job.id);
       const failed = job.status === 'failed';
       if (!failed && job.status !== 'complete') continue;
-      if (!startedHere(job.id) && !['dataset', 'training'].includes(job.type)) continue;
+      if (!isOurs(job)) continue;
       const batch = batchItem(job.id);
       const inBatch = batch && batch.total > 1;
-      if (inBatch && !failed && batch.index < batch.total - 1) continue;
+      if (inBatch && !failed && batch.index < batch.total - 1) {
+        noteOpened(job.id);       // for a reload, which forgets the batch
+        continue;
+      }
 
       playJobSound(failed ? 'failed' : 'complete');
       if (wasSeen(job.id)) continue;
@@ -85,17 +83,15 @@ export default function JobAlerts({ setActiveTab }) {
   const open = (alert) => {
     dismiss(alert.id);
     const type = alert.job?.type || alert.type;
-    if (alert.failed && alert.job && !['dataset', 'training'].includes(type)) {
+    if (alert.failed && alert.job && !isUtilityJob(type)) {
       openJob({ ...alert.job, startedAt: (alert.job.started_at + jobs.offset) * 1000 });
+    } else if (alert.job) {
+      openResult(alert.job);
     } else {
       setActiveTab(tabFor(type));
     }
   };
-  // The tab shows a result only in the shot it was made for.
-  const shotOf = (alert) => {
-    const run = alert.job && list.find(r => r.generationId === alert.job.id);
-    return run?.meta?.shot ? run.meta.shot.replace(/\.json$/, '') : null;
-  };
+  const shotOf = (alert) => alert.job?.shot?.replace(/\.json$/, '') || null;
 
   return (
     <div className="fuk-job-alerts" role="status">

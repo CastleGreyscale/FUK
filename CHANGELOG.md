@@ -9,6 +9,7 @@ publishes the section for that version as the GitHub release notes.
 - **FUK makes room on the GPU.** WTF's AI (search and transcripts), DAMMIT and Ollama keep models loaded between uses, several GB that a pipeline may need. FUK now asks them to unload before anything here uses the GPU: generations, post-processing, layers, exports, the dataset builder and LoRA training. The models load again when next needed, and Ollama models running on the CPU stay. `/health` also says `gpu_busy`, so WTF's indexing and transcribing wait until FUK is done. Generations and post-processing on a pod leave the others alone.
 - **Two jobs at once: one on this machine, one on the pod.** Start a pod video, then carry on with local work in any tab.
   - **Job strip** above the tabs: each running job with its step, progress and time. Click one for its popup and console, or cancel it there. It is hidden when nothing runs.
+  - **A link to the result.** A job that ends while you are on another shot or tab stays in the strip as *Open result*. Click it to go to its shot and tab with the result showing, or dismiss it with the X. It still works hours later, as long as FUK hasn't been restarted. A failed job links to its console.
   - **Run in background** (or Esc) on the generation popup hides it and leaves the job running. Shift+Esc still cancels.
   - **Alerts:** a message and a sound when a job finishes or fails, on any tab. A batch alerts once, at its end. The speaker button turns the sound off.
   - **One job per place.** While this machine or the pod is busy, Generate for it is disabled and says what is running. Blender, PhotoCraft and WTF get the same answer, so two jobs can't run into each other on one GPU. Pod jobs now also run during local LoRA training.
@@ -43,6 +44,8 @@ publishes the section for that version as the GitHub release notes.
 - Restart asks first when jobs are running, and Evict is disabled during a local job.
 
 ### Fixed
+- Layers: coming back to the tab shows the first generated layer again, not the source.
+- Layers and Export: a job that ended after you switched shots put its result in the shot you had open.
 - A disk that filled up during a model download could freeze that download until FUK was restarted, even after making room. Downloads now run in their own process and stop at 1 GB free, deleting their unfinished files.
 - Downloads that were cut off left files behind, 42 GB in one case, that nothing reused or deleted. FUK clears them out when it next downloads from the same repo, and a pod does it at every start.
 - The same model could download twice at once, for example from the pod's prefetch and a job. The second request now follows the first, and downloads that share a file take turns.

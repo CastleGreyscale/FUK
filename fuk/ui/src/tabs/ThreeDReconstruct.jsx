@@ -19,8 +19,10 @@ import {
 import GenerationModal from '../components/GenerationModal';
 import MeshViewer from '../components/MeshViewer';
 import { useGeneration } from '../hooks/useGeneration';
+import { takeHandoff } from '../hooks/useOpenResult';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { startTask } from '../utils/api';
+import { noteOpened } from '../utils/jobRegistry';
 import { buildImageUrl, sizedImageUrl } from '../utils/constants';
 import { browseFiles, browseDirectory } from '../utils/fileBrowser';
 
@@ -184,14 +186,23 @@ export default function ThreeDReconstruct({ config, project }) {
   }, []);
 
   // --- Bridge task completion into local result state -----------------------
-  useEffect(() => {
-    if (!genResult || genResult.status !== 'complete' || !genResult.result) return;
-    const data = genResult.result;
+  const showResult = (data) => {
     setResult(data);
     // Prefer the mesh; fall back to the point cloud when meshing was skipped.
     setViewerFormat(data.urls?.glb ? 'glb' : (data.urls?.ply ? 'ply' : 'glb'));
     setDisplayMode(data.has_mesh ? 'solid' : 'points');
-  }, [genResult]);
+  };
+  useEffect(() => {
+    if (!genResult || genResult.status !== 'complete' || !genResult.result) return;
+    showResult(genResult.result);
+    noteOpened(generationId);
+  }, [genResult]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Opened from the job strip, for a job that ended while this page was closed.
+  useEffect(() => {
+    const data = takeHandoff('threed_reconstruct');
+    if (data) showResult(data);
+  }, []);
 
   // Only the enabled views are sent to the backend — the whole point of the
   // filmstrip is dropping views that poison the solve without reloading.

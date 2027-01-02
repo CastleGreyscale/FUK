@@ -221,3 +221,30 @@ def test_a_shot_of_another_project_is_refused(project):
         return projects.pin_shot("other_01_260101.json"), projects.pin_shot("../../etc/passwd")
 
     assert asyncio.run(item()) == (False, False)
+
+
+# -- the link to a finished job's result -------------------------------------
+
+def test_an_ended_job_keeps_its_result_but_the_list_stays_small():
+    record = {"status": "complete", "outputs": {"mp4": "a.mp4"}, "payload": {"source_path": "b.mp4"}}
+    job_slots.try_claim("pod", "a", "video", view=lambda: record,
+                        where={"shot": "demo_01_260101.json", "folder": "/p"})
+    assert job_slots.snapshot()["slots"]["pod"]["shot"] == "demo_01_260101.json"
+    job_slots.release("a")
+    record.clear()                  # the server prunes its record after half an hour
+
+    listed = job_slots.snapshot()["recent"][0]
+    assert (listed["shot"], listed["folder"], listed["status"]) == ("demo_01_260101.json", "/p", "complete")
+    assert not {"outputs", "result", "payload", "_result"} & set(listed)
+    ended = job_slots.ended("a")
+    assert ended["outputs"] == {"mp4": "a.mp4"} and ended["payload"] == {"source_path": "b.mp4"}
+    assert "_result" not in ended and job_slots.ended("nope") is None
+
+
+def test_a_job_says_which_shot_it_belongs_to(project, tmp_path):
+    async def where(filename=None):
+        assert projects.pin_shot(filename)
+        return projects.pinned_to()
+
+    assert asyncio.run(where()) == {"shot": project["01"], "folder": str(tmp_path)}
+    assert asyncio.run(where(project["02"]))["shot"] == project["02"]

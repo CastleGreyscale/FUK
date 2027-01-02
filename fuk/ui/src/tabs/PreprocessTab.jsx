@@ -16,6 +16,8 @@ import { useGeneration } from '../hooks/useGeneration';
 import { startTask } from '../utils/api';
 import { buildImageUrl } from '../utils/constants';
 import { formatTime } from '../utils/helpers';
+import { noteOpened } from '../utils/jobRegistry';
+import { preprocessState, preprocessUrl } from '../utils/taskResults';
 import Footer from '../components/Footer';
 
 const API_URL = '/api';
@@ -180,10 +182,7 @@ export default function PreprocessTab({ config, activeTab, setActiveTab, project
     const data = genResult.result;
     console.log('[PreprocessTab] Task complete, extracting result:', data);
     
-    // Handle response - use preview_url for sequences, output_url for videos/images
-    const displayUrl = data.is_sequence 
-      ? (data.preview_url || data.output_url) 
-      : (data.output_url || data.url);
+    const displayUrl = preprocessUrl(data);
     
     const newResult = {
       ...data,
@@ -195,19 +194,12 @@ export default function PreprocessTab({ config, activeTab, setActiveTab, project
     };
     
     setResult(newResult);
+    noteOpened(generationId);
     
     // Save to project lastState for cross-tab persistence
     if (project?.updateLastState) {
       project.updateLastState({
-        lastPreprocessPreview: displayUrl,
-        lastPreprocessMeta: {
-          isVideo,
-          isSequence: data.is_sequence || false,
-          method: selectedMethod,
-          sourceInput,
-          frameCount: data.frame_count || 0,
-          params: currentSettings,
-        },
+        ...preprocessState(data, { sourceInput, method: selectedMethod, isVideo, params: currentSettings }),
         activeTab: 'preprocess',
       });
     }

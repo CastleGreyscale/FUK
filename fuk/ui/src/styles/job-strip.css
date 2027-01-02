@@ -51,6 +51,34 @@
   cursor: default;
 }
 
+/* Over: a link to the result, across the steps and bar columns. */
+.fuk-job-link {
+  grid-column: 3 / 6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-success-400);
+  text-decoration: underline;
+}
+
+.fuk-job.is-failed .fuk-job-link {
+  color: var(--color-error-400);
+}
+
+.fuk-job-percent svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+
+.fuk-job.is-done .fuk-job-percent {
+  color: var(--color-success-400);
+}
+
+.fuk-job.is-failed .fuk-job-percent {
+  color: var(--color-error-400);
+}
+
 .fuk-job-slot--pod {
   color: var(--color-info-400);
 }

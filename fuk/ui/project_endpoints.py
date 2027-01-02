@@ -199,8 +199,16 @@ def pin_shot(filename: Optional[str] = None) -> bool:
         except (OSError, ValueError):
             return False
     _pinned.set({"state": copy.deepcopy(state), "folder": _project_folder,
-                 "cache_root": _cache_root})
+                 "cache_root": _cache_root,
+                 "filename": Path(filename).name if filename else _current_filename})
     return True
+
+
+def pinned_to() -> Dict[str, Optional[str]]:
+    """The pinned shot file and its project folder, for finding the job's result."""
+    pin = _pinned.get() or {}
+    return {"shot": pin.get("filename"),
+            "folder": str(pin["folder"]) if pin.get("folder") else None}
 
 
 @contextmanager

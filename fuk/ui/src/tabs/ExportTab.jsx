@@ -11,10 +11,12 @@ import ZoomableImage from '../components/ZoomableImage';
 import GenerationModal from '../components/GenerationModal';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useGeneration } from '../hooks/useGeneration';
+import { takeHandoff } from '../hooks/useOpenResult';
 import { startTask } from '../utils/api';
 import { browseDirectory } from '../utils/fileBrowser';
 import { buildImageUrl, API_URL } from '../utils/constants';
 import { formatTime } from '../utils/helpers';
+import { noteOpened } from '../utils/jobRegistry';
 import Footer from '../components/Footer';
 
 
@@ -128,7 +130,7 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
     const saved = project.projectState?.lastState?.lastExportInputs;
     setLayers({ ...EMPTY_LAYERS, ...saved?.layers });
     setIsVideoMode(saved?.isVideoMode ?? false);
-    setExportResult(null);
+    setExportResult(takeHandoff('export_exr') || takeHandoff('export_exr_sequence'));
   }, [project?.currentFilename, project?.projectState]);
 
   const rememberInputs = (newLayers, videoMode) => {
@@ -139,6 +141,7 @@ export default function ExportTab({ config, activeTab, setActiveTab, project }) 
 
   // UI state
   const [exportResult, setExportResult] = useState(null);
+  const runShotRef = useRef(null);      // the shot the running job was started in
   const [localError, setLocalError] = useState(null);  // For validation errors only
 
   // Export capabilities, fetched once. The colour space list is probed against
@@ -386,6 +389,7 @@ const {
         };
       }
 
+      runShotRef.current = project?.currentFilename;
       const data = await startTask(taskType, payload);
       startGeneration(data.generation_id);
     } catch (err) {
@@ -396,7 +400,10 @@ const {
 
   useEffect(() => {
     if (!genResult || genResult.status !== 'complete' || !genResult.result) return;
+    // Another shot is open by now: the job strip's link leads back.
+    if (runShotRef.current !== project?.currentFilename) return;
     setExportResult(genResult.result);
+    noteOpened(generationId);
   }, [genResult]);
 
   const availableLayersCount = Object.values(layers).filter(v => v !== null).length;

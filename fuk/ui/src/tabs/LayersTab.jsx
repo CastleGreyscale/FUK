@@ -18,6 +18,8 @@ import { useGeneration } from '../hooks/useGeneration';
 import { startTask } from '../utils/api';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { buildImageUrl } from '../utils/constants';
+import { noteOpened } from '../utils/jobRegistry';
+import { layerObjects, layersState } from '../utils/taskResults';
 import Footer from '../components/Footer';
 
 const API_URL = '/api';
@@ -183,6 +185,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
   // Timer ref
 
   const mountedRef = useRef(true);
+  const runShotRef = useRef(null);      // the shot the running job was started in
   
   // Track if we've restored from project state
   const hasRestoredRef = useRef(false);
@@ -321,6 +324,7 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
         };
       }
 
+      runShotRef.current = project?.currentFilename;
       const data = await startTask(taskType, payload);
       startGeneration(data.generation_id);
     } catch (err) {
@@ -336,34 +340,15 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
   // Bridge: extract layers from task result
   useEffect(() => {
     if (!genResult || genResult.status !== 'complete' || !genResult.result) return;
+    // Another shot is open by now: the job strip's link leads back.
+    if (runShotRef.current !== project?.currentFilename) return;
 
     const data = genResult.result;
     console.log('[LayersTab] Task complete:', data);
+    noteOpened(generationId);
 
     if (data.layers) {
-      const newLayers = {};
-      for (const [name, info] of Object.entries(data.layers)) {
-        // Build proper layer object for preview renderer
-        // Backend returns { url, path, ... } for both image and video layers
-        const layerObj = typeof info === 'string' ? { url: info } : { ...info };
-        // Add display name (capitalize first letter)
-        layerObj.name = name.charAt(0).toUpperCase() + name.slice(1);
-        // Decide from the file itself: a first-frame preview of a video
-        // source comes back as PNGs, which must not go into a <video>.
-        layerObj.isVideo = isVideoFile(layerObj.preview_url || layerObj.url);
-        // Build info string from backend metadata
-        if (layerObj.frame_count) {
-          layerObj.info = `${layerObj.frame_count} frames`;
-        } else if (layerObj.model) {
-          layerObj.info = layerObj.model;
-        } else if (layerObj.method) {
-          layerObj.info = layerObj.method;
-        } else if (layerObj.num_objects != null) {
-          layerObj.info = `${layerObj.num_objects} objects`;
-        }
-        newLayers[name] = layerObj;
-      }
-      setGeneratedLayers(newLayers);
+      setGeneratedLayers(layerObjects(data.layers));
     }
     if (data.errors) {
       setErrors(data.errors);
@@ -371,24 +356,8 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
 
     // Save to project lastState
     if (project?.updateLastState) {
-      // Build the same layer objects we stored in state
-      const layersForSave = {};
-      if (data.layers) {
-        for (const [name, info] of Object.entries(data.layers)) {
-          const layerObj = typeof info === 'string' ? { url: info } : { ...info };
-          layerObj.name = name.charAt(0).toUpperCase() + name.slice(1);
-          layerObj.isVideo = isVideoFile(layerObj.preview_url || layerObj.url);
-          layersForSave[name] = layerObj;
-        }
-      }
       project.updateLastState({
-        lastLayersPreview: data.layers,
-        lastLayersMeta: {
-          sourceInput,
-          isVideo,
-          layers: settings.layers,
-          generatedLayers: layersForSave,
-        },
+        ...layersState(data, { sourceInput, isVideo, layers: settings.layers }),
         activeTab: 'layers',
       });
     }
@@ -428,8 +397,8 @@ export default function LayersTab({ config, activeTab, setActiveTab, project }) 
   }, [generatedKey]);
 
   useEffect(() => {
-    if (activeView && views[activeView]) return;
-    setActiveView(availableViews[0] || null);
+    // From the current value: the effect above may just have picked a pass.
+    setActiveView(cur => (cur && views[cur] ? cur : availableViews[0] || null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [availableViews.join(',')]);
 

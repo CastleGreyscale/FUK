@@ -52,16 +52,21 @@ _recent: deque = deque(maxlen=30)
 _tasks: set = set()
 
 _VIEW_KEYS = ("status", "phase", "progress", "current_step", "total_steps", "error")
+# Kept with a job that ended, for the strip's link to its result. The server
+# forgets its own record after half an hour, and the link can wait overnight.
+_RESULT_KEYS = ("outputs", "result", "payload")
 
 
 class SlotBusy(RuntimeError):
     """The slot is taken. The message is for the user; the server sends it as a 409."""
 
 
-def try_claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | None = None) -> None:
+def try_claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | None = None,
+              where: dict | None = None) -> None:
     """Take the slot, or raise SlotBusy.
 
     view() returns the job's current record (status, phase, progress, ...).
+    where: the job's {"shot", "folder"}, which is where its result belongs.
     """
     if slot not in SLOTS:
         raise ValueError(f"unknown slot {slot!r}")
@@ -76,10 +81,12 @@ def try_claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | None
                            "or wait for it to finish.")
         _held[slot] = {"id": job_id, "slot": slot, "type": kind,
                        "label": TYPE_LABELS.get(kind, kind),
-                       "started_at": time.time(), "view": view or dict}
+                       "started_at": time.time(), "view": view or dict,
+                       "shot": (where or {}).get("shot"), "folder": (where or {}).get("folder")}
 
 
-async def claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | None = None) -> None:
+async def claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | None = None,
+                where: dict | None = None) -> None:
     """try_claim, but first give a job that is ending time to leave.
 
     A cancel only lands at the job's next step, and a finished job still clears
@@ -89,7 +96,7 @@ async def claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | No
     deadline = time.monotonic() + STOP_WAIT
     while True:
         try:
-            try_claim(slot, job_id, kind, view)
+            try_claim(slot, job_id, kind, view, where)
             return
         except SlotBusy:
             if not ending(slot) or time.monotonic() >= deadline:
@@ -97,11 +104,15 @@ async def claim(slot: str, job_id: str, kind: str, view: Callable[[], dict] | No
         await asyncio.sleep(_POLL)
 
 
-def _view(held: dict) -> dict:
+def _record(held: dict) -> dict:
     try:
-        record = held["view"]() or {}
+        return held["view"]() or {}
     except Exception:       # noqa: BLE001 — a display helper must not break a job
-        record = {}
+        return {}
+
+
+def _view(held: dict) -> dict:
+    record = _record(held)
     return {k: record.get(k) for k in _VIEW_KEYS}
 
 
@@ -124,7 +135,16 @@ def release(job_id: str, forget: bool = False) -> None:
             return
         held = _held.pop(slot)
         if not forget:
-            _recent.append({**_public(held), "ended_at": time.time()})
+            record = _record(held)
+            _recent.append({**_public(held), "ended_at": time.time(),
+                            "_result": {k: record.get(k) for k in _RESULT_KEYS}})
+
+
+def ended(job_id: str) -> dict | None:
+    """A job that recently ended, with its outputs, result and payload."""
+    with _lock:
+        job = next((j for j in _recent if j["id"] == job_id), None)
+    return {**_listed(job), **job["_result"]} if job else None
 
 
 def holder(slot: str) -> str | None:
@@ -134,7 +154,13 @@ def holder(slot: str) -> str | None:
 
 
 def _public(held: dict) -> dict:
-    return {**{k: held[k] for k in ("id", "slot", "type", "label", "started_at")}, **_view(held)}
+    return {**{k: held[k] for k in ("id", "slot", "type", "label", "started_at", "shot", "folder")},
+            **_view(held)}
+
+
+def _listed(job: dict) -> dict:
+    """An ended job without its result: the list is polled every second."""
+    return {k: v for k, v in job.items() if k != "_result"}
 
 
 def snapshot() -> dict:
@@ -143,7 +169,7 @@ def snapshot() -> dict:
         recent = list(_recent)
     return {"now": time.time(),
             "slots": {s: (_public(held[s]) if s in held else None) for s in SLOTS},
-            "recent": recent}
+            "recent": [_listed(j) for j in recent]}
 
 
 def launch(job_id: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task:

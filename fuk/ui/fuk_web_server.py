@@ -82,6 +82,7 @@ from project_endpoints import (
     get_default_cache_root,
     get_project_cache_dir,
     pin_shot,
+    pinned_to,
     cleanup_failed_generation
 )
 from llm_endpoints import setup_llm_routes, _resolve_prompt as resolve_prompt_for_generation
@@ -1601,7 +1602,8 @@ async def _claim_job(slot: str, kind: str, shot_file: Optional[str] = None) -> s
         raise HTTPException(status_code=400,
                             detail=f"{shot_file} isn't in the open project any more")
     await job_slots.claim(slot, generation_id, kind,
-                          view=lambda: active_generations.get(generation_id) or {})
+                          view=lambda: active_generations.get(generation_id) or {},
+                          where=pinned_to())
     return generation_id
 
 
@@ -2143,6 +2145,14 @@ async def get_all_status():
 async def get_jobs():
     """What runs on this machine and on the pod, and what recently ended."""
     return job_slots.snapshot()
+
+@app.get("/api/jobs/{job_id}")
+async def get_ended_job(job_id: str):
+    """A job that ended, with its result: what the job strip's link opens."""
+    job = job_slots.ended(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
 
 @app.get("/api/progress/{generation_id}")
 async def stream_progress(generation_id: str):
@@ -4509,6 +4519,7 @@ async def start_task(request: TaskRequest):
         "id": generation_id,
         "type": request.task_type,
         "slot": slot,
+        "payload": request.payload,
         "status": "queued",
         "phase": "queued",
         "progress": 0.0,

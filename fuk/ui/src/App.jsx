@@ -23,11 +23,13 @@ import { setUiDefaults } from './utils/uiDefaults';
 import { useProject } from './hooks/useProject';
 import { GenerationHistory } from './components';
 import { useActiveTab } from './hooks/useActiveTab';
+import { useOpenResult } from './hooks/useOpenResult';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
 export default function App() {
   const project = useProject();
   const [activeTab, setActiveTab] = useActiveTab(project, 'image');
+  const openedResults = useOpenResult(project, setActiveTab);
   const [config, setConfig] = useState(null);
   const [status, setStatus] = useState('loading');
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
@@ -252,9 +254,10 @@ export default function App() {
 
       {/* Main Content */}
       <main className="fuk-main">
-        {/* Keyed by tab, so switching tabs also clears a caught error. */}
+        {/* Keyed by tab, so switching tabs also clears a caught error, and by
+            opened result, so a job's link works on the tab it points to. */}
         <TabErrorBoundary
-          key={activeTab}
+          key={`${activeTab}:${openedResults}`}
           tabName={activeTab}
           onSwitchTab={setActiveTab}
           onResetTab={() => {

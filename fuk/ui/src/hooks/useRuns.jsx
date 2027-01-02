@@ -10,7 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useGeneration } from './useGeneration';
 import { refreshJobs } from './useJobs';
 import { cancelGeneration } from '../utils/api';
-import { noteBatchItem } from '../utils/jobRegistry';
+import { noteBatchItem, noteOpened } from '../utils/jobRegistry';
 
 const RunsContext = createContext(null);
 const BUSY_RETRY_MS = 3000;
@@ -202,5 +202,6 @@ export function useRunResult(run, shot, onResult, accepts = null) {
     if (!ready || run.consumed.has(run.result)) return;
     run.consumed.add(run.result);
     onResultRef.current(run.result, run.resultMeta || {});
+    noteOpened(run.generationId);
   }, [ready, run.result]); // eslint-disable-line react-hooks/exhaustive-deps
 }

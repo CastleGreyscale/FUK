@@ -19,6 +19,7 @@ import { startTask } from '../utils/api';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePod } from '../hooks/usePod';
 import { buildImageUrl } from '../utils/constants';
+import { postprocessResult, postprocessState } from '../utils/taskResults';
 import { useVideoPlayback } from '../hooks/useVideoPlayback';
 import Footer from '../components/Footer';
 
@@ -320,27 +321,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
     if (!project?.updateLastState) return;
     
     project.updateLastState({
-      lastPostprocessPreview: newResult.url,
-      lastPostprocessMeta: {
-        isVideo: newResult.type === 'video',
-        processType: activeProcess,
-        sourceInput,
-        scale: newResult.scale,
-        inputSize: newResult.inputSize,
-        outputSize: newResult.outputSize,
-        method: newResult.method,
-        frameCount: newResult.frameCount,
-        targetFps: newResult.targetFps,
-        sourceFps: newResult.sourceFps,
-        multiplier: newResult.multiplier,
-        isHdr: newResult.isHdr,
-        exrDir: newResult.exrDir,
-        exrPath: newResult.exrPath,
-        exrFrames: newResult.exrFrames,
-        hdrStats: newResult.hdrStats,
-        exrColorspace: newResult.exrColorspace,
-        hlgPath: newResult.hlgPath,
-      },
+      ...postprocessState(newResult, { sourceInput, processType: activeProcess }),
       activeTab: 'postprocess',
     });
   }, [project?.updateLastState, activeProcess, sourceInput]);
@@ -453,62 +434,7 @@ export default function PostprocessTab({ config, activeTab, setActiveTab, projec
     const data = genResult.result;
     console.log('[PostProcess] Task complete:', data);
 
-    let newResult;
-    if (data.is_hdr) {
-      // SDR → HDR. What shows here is a tonemapped preview; the EXRs and the
-      // HLG master (a single EXR, for a still) are the outputs.
-      newResult = {
-        type: data.is_still ? 'image' : 'video',
-        url: data.output_url,
-        path: data.output_path,
-        inputSize: data.input_size,
-        outputSize: data.output_size,
-        method: data.method,
-        frameCount: data.frame_count,
-        isHdr: true,
-        exrDir: data.exr_dir,
-        exrPath: data.exr_path,
-        exrFrames: data.exr_frames,
-        hdrStats: data.hdr_stats,
-        exrColorspace: data.exr_colorspace,
-        hlgPath: data.hlg_path,
-      };
-    } else if (data.frame_count) {
-      // Video result
-      newResult = {
-        type: 'video',
-        url: data.output_url,
-        path: data.output_path,
-        inputSize: data.input_size,
-        outputSize: data.output_size,
-        scale: data.scale,
-        method: data.method,
-        frameCount: data.frame_count,
-      };
-    } else if (data.output_size) {
-      // Image upscale result
-      newResult = {
-        type: 'image',
-        url: data.output_url,
-        path: data.output_path,
-        inputSize: data.input_size,
-        outputSize: data.output_size,
-        scale: data.scale,
-        method: data.method,
-      };
-    } else {
-      // Interpolation result
-      newResult = {
-        type: 'video',
-        url: data.output_url,
-        path: data.output_path,
-        sourceFps: data.source_fps,
-        targetFps: data.target_fps,
-        multiplier: data.multiplier,
-        method: data.method,
-      };
-    }
-
+    const newResult = postprocessResult(data);
     setResult(newResult);
     saveResultToLastState(newResult);
   };
